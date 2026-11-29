@@ -45,6 +45,7 @@ locals {
       aws_iam_role.compliance_evidence.arn,               # root master + AA-CIS-Infra main, one workflow file each (AA-1173)
     ],
     module.environment.crm_scrub_corpus_role_arns, # AA-Partner, environment scrub-corpus, ref main (only when the guardrail is on)
+    aws_iam_role.website_deploy[*].arn,            # AA-Website, environment dev, ref main (AA-1192; once the repo id is set)
   )
 
   # The bucket-policy principal of modules/s3 (AllowBedrockBatch*Acc3).
