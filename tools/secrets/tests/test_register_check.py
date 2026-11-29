@@ -191,3 +191,76 @@ def test_output_holds_names_only(register, tmp_path, capsys):
     text = "\n".join(out)
     assert "VALUE" not in text and "TOPSECRETVALUE" not in text
     assert "UNREGISTERED secretsmanager:acc2 x" in text
+
+
+# ── AWS-generated names (AA-1183 follow-up, S298) ─────────────────────────────────────────────────────────────────
+# Invented live names of the RDS-managed master secret pattern (rds!db-<uuid>).
+LIVE_A = "rds!db-11111111-2222-4333-8444-555555555555"
+LIVE_B = "rds!db-66666666-7777-4888-9999-aaaaaaaaaaaa"
+MANAGED = REGISTER + '  - {name: "rds!db-<id> (master user secret of demo-db)", store: "secretsmanager:acc2", ' \
+                     'status: keep}\n'
+
+
+@pytest.fixture
+def managed_register(tmp_path):
+    return _write(tmp_path, "register.yaml", MANAGED)
+
+
+def _managed_aws(*live, deleted=()):
+    return _aws("aa-cis/dev/rds", *live, deleted=["aa-cis/dev/api-keys", *deleted])
+
+
+def test_managed_name_matches_its_placeholder_row(managed_register, tmp_path, capsys):
+    code, diffs, out = _run(managed_register, tmp_path, capsys, aws=_managed_aws(LIVE_A))
+    assert diffs == [] and code == 0
+    assert "diff = 0" in out
+
+
+def test_managed_placeholder_without_live_name_is_missing(managed_register, tmp_path, capsys):
+    code, diffs, out = _run(managed_register, tmp_path, capsys, aws=_managed_aws())
+    assert code == 1
+    assert diffs == ["MISSING secretsmanager:acc2 rds!db-<id> (master user secret of demo-db) (register: keep)"]
+
+
+def test_managed_live_name_without_row_is_unregistered_and_masked(register, tmp_path, capsys):
+    code, diffs, out = _run(register, tmp_path, capsys, aws=_managed_aws(LIVE_A, LIVE_B))
+    assert code == 1
+    assert diffs == ["UNREGISTERED secretsmanager:acc2 rds!db-<id> (2 live names) "
+                     "(AWS-generated name: add a placeholder row)"]
+    assert not any(LIVE_A in line or LIVE_B in line for line in out)
+
+
+def test_second_managed_live_name_is_unregistered(managed_register, tmp_path, capsys):
+    code, diffs, out = _run(managed_register, tmp_path, capsys, aws=_managed_aws(LIVE_A, LIVE_B))
+    assert diffs == ["UNREGISTERED secretsmanager:acc2 rds!db-<id> (AWS-generated name: add a placeholder row)"]
+    assert not any(LIVE_A in line or LIVE_B in line for line in out)
+
+
+def test_managed_row_prefers_a_live_name_over_one_scheduled_for_deletion(managed_register, tmp_path, capsys):
+    # LIVE_A sorts first but is scheduled for deletion: the keep row takes LIVE_B; LIVE_A is unregistered.
+    code, diffs, out = _run(managed_register, tmp_path, capsys, aws=_managed_aws(LIVE_B, deleted=[LIVE_A]))
+    assert diffs == ["UNREGISTERED secretsmanager:acc2 rds!db-<id> (AWS-generated name: add a placeholder row)"]
+
+
+def test_managed_row_with_only_a_scheduled_name(managed_register, tmp_path, capsys):
+    code, diffs, out = _run(managed_register, tmp_path, capsys, aws=_managed_aws(deleted=[LIVE_A]))
+    assert diffs == ["SCHEDULED-FOR-DELETION secretsmanager:acc2 rds!db-<id> (master user secret of demo-db) "
+                     "(register: keep)"]
+
+
+def test_deleted_managed_row_still_present(tmp_path, capsys):
+    reg = _write(tmp_path, "register.yaml", MANAGED.replace("of demo-db)\", store: \"secretsmanager:acc2\", "
+                                                            "status: keep", "of demo-db)\", store: "
+                                                            "\"secretsmanager:acc2\", status: deleted"))
+    code, diffs, out = _run(reg, tmp_path, capsys, aws=_managed_aws(LIVE_A))
+    assert diffs == ["STILL-PRESENT secretsmanager:acc2 rds!db-<id> (master user secret of demo-db) "
+                     "(register: deleted)"]
+
+
+def test_managed_helpers():
+    assert rc.managed_live(LIVE_A) == "rds!db-<id>"
+    assert rc.managed_live("rds!db-not-a-uuid") is None
+    assert rc.managed_live("aa-cis/dev/rds") is None
+    assert rc.managed_placeholder("rds!db-<id>") == "rds!db-<id>"
+    assert rc.managed_placeholder("rds!db-<id> (note)") == "rds!db-<id>"
+    assert rc.managed_placeholder("rds!db-<id>x") is None

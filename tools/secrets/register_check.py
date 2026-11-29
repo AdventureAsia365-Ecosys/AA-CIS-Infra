@@ -20,6 +20,13 @@ not *_ARN/*_NAME/*_HEADER/*_ID, and for Vercel not NEXT_PUBLIC_*.
 Only stores with an inventory are checked; the others are listed as "not checked". It prints one
 line per difference and `diff = N`, and exits 0 when N == 0, 1 on any difference, 2 on bad input.
 
+AWS-generated names (AA-1183 follow-up, S298): a Secrets Manager secret whose name AWS makes (the RDS-managed master
+password since AA-1182 is `rds!db-<uuid>`) has a register row named by its placeholder (MANAGED_NAMES), alone or
+followed by a space and a note: `rds!db-<id> (master user secret of aa-cis-dev-db)`; the live name never goes into the
+public register. Rows of one placeholder take the live names of its pattern (rows that must exist first, live names
+before names scheduled for deletion); a live name left over is UNREGISTERED. Every line prints the placeholder, never
+the live name. Same table as the root repo's tools/security/secrets_register.py MANAGED_NAMES.
+
 Register row statuses:
   keep / pending-x1 / open-item  must exist in its store.
   planned                        must NOT exist yet (when it does, flip the row to keep).
@@ -48,6 +55,12 @@ STATUSES = STATUSES_PRESENT | STATUSES_PLANNED | STATUSES_GONE
 # Stores the checker can compare. Anything else (vendor:*, other accounts) is documentation only.
 _CHECKABLE = re.compile(r"^(secretsmanager:acc2|github:[^/]+(/[^/]+)?|github:org|vercel:[^/]+|lambda-env:.+)$")
 
+# AWS-generated Secrets Manager names: the placeholder a register row uses -> the pattern of the live names. Same table
+# as the root repo's tools/security/secrets_register.py MANAGED_NAMES.
+MANAGED_NAMES = {
+    "rds!db-<id>": re.compile(r"^rds!db-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I),
+}
+
 # A Lambda env key that looks like it carries a secret value (AA-878 scope 3).
 _SECRETISH = re.compile(r"(SECRET|KEY|TOKEN|PASSWORD|PASSWD|CREDENTIAL)")
 _SECRETISH_OK_SUFFIX = ("_ARN", "_NAME", "_HEADER", "_ID")
@@ -73,6 +86,39 @@ class Inventory:
 
     def checked(self, store: str) -> bool:
         return store in self.present
+
+
+def managed_placeholder(name: str) -> Optional[str]:
+    """The MANAGED_NAMES placeholder a register row name stands for (alone or followed by a space and a note)."""
+    for placeholder in MANAGED_NAMES:
+        if name == placeholder or name.startswith(placeholder + " "):
+            return placeholder
+    return None
+
+
+def managed_live(name: str) -> Optional[str]:
+    """The placeholder whose pattern matches a live (store) name, else None."""
+    for placeholder, pattern in MANAGED_NAMES.items():
+        if pattern.match(name):
+            return placeholder
+    return None
+
+
+def _pair_managed(rows: list[Row], present: set[str], scheduled: set[str]) -> tuple[dict[str, str], set[str]]:
+    """({register row name: live name}, live names no row took) for the placeholder rows of ONE Secrets Manager store.
+    Rows that must exist take live names first, and live names before names scheduled for deletion; sorted, so a run
+    is deterministic."""
+    paired: dict[str, str] = {}
+    left: set[str] = set()
+    for placeholder in MANAGED_NAMES:
+        names = sorted((n for n in present | scheduled if managed_live(n) == placeholder),
+                       key=lambda n: (n in scheduled, n))
+        group = sorted((r for r in rows if managed_placeholder(r.name) == placeholder),
+                       key=lambda r: (r.status not in STATUSES_PRESENT, r.name))
+        for row, name in zip(group, names):
+            paired[row.name] = name
+        left.update(names[len(group):])
+    return paired, left
 
 
 def looks_like_secret_value(key: str) -> bool:
@@ -189,14 +235,21 @@ def compare(rows: Iterable[Row], inv: Inventory) -> tuple[list[str], list[str]]:
     diffs: list[str] = []
     not_checked: set[str] = set()
     registered: dict[str, set[str]] = {}
+    # Placeholder rows of AWS-generated names, per Secrets Manager store: {store: {row name: live name}}.
+    paired: dict[str, dict[str, str]] = {}
+    for store in inv.present:
+        if store.startswith("secretsmanager:"):
+            paired[store], _ = _pair_managed([r for r in rows if r.store == store], inv.present[store],
+                                             inv.scheduled.get(store, set()))
 
     for r in rows:
-        registered.setdefault(r.store, set()).add(r.name)
+        live = paired.get(r.store, {}).get(r.name, r.name)
+        registered.setdefault(r.store, set()).add(live)
         if not _CHECKABLE.match(r.store) or not inv.checked(r.store):
             not_checked.add(r.store)
             continue
-        present = r.name in inv.present[r.store]
-        scheduled = r.name in inv.scheduled.get(r.store, set())
+        present = live in inv.present[r.store]
+        scheduled = live in inv.scheduled.get(r.store, set())
         if r.status in STATUSES_PRESENT:
             if scheduled:
                 diffs.append(f"SCHEDULED-FOR-DELETION {r.store} {r.name} (register: {r.status})")
@@ -222,8 +275,15 @@ def compare(rows: Iterable[Row], inv: Inventory) -> tuple[list[str], list[str]]:
             # NEXT_PUBLIC_* are public by definition (baked into the browser bundle).
             candidates = {k for k in candidates
                           if looks_like_secret_value(k) and not k.startswith("NEXT_PUBLIC_")}
-        for n in sorted(candidates - known):
+        unknown = candidates - known
+        for n in sorted(n for n in unknown if not managed_live(n)):
             diffs.append(f"UNREGISTERED {store} {n}")
+        # An AWS-generated name is printed as its placeholder (public repo), one line per placeholder with the count.
+        for placeholder in MANAGED_NAMES:
+            count = sum(1 for n in unknown if managed_live(n) == placeholder)
+            if count:
+                many = f" ({count} live names)" if count > 1 else ""
+                diffs.append(f"UNREGISTERED {store} {placeholder}{many} (AWS-generated name: add a placeholder row)")
 
     return sorted(diffs), sorted(not_checked)
 
