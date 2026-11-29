@@ -3,8 +3,9 @@
 No database, no asyncpg: a fake connection answers the script's four queries by identity and records them.
 The script itself was run against a local PostgreSQL 16 with the Dev columns of booking.inbox_events and
 tripplanner.customers, in a `default_transaction_read_only = on` session like the runner opens: all four queries
-ran, a write in the same session failed with SQLSTATE 25006. AA-1046: since Booking bk-045 the script no longer
-reads booking.customers (dropped); the hand-off chain reads the unredacted inquiry.submitted inbox rows.
+ran, a write in the same session failed with SQLSTATE 25006. AA-1046: since the B2C retirement the script no longer
+reads the Booking customer master (dropped by bk-076); the hand-off chain reads every inquiry.submitted inbox
+row (DM-6.6 redaction keeps customer_id / consent / consent_at), only the test-inquiry trail needs unredacted rows.
 Run: python3 -m unittest discover -s db/tests -v
 """
 import asyncio
@@ -49,8 +50,8 @@ class FakeConn:
             "integrity": [
                 {"app": "tripplanner", "consent_without_time": 0, "time_without_consent": 0},
             ],
-            "chain": {"tp_customers": 1, "tp_customers_handed_off": 1, "handoffs": 1, "value_mismatch": 0,
-                      "time_mismatch": 0, "wrong_source": 0},
+            "chain": {"tp_customers": 1, "tp_customers_handed_off": 1, "handoffs": 1, "handoffs_redacted": 1,
+                      "value_mismatch": 0, "time_mismatch": 0, "wrong_source": 0},
             "test_inquiry": test_rows if test_rows is not None else [
                 {"step": "tripplanner.customers", "id": str(TP_ID), "source": None, "consent": True,
                  "consent_at": AT, "at": AT},
@@ -102,7 +103,7 @@ class ShapeTest(unittest.TestCase):
         for name in ("Q1", "Q2", "Q3", "Q4"):
             tables |= set(re.findall(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z_]+\.[a-z_]+)", _norm(getattr(script, name))))
         self.assertEqual(tables, {"booking.inbox_events", "tripplanner.customers"})
-        # AA-1046: booking.customers is dropped by Booking bk-045; no query may name it
+        # AA-1046 / AA-1061: Booking bk-076 dropped booking.customers; no query may name it
         for name in ("Q1", "Q2", "Q3", "Q4"):
             self.assertNotIn("booking.customers", getattr(script, name), name)
 
@@ -118,13 +119,18 @@ class ShapeTest(unittest.TestCase):
         self.assertEqual(q4.count("email"), 2)
         self.assertEqual(len(re.findall(r"lower\([^()]*email'?\) LIKE \$1", q4)), 2)
 
-    def test_redacted_inbox_rows_are_left_out(self):
-        # DM-6.6 redacts the personal data of an inbox payload after 90 days: the chain reads unredacted rows only
-        for name in ("Q3", "Q4"):
-            sql = _norm(getattr(script, name))
-            with self.subTest(name):
-                self.assertEqual(len(re.findall(r"\b(?:FROM|JOIN) booking\.inbox_events\b", sql)),
-                                 sql.count("redacted_at IS NULL"))
+    def test_chain_checks_redacted_rows_and_only_the_test_trail_skips_them(self):
+        # AA-1061 review: DM-6.6 redaction (Booking app/retention/redact.py CUSTOMER_KEEP) keeps customer_id, consent
+        # and consent_at, which is all Q3 joins on and compares. Filtering redacted rows out of Q3 would turn the chain
+        # into handoffs=0 with every mismatch 0 once the last hand-off passes 90 days: a green result that checks
+        # nothing. Q3 counts them instead; Q4 matches on the e-mail redaction nulls, so it keeps the filter.
+        q3 = _norm(script.Q3)
+        self.assertNotIn("redacted_at IS NULL", q3)
+        self.assertIn("count(i.id) FILTER (WHERE i.redacted_at IS NOT NULL) AS handoffs_redacted", q3)
+        self.assertNotIn("email", q3)
+        q4 = _norm(script.Q4)
+        self.assertEqual(len(re.findall(r"\b(?:FROM|JOIN) booking\.inbox_events\b", q4)),
+                         q4.count("redacted_at IS NULL"))
 
     def test_test_inquiry_pattern_only_matches_the_reserved_test_domain(self):
         self.assertTrue(script.TEST_EMAIL_PATTERN.endswith("@example.com"))
@@ -150,8 +156,8 @@ class RunTest(unittest.TestCase):
         self.assertIn("SCRIPT coverage app=tripplanner source=tripplanner_form contact_consent=True has_time=True n=1",
                       lines)
         self.assertIn("SCRIPT integrity app=tripplanner consent_without_time=0 time_without_consent=0", lines)
-        self.assertIn("SCRIPT chain tp_customers=1 tp_customers_handed_off=1 handoffs=1 value_mismatch=0 "
-                      "time_mismatch=0 wrong_source=0", lines)
+        self.assertIn("SCRIPT chain tp_customers=1 tp_customers_handed_off=1 handoffs=1 handoffs_redacted=1 "
+                      "value_mismatch=0 time_mismatch=0 wrong_source=0", lines)
         self.assertIn("SCRIPT test_inquiry rows=2", lines)
         self.assertIn(f"SCRIPT test_inquiry step=booking.inbox_events id={BK_ID} source=tripplanner consent=True "
                       f"consent_at={AT} at={AT}", lines)

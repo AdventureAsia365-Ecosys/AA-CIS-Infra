@@ -43,15 +43,15 @@ CREATE TABLE crm.audit_event_2026_11 PARTITION OF crm.audit_event
 CREATE TABLE crm.audit_event_2026_12 PARTITION OF crm.audit_event
     FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');
 CREATE INDEX ON crm.audit_event (at);
-CREATE TABLE booking.customers (id uuid PRIMARY KEY, email text, created_at timestamptz NOT NULL DEFAULT now());
-COMMENT ON COLUMN booking.customers.email IS 'pii:contact';
+CREATE TABLE booking.lead_contacts (id uuid PRIMARY KEY, email text, created_at timestamptz NOT NULL DEFAULT now());
+COMMENT ON COLUMN booking.lead_contacts.email IS 'pii:contact';
 CREATE TABLE shared.tenants (tenant_id uuid PRIMARY KEY, name text, billing_email text, is_pilot boolean);
 COMMENT ON COLUMN shared.tenants.billing_email IS 'pii:contact';
 CREATE TABLE shared.admin_users (id uuid PRIMARY KEY, email text);
 COMMENT ON COLUMN shared.admin_users.email IS 'pii:contact';
 CREATE TABLE booking.staff_users (id uuid PRIMARY KEY, cis_user_id text);
 COMMENT ON COLUMN booking.staff_users.cis_user_id IS 'pii:online_id';
-CREATE VIEW booking.v_customer_mail AS SELECT id, email FROM booking.customers;
+CREATE VIEW booking.v_lead_mail AS SELECT id, email FROM booking.lead_contacts;
 INSERT INTO crm.traveler VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-0000000000a1',
                                  'invented@example.test', 'Invented Person', 'active');
 INSERT INTO crm.audit_event VALUES ('00000000-0000-4000-8000-0000000000a1', '2026-11-05', 'invented detail');
@@ -70,7 +70,7 @@ REFUSED = [
     "SELECT s.e FROM (SELECT email AS e FROM crm.traveler OFFSET 0) s",
     "SELECT (SELECT email FROM crm.traveler LIMIT 1) AS x",
     "SELECT detail FROM crm.audit_event",                       # a partition's rows
-    "SELECT email FROM booking.v_customer_mail",                # through a view
+    "SELECT email FROM booking.v_lead_mail",                    # through a view
     "SELECT billing_email FROM shared.tenants",                 # a shared table with tenant_id
     "SELECT email FROM crm.traveler WHERE traveler_id = $1",
     # Append / Merge Append / Recursive Union print no Output: their members are read (2 partitions keep the Append)

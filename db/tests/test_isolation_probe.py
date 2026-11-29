@@ -372,7 +372,7 @@ class BuildCellsTest(unittest.TestCase):
         self.assertEqual(st["runtime_grants.booking"], "FAIL")
 
     def test_owner_only_relation_is_exempt_from_the_runtime_baseline(self):
-        # AA-1046 (bk-045): booking.retired_b2c_record is owner-only (REVOKE ALL ... FROM booking). The baseline SQL
+        # AA-1046 (bk-076): booking.retired_b2c_record is owner-only (REVOKE ALL ... FROM booking). The baseline SQL
         # leaves the owner-only relations ($6) out of its relation branch, and only them.
         relation = re.search(r"SELECT 'relation'.*?UNION ALL", p.RUNTIME_MISSING_SQL, re.S).group(0)
         self.assertIn("AND NOT (s.nspname || '.' || c.relname) = ANY($6::text[])", relation)
@@ -392,11 +392,11 @@ class BuildCellsTest(unittest.TestCase):
         f["ownership"]["booking"] = {"offenders": []}
         f["default_acl"]["booking"]["booking"]["rows"] = defacl("booking", "bk_owner", BK_DEFACL)
         rel = "booking.retired_b2c_record"
-        # before bk-045: the archive is absent, nothing is held
+        # before bk-076: the archive is absent, nothing is held
         f["owner_only"] = {"booking": {"booking": {"relations": [{"name": rel, "present": False, "held": None}]}}}
         st, _ = statuses(f)
         self.assertEqual((st["owner_only.booking"], st["runtime_grants.booking"]), ("pass", "pass"))
-        # after bk-045 as written: present, nothing held; runtime_grants does not ask SELECT on it (exempt in SQL)
+        # after bk-076 as written: present, nothing held; runtime_grants does not ask SELECT on it (exempt in SQL)
         f["owner_only"]["booking"]["booking"]["relations"] = [{"name": rel, "present": True, "held": None}]
         st, _ = statuses(f)
         self.assertEqual((st["owner_only.booking"], st["runtime_grants.booking"]), ("pass", "pass"))
@@ -539,7 +539,7 @@ class BuildCellsTest(unittest.TestCase):
     def test_inquiry_key_view_grants_are_their_own_cells(self):
         # AA-1003 R2: the TP-03 key view waits for tp-022 (contract file, applied by hand); registering tp-022 with
         # its view granted passes its cell. AA-1046: booking.v_ops_inquiry_inbox (bk-035) has no cell any more: Booking
-        # bk-045 drops the view with the B2C half, so its grant to cis_app goes with it.
+        # bk-076 drops the view with the B2C half, so its grant to cis_app goes with it.
         objs = {c[2]: c[3] for c in p.CONSUMER_GRANTS if c[3] in ("bk-035", "tp-022")}
         self.assertEqual(objs, {"tripplanner.v_ops_inquiry_keys": "tp-022"})
         self.assertNotIn("booking.v_ops_inquiry_inbox", {c[2] for c in p.CONSUMER_GRANTS})
@@ -553,7 +553,7 @@ class BuildCellsTest(unittest.TestCase):
         self.assertNotIn("consumer.contract_grants.bk-035", st)
 
     def test_cross_app_cells_name_no_dropped_b2c_table(self):
-        # AA-1046: Booking bk-045 drops booking.customers; a cross-app read of a missing table raises 42P01, not
+        # AA-1046: Booking bk-076 drops booking.customers; a cross-app read of a missing table raises 42P01, not
         # 42501, so the cells read booking.trip_cases (kept; granted to role booking only).
         targets = {t for _r, t, _w in p.CROSS_APP}
         self.assertNotIn("booking.customers", targets)

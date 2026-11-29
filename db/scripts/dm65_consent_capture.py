@@ -1,14 +1,17 @@
-"""DM-6.5 consent capture check (AA-886; AA-1046 B2C retirement): consent value, time and source in
-tripplanner.customers and in its hand-off to Booking (booking.inbox_events, inquiry.submitted). Read-only; prints
-ids, booleans, timestamps and counts only (no name, email or phone).
+"""DM-6.5 consent capture check (AA-886; AA-1046 B2C retirement; AA-1061 after Booking bk-076): consent value, time
+and source in tripplanner.customers and in its hand-off to Booking (booking.inbox_events, inquiry.submitted).
+Read-only; prints ids, booleans, timestamps and counts only (no name, email or phone).
 Query text: AA-Ecosys docs/legal/consent-capture-query.md.
 
 AA-1046 (root ADR 0019) retired the B2C half: Booking creates no traveller record and takes no consent of its own any
-more. Its customer master booking.customers (contact_consent, contact_consent_at) is still live, read-only, until the
-B2C table-drop migration (a later bk- key; AA-1134 corrected this note, which said bk-045 had dropped it: bk-045 is the
-finance migration). This script does not read those frozen rows. The hand-off rows stay under DM-6.6 (personal data redacted after 90 days), so the chain
-check reads the unredacted ones only. Consent of an agency's travellers lives in crm.consent (RLS per tenant): the
-CRM part of the page, not this master script.
+more. Booking bk-076 (AA-1061, applied on Dev 2026-11-29) dropped its customer master and the consent columns with it,
+without an archive: the archive table it created holds the customer money rows only, which carry no consent. The
+chain check reads every inquiry.submitted hand-off row, redacted or not: DM-6.6 redaction (Booking
+app/retention/redact.py) keeps customer.customer_id, consent and consent_at, which is all the chain joins on and
+compares; `handoffs_redacted` says how many of the checked rows were redacted. Only the test-inquiry trail (Q4)
+needs unredacted rows, because it matches on the e-mail that redaction nulls. Booking pulls no new hand-off since the
+intake was retired. Consent of an agency's travellers lives in crm.consent (RLS per tenant): the CRM part of the
+page, not this master script.
 """
 
 READ_ONLY = True
@@ -33,13 +36,14 @@ Q3 = """
 SELECT count(DISTINCT t.id) AS tp_customers,
        count(DISTINCT t.id) FILTER (WHERE i.id IS NOT NULL) AS tp_customers_handed_off,
        count(i.id) AS handoffs,
+       count(i.id) FILTER (WHERE i.redacted_at IS NOT NULL) AS handoffs_redacted,
        count(i.id) FILTER (WHERE (i.payload -> 'customer' ->> 'consent')::boolean
                                  IS DISTINCT FROM t.contact_consent) AS value_mismatch,
        count(i.id) FILTER (WHERE (i.payload -> 'customer' ->> 'consent_at')::timestamptz
                                  IS DISTINCT FROM t.contact_consent_at) AS time_mismatch,
        count(i.id) FILTER (WHERE i.source <> 'tripplanner') AS wrong_source
 FROM tripplanner.customers t
-LEFT JOIN booking.inbox_events i ON i.contract = 'inquiry.submitted' AND i.redacted_at IS NULL
+LEFT JOIN booking.inbox_events i ON i.contract = 'inquiry.submitted'
      AND i.payload -> 'customer' ->> 'customer_id' = t.id::text
 """
 

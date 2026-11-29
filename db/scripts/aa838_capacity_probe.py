@@ -37,7 +37,6 @@ SLI_PATTERNS = [
     ("cis_llm_cost_aggregates", "%llm_call_log%"),
     ("cis_job_claim", "%pg_advisory_xact_lock%"),
     ("booking_trip_cases", "%booking.trip_cases%"),
-    ("booking_customers", "%booking.customers%"),
     ("tp_outbox", "%tripplanner.outbox%"),
 ]
 
