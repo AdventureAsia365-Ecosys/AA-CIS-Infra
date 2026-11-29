@@ -14,8 +14,10 @@ What they hold:
   - the deploy role exists only with the repo id, trusts the immutable subject with the `dev` environment on main,
     carries the workload boundary and grants only list / put / delete on this bucket and invalidation + read on this
     distribution;
-  - the tunables are variables (TTL, rollback window, price class), never literals in the resources; the company
-    domain is gated in two steps; App = website is an allowed tag value.
+  - the tunables are variables (TTL, rollback window, price class), never literals in the resources; a host in the
+    Route 53 zone (S298: partners.lumiguides.it.com) gets its certificate validation record and alias A / AAAA
+    records here and is attached in one apply, a host outside the zone (the company domain) stays two steps;
+    App = website is an allowed tag value.
 
 Offline: reads the .tf files; no Terraform, no AWS. Run from the repo root:
     python3 -m pytest -p no:cacheprovider -q tools/terraform/tests/test_aa1192_website_edge.py
@@ -177,8 +179,9 @@ def test_role_name_matches_the_ci_managed_pattern():
 
 
 def test_company_domain_is_two_step():
-    assert 'website_cert_on   = var.website_enabled && var.website_domain != "" ? 1 : 0' in CODE
-    assert 'website_attach_on = local.website_cert_on == 1 && var.website_domain_attach ? 1 : 0' in CODE
+    assert 'website_cert_on = var.website_enabled && var.website_domain != "" ? 1 : 0' in CODE
+    assert ("website_attach_on = local.website_cert_on == 1 && (var.website_domain_attach || local.website_dns_managed)"
+            " ? 1 : 0") in CODE
     assert "default     = false" in _variable("website_domain_attach")
     assert 'default     = ""' in _variable("website_domain")
     cert = _resource("aws_acm_certificate", "website")
@@ -189,6 +192,34 @@ def test_company_domain_is_two_step():
     assert "aliases             = local.website_attach_on == 1 ? [var.website_domain] : []" in dist
     assert "cloudfront_default_certificate = local.website_attach_on == 0" in dist
     assert '"TLSv1.2_2021"' in dist
+
+
+def test_route53_host_is_managed_here():
+    """A host in var.dns_zone_name: validation CNAME + alias A/AAAA in the zone, the validation waits on that record."""
+    managed = CODE[CODE.index("website_dns_managed = ") :]
+    managed = managed[: managed.index(")") + 1]
+    assert "local.website_cert_on == 1" in managed
+    assert 'endswith(var.website_domain, ".${var.dns_zone_name}")' in managed
+    rec = _resource("aws_route53_record", "website_acm_validation")
+    assert "for_each = local.website_dns_managed ?" in rec
+    assert "zone_id = aws_route53_zone.lumiguides.zone_id" in rec
+    validation = _resource("aws_acm_certificate_validation", "website")
+    assert ("validation_record_fqdns = local.website_dns_managed ? "
+            "[for r in aws_route53_record.website_acm_validation : r.fqdn] : null") in validation
+    alias = _resource("aws_route53_record", "website")
+    assert 'for_each = local.website_attach_on == 1 && local.website_dns_managed ? toset(["A", "AAAA"]) : toset([])' in alias
+    assert "zone_id = aws_route53_zone.lumiguides.zone_id" in alias
+    assert "name    = var.website_domain" in alias
+    assert "name                   = aws_cloudfront_distribution.website[0].domain_name" in alias
+    assert "zone_id                = aws_cloudfront_distribution.website[0].hosted_zone_id" in alias
+    assert "evaluate_target_health = false" in alias
+
+
+def test_host_is_the_approved_dev_subdomain_and_stays_noindex():
+    tfvars = (ROOT / "accounts" / "aa365" / "terraform.tfvars").read_text(encoding="utf-8")
+    assert re.search(r'(?m)^website_domain\s*=\s*"partners\.lumiguides\.it\.com"\s*$', tfvars)
+    assert not re.search(r"(?m)^website_noindex\s*=", tfvars), "noindex stays on (default true)"
+    assert not re.search(r"(?m)^website_domain_attach\s*=", tfvars), "a Route 53 host needs no attach flag"
 
 
 def test_tags_and_tag_policy():

@@ -461,9 +461,11 @@ accounts/
                                    (bucket policy GetObject for that distribution only, no ListBucket), root object
                                    index.html, 403/404 -> /404.html as 404, path-only cache policy, headers policy
                                    with the apps' security headers + strict CSP + X-Robots-Tag noindex
-                                   (var.website_noindex), PriceClass_200, no WAF / logs. Host: the default
-                                   *.cloudfront.net until var.website_domain (ACM us-east-1, validation CNAME added
-                                   by hand at the company DNS) and var.website_domain_attach. OIDC role
+                                   (var.website_noindex), PriceClass_200, no WAF / logs. Host (S298):
+                                   partners.lumiguides.it.com, var.website_domain in the Route 53 zone: ACM
+                                   us-east-1 + validation CNAME + alias A/AAAA all here, one apply; a host outside
+                                   the zone (company domain) = validation CNAME by hand, then
+                                   var.website_domain_attach. OIDC role
                                    aa-website-<env>-deploy (only once var.website_github_repo_id is set; immutable
                                    subject, environment dev, main) for s3 sync + invalidation; output website_edge;
                                    tags App = website)

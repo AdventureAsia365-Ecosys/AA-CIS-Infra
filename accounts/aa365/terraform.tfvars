@@ -56,6 +56,10 @@ crm_github_repo_id = "1430388300"
 # AA-1192 (S298): the commercial site repo AA-Website; turns on the aa-website-dev-deploy OIDC role.
 website_github_repo_id = "1476204368"
 
+# AA-1192 (S298, tech lead 29/11/2026): site v2 on a sub-domain of the Dev domain (noindex kept). The name is in the
+# lumiguides.it.com zone, so the certificate, its validation record and the alias A / AAAA records are all made here.
+website_domain = "partners.lumiguides.it.com"
+
 # AA-939 (S249): the CRM web signs in with the partner pool (partner-web client, MFA required). The e2e users exist on
 # the partner pool and are members of the synthetic agencies; after the apply: crm_dev_identity.py web-secret --pool
 # partner --apply, then deploy the web.

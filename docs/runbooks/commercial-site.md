@@ -4,7 +4,7 @@ Terraform: `accounts/aa365/website_edge.tf` (AA-1192). Site source and deploy: r
 (`.github/workflows/deploy.yml`).
 
 ```
-viewer --HTTPS--> CloudFront (default *.cloudfront.net host; later a sub-domain of the company domain)
+viewer --HTTPS--> partners.lumiguides.it.com (Route 53 alias A/AAAA, ACM us-east-1) --> CloudFront
   headers policy: HSTS, nosniff, frame DENY, strict CSP, Permissions-Policy, COOP, X-Robots-Tag noindex
   --OAC SigV4--> s3://aa-website-dev-site-<account>/ (private, versioned)
 AA-Website deploy.yml (main, environment dev) --OIDC--> aa-website-dev-deploy --> s3 sync + invalidation "/*"
@@ -35,14 +35,19 @@ AA-Website deploy.yml (main, environment dev) --OIDC--> aa-website-dev-deploy --
 
 ## Checks (read-only, single-line commands)
 
-1. `curl -sSI https://<domain_name>/` answers `200` with `x-robots-tag: noindex, nofollow`,
+Host: `https://partners.lumiguides.it.com` (since S298); the distribution's `domain_name` still answers too.
+
+1. `curl -sSI https://partners.lumiguides.it.com/` answers `200` with `x-robots-tag: noindex, nofollow`,
    `content-security-policy: default-src 'none'; ...`, `strict-transport-security: max-age=63072000; includeSubDomains`,
    `x-content-type-options: nosniff`, `x-frame-options: DENY`.
-2. `curl -sS -o /dev/null -w '%{http_code}' https://<domain_name>/no-such-page` answers `404`.
+2. `curl -sS -o /dev/null -w '%{http_code}' https://partners.lumiguides.it.com/no-such-page` answers `404`.
 3. `aws s3api get-public-access-block --bucket aa-website-dev-site-<account> --profile aa365-admin --region us-west-1`
    shows all four settings true.
 4. `aws s3 ls s3://aa-website-dev-site-<account>/ --profile aa365-admin --region us-west-1` lists `index.html`,
-   `404.html`, `robots.txt`, `favicon.svg`, `assets/`.
+   `404.html`, `robots.txt`, `assets/` (since site v2: `assets/img/adventure-asia-logo.png`, `assets/fonts/*.woff2`,
+   `assets/js/site.js`, `assets/js/theme.js`, `assets/css/*.css`, `assets/kit/tokens.css`).
+5. `dig +short partners.lumiguides.it.com A` answers CloudFront addresses, and the certificate is `ISSUED`:
+   `aws acm list-certificates --region us-east-1 --profile aa365-admin --query "CertificateSummaryList[?DomainName=='partners.lumiguides.it.com'].Status"`
 
 ## Roll back a bad deploy
 
@@ -51,7 +56,16 @@ versioned and keeps replaced versions for `website_noncurrent_days` (30): copy t
 the current one (`aws s3api list-object-versions`, then `aws s3api copy-object --copy-source "<bucket>/<key>?versionId=<id>"`),
 then `aws cloudfront create-invalidation --distribution-id <id> --paths "/*" --profile aa365-admin`.
 
+## Host in the lumiguides.it.com zone (S298)
+
+`website_domain = "partners.lumiguides.it.com"` in `terraform.tfvars`. The name is in this account's public Route 53
+zone (`var.dns_zone_name`), so one apply makes the certificate, its validation CNAME, waits for `ISSUED`, puts the
+alias and the certificate on the distribution (in-place update) and adds the alias A / AAAA records. No hand step,
+no `website_domain_attach`. Another name in the same zone works the same way.
+
 ## Move to the company domain (decision com-2)
+
+The company domain's DNS is outside Route 53, so this stays two steps:
 
 1. Set `website_domain = "<host>"`, apply. The output `website_edge.certificate_validation` lists one CNAME: the tech
    lead adds it at the company DNS host.
@@ -62,4 +76,5 @@ then `aws cloudfront create-invalidation --distribution-id <id> --paths "/*" --p
 ## Cost
 
 0-1 USD a month at today's traffic: CloudFront always-free tier (1 TB, 10M requests; per payer), S3 < 1 MB, the first
-1,000 invalidation paths a month free, ACM and IAM free.
+1,000 invalidation paths a month free, ACM and IAM free, Route 53 alias queries to CloudFront free (the zone already
+exists).

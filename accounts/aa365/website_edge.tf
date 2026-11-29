@@ -2,7 +2,7 @@
 # AA-1192 (S298) — the commercial site of the agency products (repo AA-Website): a private S3 bucket behind CloudFront,
 # following photos_cdn.tf (origin access control, no public bucket), plus the GitHub OIDC role its deploy uses.
 #
-#   viewer -> CloudFront (default *.cloudfront.net host; the company sub-domain later) -> OAC SigV4 -> site bucket
+#   viewer -> https://partners.lumiguides.it.com (Route 53 alias, S298) -> CloudFront -> OAC SigV4 -> site bucket
 #   AA-Website deploy.yml (main, environment dev) -> OIDC role aa-website-<env>-deploy -> s3 sync + invalidation
 #
 # - Bucket: Block Public Access fully on, BucketOwnerEnforced, SSE-S3, TLS only. Versioned, with noncurrent versions
@@ -23,13 +23,17 @@
 #   static with no form or API. CloudFront's built-in DDoS protection (AWS Shield Standard) applies at no cost.
 # - No access logs (no cost, no personal data stored). CloudFront's own usage reports in the console are free.
 #
-# Host. The company domain is not in Route 53 (decision com-2: a sub-domain of the company domain, DNS held outside
-# AWS). Until it is set, the site answers on the distribution's own *.cloudfront.net host with the default
-# certificate: HTTPS, no certificate to manage, and never the Dev domain. Two steps to move it:
-#   1. var.website_domain = "<host>": creates the ACM certificate (us-east-1, DNS validation) and outputs the
-#      validation CNAME; the tech lead adds it at the company DNS host.
-#   2. once the certificate is ISSUED, var.website_domain_attach = true: the distribution carries the alias with that
-#      certificate (TLSv1.2_2021); then a CNAME <host> -> the distribution domain at the company DNS host.
+# Host. var.website_domain picks the host; how its DNS is handled depends on where the name lives:
+#   - In the public Route 53 zone of this account (var.dns_zone_name, lumiguides.it.com): everything in Terraform, in
+#     one apply. The ACM certificate (us-east-1, DNS validation), its validation CNAME in the zone, the wait for
+#     ISSUED, the alias on the distribution with that certificate (TLSv1.2_2021, SNI) and the alias A / AAAA records
+#     to the distribution. Since S298 (tech lead, 29/11/2026): partners.lumiguides.it.com, noindex kept.
+#   - Outside Route 53 (the company domain, decision com-2, DNS held outside AWS): two steps by hand.
+#     1. var.website_domain = "<host>": creates the certificate and outputs the validation CNAME; the tech lead adds
+#        it at the company DNS host.
+#     2. once the certificate is ISSUED, var.website_domain_attach = true: the distribution carries the alias with
+#        that certificate; then a CNAME <host> -> the distribution domain at the company DNS host.
+#   Empty: the distribution's own *.cloudfront.net host with the default certificate.
 #
 # Deploy role. Created only once var.website_github_repo_id is set (fail closed: no trust before the repo exists).
 # It trusts the immutable OIDC subject of AA-Website with that exact repo id, the `dev` environment, on
@@ -39,14 +43,16 @@
 # SECRETS (public repo: a variable is printed in the run log).
 #
 # Apply. Nothing new for the CI apply role: S3 (AmazonS3FullAccess), the distribution, OAC, cache and response headers
-# policies (cicd_split.tf PhotosCdnCloudFront), ACM, and IAM roles named aa-*-<env>-* with the workload boundary are
-# all granted already. The distribution takes ~5-15 minutes to deploy.
+# policies (cicd_split.tf PhotosCdnCloudFront), ACM (ACMCertManage), records in the zone (Route53ZoneManage), and IAM
+# roles named aa-*-<env>-* with the workload boundary are all granted already. The distribution takes ~5-15 minutes
+# to deploy; the certificate validation usually a few minutes once the CNAME is in the zone.
 #
 # Cost (us-east-1 pricing for CloudFront, us-west-1 for S3; the site is ~60 KB): CloudFront always-free tier 1 TB out
 # + 10M requests a month (per payer: acc2's payer may have used it, then pay-as-you-go at a few thousand visits a
 # month is well under 1 USD); S3 storage < 1 MB plus noncurrent copies ~0 USD; PUT/LIST per deploy ~100 requests;
 # invalidations: the first 1,000 paths a month are free (one "/*" per deploy); ACM public certificate 0 USD; IAM
-# 0 USD. Estimate: 0-1 USD a month, under the 3 USD of the issue.
+# 0 USD; Route 53: the zone already exists (no new zone fee), alias queries to CloudFront are free, the validation
+# CNAME is a few queries a year. Estimate: 0-1 USD a month, under the 3 USD of the issue.
 # =============================================================================
 
 variable "website_enabled" {
@@ -67,7 +73,7 @@ variable "website_github_repo_id" {
 }
 
 variable "website_domain" {
-  description = "AA-1192: the site's final host on the company domain (decision com-2), e.g. a sub-domain the tech lead chooses. Empty: no certificate; the site answers on the distribution's *.cloudfront.net host."
+  description = "AA-1192: the site's host. Inside var.dns_zone_name (Route 53 here): certificate, validation, alias and A/AAAA records all in Terraform. Outside it (the company domain, decision com-2): certificate only, then var.website_domain_attach after the validation CNAME is added by hand. Empty: no certificate; the distribution's *.cloudfront.net host."
   type        = string
   default     = ""
 
@@ -78,7 +84,7 @@ variable "website_domain" {
 }
 
 variable "website_domain_attach" {
-  description = "AA-1192: put var.website_domain on the distribution with its certificate. Set true only after the certificate's validation CNAME is at the company DNS host and the certificate is ISSUED (the apply waits for it)."
+  description = "AA-1192: for a var.website_domain OUTSIDE Route 53 only: put it on the distribution with its certificate. Set true only after the certificate's validation CNAME is at the company DNS host and the certificate is ISSUED (the apply waits for it). A host inside var.dns_zone_name is attached without it."
   type        = bool
   default     = false
 }
@@ -130,9 +136,13 @@ variable "website_noncurrent_days" {
 }
 
 locals {
-  website_on        = var.website_enabled ? 1 : 0
-  website_cert_on   = var.website_enabled && var.website_domain != "" ? 1 : 0
-  website_attach_on = local.website_cert_on == 1 && var.website_domain_attach ? 1 : 0
+  website_on      = var.website_enabled ? 1 : 0
+  website_cert_on = var.website_enabled && var.website_domain != "" ? 1 : 0
+  # The host is a name in this account's public zone: validation and alias records are made here, no hand step.
+  website_dns_managed = local.website_cert_on == 1 && (
+    var.website_domain == var.dns_zone_name || endswith(var.website_domain, ".${var.dns_zone_name}")
+  )
+  website_attach_on = local.website_cert_on == 1 && (var.website_domain_attach || local.website_dns_managed) ? 1 : 0
   website_deploy_on = var.website_enabled && var.website_github_repo_id != "" ? 1 : 0
 
   website_name_prefix = "aa-website-${var.environment}"
@@ -300,13 +310,29 @@ resource "aws_acm_certificate" "website" {
   }
 }
 
-# No validation record here: the company domain's DNS is outside Route 53, so the CNAME from the output is added by
-# hand. This resource only waits (up to 75 minutes) for ISSUED, which is why it exists only with website_domain_attach.
+# Validation CNAME in the zone, only for a host inside var.dns_zone_name (separate from the other certificates'
+# validation records, so theirs are untouched).
+resource "aws_route53_record" "website_acm_validation" {
+  for_each = local.website_dns_managed ? {
+    for dvo in aws_acm_certificate.website[0].domain_validation_options : dvo.domain_name => dvo
+  } : {}
+
+  zone_id = aws_route53_zone.lumiguides.zone_id
+  name    = each.value.resource_record_name
+  type    = each.value.resource_record_type
+  ttl     = 300
+  records = [each.value.resource_record_value]
+}
+
+# Waits (up to 75 minutes) for ISSUED, so it exists only when the distribution is to carry the host. For a host in
+# the zone it names the validation record above; for a host outside Route 53 the CNAME from the output is added by
+# hand before website_domain_attach is set.
 resource "aws_acm_certificate_validation" "website" {
   count    = local.website_attach_on
   provider = aws.us_east_1
 
-  certificate_arn = aws_acm_certificate.website[0].arn
+  certificate_arn         = aws_acm_certificate.website[0].arn
+  validation_record_fqdns = local.website_dns_managed ? [for r in aws_route53_record.website_acm_validation : r.fqdn] : null
 }
 
 # -----------------------------------------------------------------------------
@@ -457,6 +483,21 @@ resource "aws_cloudfront_distribution" "website" {
   tags = merge(local.website_tags, { Component = "cdn", Name = "${local.website_name_prefix}-site" })
 }
 
+# Alias records host -> distribution, only for a host inside var.dns_zone_name once the distribution carries it.
+resource "aws_route53_record" "website" {
+  for_each = local.website_attach_on == 1 && local.website_dns_managed ? toset(["A", "AAAA"]) : toset([])
+
+  zone_id = aws_route53_zone.lumiguides.zone_id
+  name    = var.website_domain
+  type    = each.key
+
+  alias {
+    name                   = aws_cloudfront_distribution.website[0].domain_name
+    zone_id                = aws_cloudfront_distribution.website[0].hosted_zone_id
+    evaluate_target_health = false
+  }
+}
+
 # -----------------------------------------------------------------------------
 # Deploy role (GitHub OIDC, AA-Website deploy.yml), only once the repo id is known
 # -----------------------------------------------------------------------------
@@ -519,13 +560,14 @@ resource "aws_iam_role_policy" "website_deploy" {
 }
 
 output "website_edge" {
-  description = "AA-1192: the commercial site's bucket, distribution, host and deploy role (AA-Website `dev` environment secrets WEBSITE_BUCKET, WEBSITE_DISTRIBUTION_ID, WEBSITE_DEPLOY_ROLE_ARN), and the certificate validation record to add at the company DNS host. null while gated off."
+  description = "AA-1192: the commercial site's bucket, distribution, host and deploy role (AA-Website `dev` environment secrets WEBSITE_BUCKET, WEBSITE_DISTRIBUTION_ID, WEBSITE_DEPLOY_ROLE_ARN), and the certificate validation record (made in Route 53 for a host in var.dns_zone_name; to add at the company DNS host otherwise). null while gated off."
   value = local.website_on == 1 ? {
     bucket          = aws_s3_bucket.website[0].id
     distribution_id = aws_cloudfront_distribution.website[0].id
     domain_name     = aws_cloudfront_distribution.website[0].domain_name
     host            = local.website_attach_on == 1 ? var.website_domain : aws_cloudfront_distribution.website[0].domain_name
     price_class     = aws_cloudfront_distribution.website[0].price_class
+    dns_in_route53  = local.website_dns_managed
     noindex         = var.website_noindex
     deploy_role_arn = local.website_deploy_on == 1 ? aws_iam_role.website_deploy[0].arn : null
     certificate_validation = local.website_cert_on == 1 ? [
