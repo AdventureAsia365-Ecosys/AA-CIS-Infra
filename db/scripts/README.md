@@ -454,3 +454,16 @@ TripPlanner tenant tables and their visible totals, the linked and unlinked cust
 `SCRIPT BK …` (the free-text census of the agency's Booking rows, the partner's erased name and status, name hits, the
 erasure log), `SCRIPT VERDICT …` for TripPlanner (INCONCLUSIVE when no session row is visible) and Booking, then
 `SCRIPT CRM …` as information only (the CRM erasure stage is not built). Counts, modes and statuses only.
+
+`aa1186_redteam_ai_toggle.py` (AA-1186, S298, Dev only; WRITE, `ACTION = "on"` as merged): switches
+`crm.tenant_settings.ai_enabled` for ONE synthetic CRM agency, the seed key `harbour-lights` (tenant id = the AA-Partner
+seeder's UUIDv5 of the key, `app/seed/catalogue.py`), so the CRM half of the AA-1186 red-team
+(AA-Partner `api/scripts/aa1166_redteam_crm.py`) is not refused `ai_disabled`. Writes as `crm_owner` (`SET LOCAL ROLE`,
+`app.tenant_id` = that id, FORCE RLS) in one transaction. Refuses unless the master may switch to `crm_owner`, exactly
+one `crm.tenant` row has the id and it is `is_synthetic`, not `is_pilot`, untrashed and `active`, and exactly one
+untrashed settings row exists (never inserted here). Already at the target: nothing written (`SCRIPT summary … "writes":
+0`). Else an `UPDATE` guarded on the current value that must report `UPDATE 1`, one `crm.audit_event` row (aa_ops,
+`script:db-migrate-aa1186`, fields `{ai_enabled}`, reason `redteam_ai_on|off`) and a re-read. Budget and every other
+setting stay as they are. Prints the tenant id and booleans only. After the run: a one-line PR `ACTION = "off"` and
+dispatch again. Tests: `db/tests/test_aa1186_redteam_ai_toggle.py` (fake connection) and `…_pg.py` (local PostgreSQL,
+FORCE RLS and the PII guard).
