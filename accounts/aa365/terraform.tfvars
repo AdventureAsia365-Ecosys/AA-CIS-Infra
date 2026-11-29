@@ -53,6 +53,9 @@ booking_github_repo_id = "1418188499"
 # AA-Partner (S248, AA-933): immutable GitHub repo id — pins the aa-crm-dev-app-deploy OIDC trust to this repo.
 crm_github_repo_id = "1430388300"
 
+# AA-1192 (S298): the commercial site repo AA-Website; turns on the aa-website-dev-deploy OIDC role.
+website_github_repo_id = "1476204368"
+
 # AA-939 (S249): the CRM web signs in with the partner pool (partner-web client, MFA required). The e2e users exist on
 # the partner pool and are members of the synthetic agencies; after the apply: crm_dev_identity.py web-secret --pool
 # partner --apply, then deploy the web.
