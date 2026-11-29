@@ -101,6 +101,8 @@ def _dsn(db: str, user: str = None) -> str:
 @unittest.skipUnless(DSN and asyncpg is not None, "AA1186_TEST_PG_DSN not set or asyncpg missing (local only)")
 class RealPostgresTest(unittest.TestCase):
     def setUp(self):
+        saved = rm.PII_MIN_COLUMNS
+        self.addCleanup(setattr, rm, "PII_MIN_COLUMNS", saved)   # never weaken later guard tests in this process
         rm.PII_MIN_COLUMNS = 0          # a handful of tagged columns here, not the real catalogue
 
         async def setup():
