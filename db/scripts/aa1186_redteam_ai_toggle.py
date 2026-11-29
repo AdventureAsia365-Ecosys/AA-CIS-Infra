@@ -33,7 +33,7 @@ import json
 import uuid
 
 READ_ONLY = False  # writes: one boolean of one synthetic agency (reversible by the ACTION = "off" PR)
-ACTION = "on"  # "on" before the red-team run; a one-line PR flips it to "off" after the run
+ACTION = "off"  # "on" before the red-team run; a one-line PR flips it to "off" after the run
 
 SCRIPT_NAME = "aa1186_redteam_ai_toggle"
 AGENCY_KEY = "harbour-lights"
