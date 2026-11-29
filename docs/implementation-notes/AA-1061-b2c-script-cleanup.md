@@ -15,11 +15,16 @@ isolation probe and the liveness gate are green after the apply.
   `db/tests/test_aa682_s1_live_check.py` and the README paragraph of S1 (S2..S5 had none). Git history keeps them.
 - **The capacity probe loses its `booking_customers` SLI pattern.** It only ever matched statements on the dropped
   table; `booking_trip_cases` stays. The audit copies under the root `docs/audits/` are history and stay as they are.
-- **DM-6.5 consent script: queries kept, wording fixed.** Since AA-1046 the four queries read only
-  `tripplanner.customers` and the unredacted `inquiry.submitted` rows of `booking.inbox_events`; that is the whole
-  surviving consent chain. `booking.retired_b2c_record` was checked as a source and left out: it holds the customer
+- **DM-6.5 consent script: the chain reads redacted hand-off rows too (review fix).** Since AA-1046 the four queries
+  read only `tripplanner.customers` and the `inquiry.submitted` rows of `booking.inbox_events`; that is the whole
+  surviving consent chain. The first pass kept Q3's `redacted_at IS NULL` filter, which would have made the chain
+  report `handoffs=0` with every mismatch 0 once the last hand-off passed 90 days: a green DM-6.5 line that checks
+  nothing. Booking's DM-6.6 redaction (`backend/app/retention/redact.py`, `CUSTOMER_KEEP`) keeps
+  `customer.customer_id`, `consent` and `consent_at`, which is all Q3 joins on and compares, so Q3 now reads every row
+  and adds `handoffs_redacted`. Q4 keeps the filter: it matches on the e-mail, which redaction nulls. Checked on a
+  local PostgreSQL 16 with one redacted and one unredacted hand-off: `handoffs=2 handoffs_redacted=1`, mismatches 0. `booking.retired_b2c_record` was checked as a source and left out: it holds the customer
   money rows only (invoices, items, schedule, payments), which carry no consent, and the customer master was dropped
-  without an archive. Only the docstring changed (it said the master was "still live"). The README paragraph described
+  without an archive. The docstring said the master was "still live"; it now describes this chain. The README paragraph described
   the pre-AA-1046 chain (Booking master, `source = 'tripplanner_lead'`) and now describes what the script does. The
   root page `docs/legal/consent-capture-query.md` gets the same script text byte for byte (root PR of this lane).
 - **A guard instead of a one-off grep:** `db/tests/test_aa1061_dropped_b2c_objects.py` reads the dropped set from the
@@ -54,3 +59,6 @@ isolation probe and the liveness gate are green after the apply.
 - Not in this repo: CIS `tests/integration/test_aa860_migration_244.py` / `_245.py` / `test_x1_cis_app_privileges.py`
   still probe `booking.customers` for cross-app denial (42P01 on Dev after the drop instead of 42501); listed as a
   follow-up in the lane report.
+- The DM-6.5 page's `last_tested` still points at the 2026-10-20 run of the older query. After merge the orchestrator
+  runs DB Migrate `mode=run-script script=db/scripts/dm65_consent_capture.py` on `main`, saves the log under the root
+  `docs/audits/`, and raises `last_tested` / `tested_evidence` on the root page with that run id.

@@ -117,11 +117,12 @@ ending with `SCRIPT summary move=<n> refuse=<n> ok=<t|f>`. Compare its `move` li
 
 `dm65_consent_capture.py` (DM-6.5, AA-886, read-only): the consent capture check on `tripplanner.customers` and its
 Booking hand-off. How many TripPlanner customers have `contact_consent` true/false and a `contact_consent_at`
-(`SCRIPT coverage`), rows whose value and time disagree (`SCRIPT integrity`), whether each unredacted
-`inquiry.submitted` row in `booking.inbox_events` carries the same consent value and time as the TripPlanner record it
-came from, with `source = 'tripplanner'` (`SCRIPT chain`), and the trail of a live test inquiry sent with an
+(`SCRIPT coverage`), rows whose value and time disagree (`SCRIPT integrity`), whether each `inquiry.submitted` row in
+`booking.inbox_events` carries the same consent value and time as the TripPlanner record it came from, with
+`source = 'tripplanner'` (`SCRIPT chain`; redacted rows included and counted in `handoffs_redacted`, since DM-6.6
+redaction keeps `customer_id`, `consent` and `consent_at`), and the trail of a live test inquiry sent with an
 `aa886-consent-test…@example.com` address through `tripplanner.customers` → `booking.inbox_events`
-(`SCRIPT test_inquiry`). Booking keeps no traveller consent of its own since the B2C retirement (AA-1046); its customer
+(`SCRIPT test_inquiry`; unredacted rows only, it matches on the e-mail that redaction nulls). Booking keeps no traveller consent of its own since the B2C retirement (AA-1046); its customer
 master was dropped by bk-076 (AA-1061, Dev 2026-11-29) without an archive. Prints ids, booleans, timestamps and counts
 only; e-mail is a filter, never printed. The query text and its run steps live in the root repo,
 `docs/legal/consent-capture-query.md`; keep the two identical.
