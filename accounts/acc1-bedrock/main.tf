@@ -11,8 +11,9 @@
 #     actions) on the 13 chat models of the gateway, through their global. inference profiles (and, AA-1138, the CRM's
 #     Claude Haiku 5.5 through its us. profile: local.crm_us_models), plus the free, read-only
 #     ListFoundationModels the CIS lifecycle sync reads per Bedrock connection.
-#   - nothing else: no Batch (no batch service role, no CreateModelInvocationJob, no PassRole), no Cost Explorer
-#     reader, no embeddings (Cohere Embed v4 stays on acc2 / acc3). Adding a model = a new id in local.chat_models
+#   - nothing else: no Batch (no batch service role, no CreateModelInvocationJob, no PassRole), no embeddings
+#     (Cohere Embed v4 stays on acc2 / acc3). The one other role on acc1 is the read-only cost role
+#     AA1-CostExplorer-Reader (cost_explorer_reader.tf, AA-1197 S299, root ADR 0001a Note S299). Adding a model = a new id in local.chat_models
 #     plus the CIS deployment row (migration), the same pair as on acc3.
 #
 # IAM note (AA-296, AA-CIS-App shared/llm_client/bedrock_satellite.py): on an assumed-role session Bedrock also

@@ -1,9 +1,11 @@
 # =============================================================================
 # AA-1095 (S278) — account 1 (acc1, a personal account), us-west-1
-# Minimal root, separate state, scoped ONLY to the Bedrock invoker IAM role (main.tf) and, since AA-1096 (S279), a
+# Minimal root, separate state, scoped ONLY to the Bedrock invoker IAM role (main.tf), since AA-1096 (S279) a
 # billing-only spend ALERT (cost_guard.tf: a free budget + Cost Anomaly Detection monitor that only send e-mails,
-# never a stop; root ADR 0001a, Note S279). Nothing else of the ecosystem runs on acc1: no data, no secret, no compute,
-# no Batch, no Cost Explorer reader (root ADR 0001a, Note S278).
+# never a stop; root ADR 0001a, Note S279) and, since AA-1197 (S299), the read-only cost role AA1-CostExplorer-Reader
+# (cost_explorer_reader.tf: Cost Explorer + invoice summaries / PDF read, assumed by the acc2 CIS task role with an
+# ExternalId; root ADR 0001a, Note S299). Nothing else of the ecosystem runs on acc1: no data, no secret, no compute,
+# no Batch (root ADR 0001a, Note S278).
 # Does NOT touch accounts/aa365, accounts/acc3-bedrock or accounts/management.
 #
 # Why acc1 again. AWS refuses 7 of the gateway's chat models on acc3 at account level (open AWS cases); acc1

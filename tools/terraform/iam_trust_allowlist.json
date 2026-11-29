@@ -41,6 +41,18 @@
       "reason": "AA-623: the acc2 CIS ECS task role reads acc3 Cost Explorer (ExternalId pinned)"
     },
     {
+      "match": "accounts/acc1-bedrock:aws_iam_role.cost_explorer_reader",
+      "kind": "AWS",
+      "principal": "arn:*:iam::*:role/aa-cis-dev-ecs-task-role",
+      "reason": "AA-1197 (S299): the acc2 CIS ECS task role reads acc1 Cost Explorer and invoice summaries / PDF, read only (ExternalId pinned; acc1 pays the organization of acc1 + acc3; root ADR 0001a Note S299)"
+    },
+    {
+      "match": "accounts/management:aws_iam_role.cost_explorer_reader",
+      "kind": "AWS",
+      "principal": "arn:*:iam::*:role/aa-cis-dev-ecs-task-role",
+      "reason": "AA-1197 (S299): the nonprod account's CIS ECS task role reads the management account's Cost Explorer (pro forma under the Billing Transfer), read only (ExternalId pinned; caller account from the input cost_reader_caller_account_id)"
+    },
+    {
       "match": "accounts/aa365:aws_iam_role.org_access",
       "kind": "AWS",
       "principal": "arn:*:iam::*:role/aa-org-member-access",

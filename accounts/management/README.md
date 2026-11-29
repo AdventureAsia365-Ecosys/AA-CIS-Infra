@@ -26,6 +26,7 @@ runs in the management account, because SCPs do not apply there.
 | `budgets.tf` | Organization budget, one budget per account, one Cost Anomaly Detection monitor + daily e-mail per account |
 | `cost_anomaly_app_tag.tf` | One anomaly monitor per `App` tag value + one daily e-mail, off until the nonprod account joins and `App` is active here (`app_tag_anomaly_monitors_enabled`, AA-896). `App` is active since 29/11, but Cost Anomaly Detection does not alert under the Billing Transfer (S298), so the flag stays off |
 | `cloudtrail.tf` | Organization trail `aa-org-trail`, its KMS key and its bucket (Object Lock GOVERNANCE, 365 days) |
+| `cost_explorer_reader.tf` | Role `AA4-CostExplorer-Reader` (AA-1197, S299): the nonprod account's CIS ECS task role reads this organization's Cost Explorer (pro forma under the Billing Transfer), read only (`ce:GetCostAndUsage`, `GetCostForecast`, `GetDimensionValues`), ExternalId pinned; created only when `cost_reader_caller_account_id` is set; bootstrap object, applied locally (§11); 0 USD for the role, 0.01 USD per Cost Explorer request |
 | `cicd.tf` | GitHub OIDC provider, CI roles `aa-terraform-plan` (read only) and `aa-terraform-apply` (+ boundary `aa-terraform-apply-boundary`); bootstrap objects, applied locally (§11) |
 | `terraform.tfvars.example` | Every input; copy to `terraform.tfvars` (git-ignored: the repo is public, no account ID, name or e-mail is committed) |
 
@@ -473,7 +474,8 @@ root warn and skip (they fail instead once the repo variable `MGMT_CI_LIVE` is `
 - **`account:*` is local only.** Alternate contacts, the account name and other Account Management settings (of this
   or a member account) are never changed by CI; they stay console or local-apply steps (§2 step 1). The trusted access
   for `account.amazonaws.com` in `organization.tf` only lets a local session set them from here.
-- **Bootstrap objects.** Everything in `cicd.tf` (OIDC provider, both roles, their policies, the boundary) is changed
+- **Bootstrap objects.** Everything in `cicd.tf` (OIDC provider, both roles, their policies, the boundary), the role
+  `aa-org-member-access` and the role `AA4-CostExplorer-Reader` (`cost_explorer_reader.tf`, AA-1197) are changed
   only by a local apply (§4 wrapper). A CI apply of such a change fails with AccessDenied by design.
 
 ### 11.1 One-time bootstrap (local, tech lead's session)
