@@ -3,8 +3,9 @@
 No database, no asyncpg: a fake connection answers the script's four queries by identity and records them.
 The script itself was run against a local PostgreSQL 16 with the Dev columns of booking.inbox_events and
 tripplanner.customers, in a `default_transaction_read_only = on` session like the runner opens: all four queries
-ran, a write in the same session failed with SQLSTATE 25006. AA-1046: since Booking bk-045 the script no longer
-reads booking.customers (dropped); the hand-off chain reads the unredacted inquiry.submitted inbox rows.
+ran, a write in the same session failed with SQLSTATE 25006. AA-1046: since the B2C retirement the script no longer
+reads the Booking customer master (dropped by bk-076); the hand-off chain reads the unredacted inquiry.submitted
+inbox rows.
 Run: python3 -m unittest discover -s db/tests -v
 """
 import asyncio
@@ -102,7 +103,7 @@ class ShapeTest(unittest.TestCase):
         for name in ("Q1", "Q2", "Q3", "Q4"):
             tables |= set(re.findall(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z_]+\.[a-z_]+)", _norm(getattr(script, name))))
         self.assertEqual(tables, {"booking.inbox_events", "tripplanner.customers"})
-        # AA-1046: booking.customers is dropped by Booking bk-045; no query may name it
+        # AA-1046 / AA-1061: Booking bk-076 dropped booking.customers; no query may name it
         for name in ("Q1", "Q2", "Q3", "Q4"):
             self.assertNotIn("booking.customers", getattr(script, name), name)
 

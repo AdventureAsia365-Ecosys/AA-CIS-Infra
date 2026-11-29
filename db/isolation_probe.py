@@ -157,7 +157,7 @@ OWNERS = {
                           runtime_privileges=(RuntimePrivileges(
                               "booking", ("booking",), BASELINE,
                               (("tables", DML), ("sequences", ("SELECT", "USAGE")), ("functions", ("EXECUTE",))),
-                              # AA-1046 (bk-045): the archive of the retired customer money rows, owner-only.
+                              # AA-1046 (bk-076): the archive of the retired customer money rows, owner-only.
                               ("booking.retired_b2c_record",)),)),
     "tripplanner": ProbeOwner(("tripplanner",), "tripplanner", "tp_owner", "tp-013",
                               (("tripplanner", "tripplanner/dev/database-url"),),

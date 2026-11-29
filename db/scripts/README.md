@@ -115,13 +115,16 @@ compares them once `db/migrations/cis/245_x1_cis_owner.sql` is copied) and every
 refuse (`SCRIPT refuse …`, a third owner, a SECURITY DEFINER routine, the FORCE set, default ACL rows, rl-002's shape),
 ending with `SCRIPT summary move=<n> refuse=<n> ok=<t|f>`. Compare its `move` lines with the 245 apply's NOTICE lines.
 
-`dm65_consent_capture.py` (DM-6.5, AA-886, read-only): the consent capture check. Per app and source, how many
-customers have `contact_consent` true/false and a `contact_consent_at` (`SCRIPT coverage`), rows whose value and time
-disagree (`SCRIPT integrity`), whether each `tripplanner.customers` row reached the Booking master with the same value,
-time and `source = 'tripplanner_lead'` (`SCRIPT chain`), and the trail of a live test inquiry sent with an
-`aa886-consent-test…@example.com` address through `tripplanner.customers` → `booking.inbox_events` → `booking.customers`
-(`SCRIPT test_inquiry`). Prints ids, booleans, timestamps and counts only; e-mail is a filter, never printed. The query
-text and its run steps live in the root repo, `docs/legal/consent-capture-query.md`; keep the two identical.
+`dm65_consent_capture.py` (DM-6.5, AA-886, read-only): the consent capture check on `tripplanner.customers` and its
+Booking hand-off. How many TripPlanner customers have `contact_consent` true/false and a `contact_consent_at`
+(`SCRIPT coverage`), rows whose value and time disagree (`SCRIPT integrity`), whether each unredacted
+`inquiry.submitted` row in `booking.inbox_events` carries the same consent value and time as the TripPlanner record it
+came from, with `source = 'tripplanner'` (`SCRIPT chain`), and the trail of a live test inquiry sent with an
+`aa886-consent-test…@example.com` address through `tripplanner.customers` → `booking.inbox_events`
+(`SCRIPT test_inquiry`). Booking keeps no traveller consent of its own since the B2C retirement (AA-1046); its customer
+master was dropped by bk-076 (AA-1061, Dev 2026-11-29) without an archive. Prints ids, booleans, timestamps and counts
+only; e-mail is a filter, never printed. The query text and its run steps live in the root repo,
+`docs/legal/consent-capture-query.md`; keep the two identical.
 
 `session_info.py` is a read-only smoke test (prints `session_user`, database, server version and the
 session settings): use it to check the mode after a change to the runner or the migrator task definition.
@@ -261,17 +264,6 @@ prints the expected from price (`SCRIPT expect … rrp=235.00` with the default 
 serves now (`SCRIPT verify what=from_price_now …`), so a later DRY RUN shows the result. Apply = one-line PR
 `READ_ONLY = False`; cleanup = one-line PR `ACTION = "cleanup"` (components removed, contract expired, supply
 inactive; the rule stays, rules are append-only). Notes: `docs/implementation-notes/AA-1029.md`.
-
-`aa682_s1_live_check.py` (AA-682 S1, S252, Dev only; merged `MODE = "dry_run"`): the supplier-bookings live check
-(Booking bk-026; the agent's Dev staff sessions are read-only, so the writes are SQL as `bk_owner`). One transaction: a
-`SYNTHETIC S252 AA-682` supplier (room type + service), a synthetic customer (`…@example.invalid`), a B2C trip case at
-`confirmed` with an approved V1 of two supply items, two supplier bookings generated → requested (the case moves to
-`supplier_confirming` as the system) → confirmed; savepoint checks that the database refuses an illegal edge, a second
-live booking of one item, B2C `pre_departure` and a money status; `SCRIPT verify what=b2c … supply=booked`. With a
-confirmed hold of the AA-973 seed partner whose line is still `on_request`, it also links, requests and confirms a
-supplier booking for it and accepts the line (`line.confirmed` in `booking.outbox`); else `SCRIPT skip what=b2b`.
-`dry_run` rolls everything back after the checks; apply = one-line PR `MODE = "apply"` (commits only when the verdict is
-ok; idempotent per UTC day). Refuses without bk-026. Notes: AA-Booking `docs/implementation-notes/AA-682.md`.
 
 `aa991_freshness_probe.py` (AA-991, S251, read-only): the downstream freshness probe. Inside one read-only snapshot
 it switches to `cis_app` and counts, per layer, the links that did not follow a tour's atoms (`SCRIPT metric name=…
