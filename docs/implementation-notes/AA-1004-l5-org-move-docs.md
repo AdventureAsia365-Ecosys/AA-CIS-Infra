@@ -45,8 +45,11 @@ corrections won), and adds `docs/runbooks/org-move-day-of-checklist.md` for 02/1
 - The day-of LLM smoke uses the existing CIS probe job (one call per enabled deployment through `LLMClient`, logged
   as `adhoc_conn_test`) instead of a new script; a live run needs `LLM_DAILY_PROBE=on`, with "Test connection" as the
   fallback.
-- Pausing the CIS daily Cost Explorer refresh is left as an option for the tech lead: it avoids a possible zero
-  overwrite of late-November rows but leaves the Spend page stale until 07/12.
+- Pausing the CIS daily Cost Explorer refresh is left as an option for the tech lead. Its window is the month to
+  date (from the 1st) or 5 days back, whichever starts earlier, so every December run asks again for 01/12-02/12 and
+  the 03/12-06/12 runs also for 28/11-30/11. Off until 06/12 protects the late-November rows only; 01/12-02/12 stay
+  exposed (0 or pro forma, reconcile `mismatch`) unless it stays off until 01/01, which leaves no December Cost
+  Explorer data in CIS for the month. Review fix (S298): the first draft wrongly said 07/12 ended the exposure.
 
 ## Should know
 

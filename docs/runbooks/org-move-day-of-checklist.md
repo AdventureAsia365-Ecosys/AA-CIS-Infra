@@ -54,16 +54,26 @@ Why 1.8, and the caveat for the days after it (CIS code, read only):
 
 - After the accept, the nonprod account no longer sees its reseller-era Cost Explorer data. The CIS daily refresh
   (`api/services/cost_explorer_daily.py`, job `cost_explorer_refresh`) fetches the month to date and reaches back
-  `FINAL_AFTER` (3 days) + `CE_LAG` (2 days), so on 03/12-06/12 it asks again for late-November and early-December
-  days the account can no longer see.
+  `FINAL_AFTER` (3 days) + `CE_LAG` (2 days): `refresh_window(today)` starts at the earlier of the 1st of the current
+  UTC month and today minus 5 days. So the runs of 03/12-06/12 ask again for 28/11-02/12 (shrinking day by day), and
+  every run from 07/12 to 31/12 still asks again for 01/12 and 02/12, because the month to date starts on the 1st.
+  The account can no longer see any of 01/12 or the hours of 02/12 before the accept. Only from 01/01 does the window
+  (from 27/12) stop reaching days before the accept.
+- Opening Spend › By app for December also re-reads the App-tag split of the month to date when its stored data is
+  stale (the lazy refresh in `api/services/platform_cost.py`); the daily switch below does not stop it.
 - Snapshot rows are insert-only and readers take the newest fetch per account, service and day
   (`shared/aws_client/cost_explorer.py`). If Cost Explorer then answers with no groups, the rows of step 1.8 stay; if it
   answers with zero-valued groups, a zero becomes the newest value and hides the pre-move figure (not checked which).
   Either way the last days before the move never get their final values in CIS: step 1.8 is the best figure CIS will
   hold, and the final November figure comes from the reseller's statement (readiness question R5).
-- Optional, tech lead's call: switch the daily refresh off right after step 1.8 (`cis.spend.ce_daily_refresh_enabled`,
-  Platform › Settings, area spend) and back on from 07/12, when its window no longer reaches days before the accept.
-  The Spend page shows a "stale" badge in between, as expected.
+- Optional, tech lead's call, with the daily switch `cis.spend.ce_daily_refresh_enabled` (Platform › Settings, area
+  spend), off right after step 1.8:
+  - **Off until 01/01**: no run asks again for a pre-accept day, but CIS holds no December Cost Explorer data for the
+    whole month (Spend shows the "stale" badge, the nightly reconcile has no December figures to compare).
+  - **Off until 06/12, back on from 07/12**: the late-November rows of step 1.8 are safe, but 01/12 and the pre-accept
+    part of 02/12 may read 0 or pro forma in CIS for the rest of December, and the nightly reconcile then reports
+    `mismatch` for the nonprod account's Bedrock connections on 01/12 and 02/12. Expected, not a fault.
+  - Left on, both of the above apply to 28/11-30/11 as well until 06/12.
 - The nightly LLM cost reconcile (`services/llm_cost/reconcile.py`) compares the stored Bedrock gross usage of each
   AWS account with `shared.llm_call_log`. From the accept, the nonprod account's figures are pro forma (the
   reseller's pricing plan, credits not shown), and 02/12 is split between two payers. So `mismatch` rows for the
@@ -159,7 +169,8 @@ Rollback from here: README §9, row "in `Transitional`" (move it to the root fir
   record it; budgets are the only spend alarm now, so agree tighter or daily budgets on the nonprod account with the
   tech lead.
 - **Cost reconcile.** Review the nonprod account's Bedrock `mismatch` rows of 02/12 onward against the pricing plan;
-  switch the daily Cost Explorer refresh back on if it was paused (from 07/12).
+  if the daily Cost Explorer refresh was paused, switch it back on on the date the tech lead chose (07/12, accepting
+  0 or pro forma for 01/12-02/12 and their `mismatch` rows, or 01/01).
 - **CloudTrail second copy.** About 17-53 USD per 30 days until `aa-cis-dev-trail` is removed (README §8, §10): read
   the CloudTrail line in Cost Explorer after a few days; after 7 days of clean `aa-org-trail` delivery, remove the
   account's own trail through the CI apply role (README §8).
