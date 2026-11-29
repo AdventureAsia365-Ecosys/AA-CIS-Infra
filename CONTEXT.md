@@ -455,6 +455,18 @@ accounts/
                                    bronze bucket-policy statement AllowPhotosCdnRead (GetObject photos/* for
                                    that distribution only, no ListBucket). The CIS /content/photos/{id}
                                    302 points here; output photos_cdn)
+    website_edge.tf               (AA-1192, edge: the commercial site of repo AA-Website. Private bucket
+                                   aa-website-<env>-site-<account> (BPA, owner enforced, SSE-S3, TLS only,
+                                   versioned, noncurrent expiry var.website_noncurrent_days) -> CloudFront with OAC
+                                   (bucket policy GetObject for that distribution only, no ListBucket), root object
+                                   index.html, 403/404 -> /404.html as 404, path-only cache policy, headers policy
+                                   with the apps' security headers + strict CSP + X-Robots-Tag noindex
+                                   (var.website_noindex), PriceClass_200, no WAF / logs. Host: the default
+                                   *.cloudfront.net until var.website_domain (ACM us-east-1, validation CNAME added
+                                   by hand at the company DNS) and var.website_domain_attach. OIDC role
+                                   aa-website-<env>-deploy (only once var.website_github_repo_id is set; immutable
+                                   subject, environment dev, main) for s3 sync + invalidation; output website_edge;
+                                   tags App = website)
     alb_rules.tf                  (AA-931, v2.2 V3: the one priority map for the shared ALB :80 listener rules +
                                    the X-AA-Origin header name; order = CloudFront host rules < "any
                                    X-AA-Origin -> 403" < API Gateway path rules < default; checked by

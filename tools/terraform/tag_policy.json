@@ -10,8 +10,8 @@
       "values": ["aa-ecosys"]
     },
     "App": {
-      "values": ["cis", "booking", "tripplanner", "crm", "identity", "shared", "ecosystem"],
-      "note": "who pays; shared = runtime platform used by several apps in one environment, ecosystem = organization-level governance"
+      "values": ["cis", "booking", "tripplanner", "crm", "website", "identity", "shared", "ecosystem"],
+      "note": "who pays; website = the public commercial site (AA-Website), shared = runtime platform used by several apps in one environment, ecosystem = organization-level governance"
     },
     "Component": {
       "values": [
