@@ -331,6 +331,12 @@ for the CRM job-worker statement groups (accepted-proposal check, agency status 
 texts) and the eviction rate. Prints `COUNTS ` lines: counters only, never row values; never resets the statistics.
 Delete it once the C4.3 W49 review confirms the change.
 
+`aa838_s291_savepoint_counts.py` (AA-838, S291 script added in S299 for ops calendar line OC-072; read-only,
+`READ_ONLY = True`): two `pg_stat_statements` snapshots 120 s apart, per role the savepoint statement entries split into
+asyncpg counter names and the depth names of the S296 savepoint PRs (`crm_sp_`, `bk_sp_`, `cis_sp_`), the new
+asyncpg-named entries per minute (must be 0 per role) and the eviction rate. Prints `COUNTS ` lines: counters only,
+never statement text or row values; never resets the statistics. Delete it once OC-072 is closed.
+
 `aa838_s291_explain.py` (AA-838 / AA-1126, S291, one-off before the AA-CIS-App S291 follow-ups merge; read-only,
 `READ_ONLY = True`): old vs new plans of the CIS reads changed in S291 (`REQUEST_TOURS_SQL`, anomaly-breaker
 `TODAY_SQL` / `BASELINE_SQL`, the two Tenant 360 cost sums). Prints `SCRIPT ` lines: timings, buffers, plan node types,
