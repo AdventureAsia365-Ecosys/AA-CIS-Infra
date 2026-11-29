@@ -2,7 +2,7 @@
 in-memory stand-in of crm.tenant / crm.tenant_settings / crm.audit_event.
 
 The stand-in answers the script's SQL by its exact text (a changed statement fails the test) and honours the
-transaction (a raise rolls every change back). Covered: the shape check (a write script, ACTION "on" as merged), the
+transaction (a raise rolls every change back). Covered: the shape check (a write script, ACTION "on" or "off"), the
 seed id derivation, on / off / idempotence, the one-row update guard, every refusal, and that no name is printed.
 Run: python3 -m unittest discover -s db/tests -v
 """
@@ -134,7 +134,7 @@ class Shape(unittest.TestCase):
         source = (ROOT / PATH).read_text()
         self.assertEqual(rm.script_errors(source, PATH), [])
         self.assertFalse(rm.script_is_read_only(source))
-        self.assertEqual(script.ACTION, "on")
+        self.assertIn(script.ACTION, ("on", "off"))   # "on" for a run, a one-line PR flips it to "off" after
         self.assertEqual(sum(1 for line in source.splitlines() if line.startswith("ACTION = ")), 1)
 
     def test_seed_id_and_owner_role(self):
@@ -185,7 +185,7 @@ class Toggle(unittest.TestCase):
         buf = io.StringIO()
         with redirect_stdout(buf):
             self.assertEqual(asyncio.run(script.main(db)), 0)
-        self.assertIs(db.settings[HARBOUR_LIGHTS]["ai_enabled"], True)
+        self.assertIs(db.settings[HARBOUR_LIGHTS]["ai_enabled"], script.ACTION == "on")
 
     def refused(self, db, needle, action="on"):
         before = db.state()
