@@ -201,6 +201,8 @@ ALLOWLIST: dict[str, dict[str, str]] = {
         "booking.v_from_prices:cis_app": "contract: price.from.v1, the Content studio Marketplace from price (bk-040)",
         "booking.v_supply_suppliers:cis_app":
             "contract: supply.supplier.v1, supplier identity for the CIS content workspace links (bk-073)",
+        "booking.v_tenant_assortment_v1:cis_app":
+            "contract: booking.assortment.v1, the per-agency assortment for the Content studio (bk-079)",
         "booking.v_tenant_billing_status:cis_app":
             "contract: agency billing status for the CIS tenant_billing_tick (bk-042)",
         "booking.v_tenant_erasure_report_v1:cis_app":

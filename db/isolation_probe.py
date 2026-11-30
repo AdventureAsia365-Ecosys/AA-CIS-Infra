@@ -213,6 +213,7 @@ CONSUMER_GRANTS = (
     ("cis_app", ("USAGE", "SELECT"), "booking.v_staff_role_capability", "bk-062"), # AA-1155 roles matrix page
     ("tripplanner", ("USAGE", "SELECT"), "booking.v_place_addons", "bk-068"),     # AA-1151 supply.place_addons.v1
     ("cis_app", ("USAGE", "SELECT"), "booking.v_supply_suppliers", "bk-073"),     # AA-1148 supply.supplier.v1
+    ("cis_app", ("USAGE", "SELECT"), "booking.v_tenant_assortment_v1", "bk-079"), # AA-1189 D2 booking.assortment.v1
 )
 CONSUMER_GRANT_KEYS = tuple(sorted({k for *_, k in CONSUMER_GRANTS if k}))
 # DB Migrate mode=set-password (X1 S12) ends with COMMENT ON ROLE <role> IS '<marker> <UTC time> …': a
@@ -331,6 +332,8 @@ CROSS_APP = (
     ("booking", "shared.staff_role", ("462",)),
     # The Booking custom role tables are Booking-only; CIS reads the key-only view booking.v_staff_role_capability.
     (CIS_APP, "booking.staff_role", ("bk-062",) + CIS_APP_LOGIN_KEYS),
+    # AA-1189 D2: the assortment rule table is Booking-only; CIS reads booking.v_tenant_assortment_v1.
+    (CIS_APP, "booking.partner_assortment_rules", ("bk-079",) + CIS_APP_LOGIN_KEYS),
 )
 
 # AA-1105: the keys of the migrations that create a runtime schema later (owners.yaml schemas_from).
