@@ -54,8 +54,8 @@ on:
       - "accounts/management/**"
       - "accounts/aa365/versions.tf" # S271: provider default_tags (test_tag_guard.py)
       - "accounts/acc3-bedrock/versions.tf"
-      - "accounts/acc1-bedrock/versions.tf" # AA-1095: test_tag_guard.py ROOT_DEFAULTS
-      - "accounts/acc1-bedrock/cost_guard.tf" # AA-1096: test_aa1096_acc1_cost_guard.py (alert only)
+      - "accounts/acc1-bedrock/**" # AA-1095 tag defaults, AA-1096 resource set, AA-1197 cost reader (test_aa1197_cost_reader_roles.py)
+      - "accounts/aa365/cost_explorer_satellite_assume.tf" # AA-1197: the acc2 grants on the cost reader roles
       - "accounts/acc3-bedrock/cost_guard.tf" # AA-1113: test_aa1113_llm_budgets_marketplace.py (counts Marketplace)
       - ".github/scripts/workflow_lint.py" # S271 G15: test_workflow_lint.py
   push:
@@ -84,8 +84,8 @@ on:
       - "accounts/management/**"
       - "accounts/aa365/versions.tf" # S271: provider default_tags (test_tag_guard.py)
       - "accounts/acc3-bedrock/versions.tf"
-      - "accounts/acc1-bedrock/versions.tf" # AA-1095: test_tag_guard.py ROOT_DEFAULTS
-      - "accounts/acc1-bedrock/cost_guard.tf" # AA-1096: test_aa1096_acc1_cost_guard.py (alert only)
+      - "accounts/acc1-bedrock/**" # AA-1095 tag defaults, AA-1096 resource set, AA-1197 cost reader (test_aa1197_cost_reader_roles.py)
+      - "accounts/aa365/cost_explorer_satellite_assume.tf" # AA-1197: the acc2 grants on the cost reader roles
       - "accounts/acc3-bedrock/cost_guard.tf" # AA-1113: test_aa1113_llm_budgets_marketplace.py (counts Marketplace)
       - ".github/scripts/workflow_lint.py" # S271 G15: test_workflow_lint.py
 
