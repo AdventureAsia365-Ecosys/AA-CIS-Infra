@@ -159,7 +159,9 @@ resource "aws_db_instance" "main" {
   deletion_protection = true
 
   # Backup. ADR 0019 d16 (S265, tech lead yes): 14 days for the pilot window; free up to the provisioned DB storage
-  # in the region, then 0.095 USD per GB-month (estimated under 1 USD a month). In-place modify, no reboot.
+  # in the region, then 0.095 USD per GB-month. The "under 1 USD a month" estimate was wrong: the 7 extra days add
+  # ~41 GB, ~3.9 USD/month; charged backup in total ran 4-12 USD/month in November 2026 (S299 cost history 4.3).
+  # In-place modify, no reboot.
   backup_retention_period = 14
   backup_window           = "03:00-04:00"
   maintenance_window      = "mon:04:00-mon:05:00"

@@ -33,8 +33,9 @@ name: Image Scan (running images)
 # No pip install in the scan job: it holds the plan role's credentials; only stdlib Python and the pinned binaries run.
 #
 # Cost (D-19): GitHub runners are outside AWS, so an ECR pull is data transfer out. Only a NEW digest is pulled (the
-# SBOM cache), i.e. roughly the images deployed since the night before: a few GB a month, inside the 100 GB/month
-# free tier of data transfer out, so 0 USD; one S3 PUT a night (< 0.01 USD/month); Actions minutes free (public repo).
+# SBOM cache), i.e. roughly the images deployed since the night before: a few GB a month. This account shows no
+# data-transfer-out free tier (billed from the first GB, S299 cost history 4.8/4.17): measured 21-28/11/2026
+# ~0.075 USD/day, about 2 USD/month; one S3 PUT a night (< 0.01 USD/month); Actions minutes free (public repo).
 # Triggers: nightly, and by hand (after a rebuild, to read the new digests at once).
 on:
   workflow_dispatch:

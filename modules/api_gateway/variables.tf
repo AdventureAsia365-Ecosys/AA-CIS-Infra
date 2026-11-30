@@ -57,6 +57,15 @@ variable "enable_execution_logging" {
   default     = false
 }
 
+# S300 — detailed CloudWatch metrics per resource-method (~5 custom metrics per route with traffic, ~0.30 USD each a
+# month). Off by default: no alarm, dashboard or ops page reads per-method metrics; the API-level ones are free.
+# Turn on only for a short diagnosis, then off again.
+variable "enable_detailed_metrics" {
+  description = "Enable detailed (per resource-method) CloudWatch metrics on the stage; billed as custom metrics, keep false outside a short diagnosis"
+  type        = bool
+  default     = false
+}
+
 # AA-876 — API Gateway throttling (WAF deferred per S241). Values are passed explicitly by the account root,
 # sized from the per-second peaks in the execution logs (see docs/implementation-notes/AA-876.md).
 variable "stage_throttle_rate_limit" {
