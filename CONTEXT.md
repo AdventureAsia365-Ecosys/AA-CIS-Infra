@@ -57,7 +57,7 @@ Account IDs: the account map in the root repo's onboarding page; never in this p
 
 | Account | Role in ecosystem | Managed here |
 |---------|-------------------|--------------|
-| acc1 | Payer of acc3's organization (S277). **Since S278 (AA-1095): `AA1-Bedrock-Invoker`, the Bedrock chat account while acc3 is blocked** (root ADR 0001a, Note S278); since S279 (AA-1096) also a billing-only spend alert (budget + anomaly monitor, e-mail only, never a stop; Note S279); nothing else of the ecosystem runs there | `accounts/acc1-bedrock/` |
+| acc1 | Payer of acc3's organization (S277). **Since S278 (AA-1095): `AA1-Bedrock-Invoker`, the Bedrock chat account while acc3 is blocked** (root ADR 0001a, Note S278); since S279 (AA-1096) also a billing-only spend alert (budget + anomaly monitor, e-mail only, never a stop; Note S279); since S299 (AA-1197) the read-only cost role `AA1-CostExplorer-Reader` (Cost Explorer + invoice summaries / PDF, assumed by the CIS task role; Note S299); nothing else of the ecosystem runs there | `accounts/acc1-bedrock/` |
 | acc2 (aa365) | **Main dev stack** (VPC/RDS/ECS/ALB/API GW/…) + CI/CD OIDC; Bedrock embeddings, the CRM guardrail and the acc2 candidate chat models (no route) | `accounts/aa365/` |
 | acc3 | `AA3-Bedrock-Invoker`: the **main** Bedrock chat account (root ADR 0009 decision 14: acc2 may also serve eval, judge and validate stages after the qualification ladder) | `accounts/acc3-bedrock/` |
 | management (`aa-management`) | The AA organization: OUs, SCPs, organization trail, budgets, anomaly monitors, IAM Identity Center; **no workload** | `accounts/management/` |
@@ -96,7 +96,7 @@ the next model on the same account, or the job retries. The cross-account assume
 lets the main stack (acc2) and TripPlanner reach Bedrock in acc3 lives in
 `accounts/aa365/bedrock_satellite_assume.tf` (caller side) and the `acc3-bedrock` root (trust side).
 The former `accounts/acc1-bedrock/` was destroyed on 28/10/2026 (7 resources, state bucket deleted) and removed from the repo (AA-998). AA-1095 (S278) brings a new, minimal `accounts/acc1-bedrock/` back: the role `AA1-Bedrock-Invoker` only (trust: the CIS ECS task role, ExternalId pinned, and since AA-1138 (S285) the
-AA-Partner CRM ECS task role with its own ExternalId, for the CRM draft stage's Claude entry (`modules/environment/crm_llm_acc1.tf`, `tools/terraform/tests/test_aa1138_crm_acc1.py`); invoke on the 13 chat models of the gateway through their `global.` profiles, and since AA-1138 the `us.` profile of Claude Haiku 5.5 for the CRM (`local.crm_us_models`: CRM text stays in US regions), plus `ListFoundationModels`), its own state bucket on acc1, applied locally with the acc1 SSO profile. The caller side is the `AssumeSatelliteBedrockInvokerAcc1` statement of `accounts/aa365/bedrock_satellite_assume.tf` and the env `BEDROCK_ACCT_PAYER` on the CIS api and worker (`modules/ecs`), which the CIS connection `acc1` names. acc1 is a personal account, so its ID follows the `MGMT_ACCOUNT_ID` pattern and never appears in this repo: `TF_VAR_bedrock_acct_payer_id` from the repo secret `BEDROCK_ACCT_PAYER_ID` in the three Terraform workflows (unset: no acc1 statement, empty env), and for the acc1 root `-backend-config` plus an untracked `terraform.tfvars` (`tools/terraform/tests/test_aa1095_acc1_no_id.py`). No Batch, Cost Explorer reader or TripPlanner grant on acc1. Spend on acc1 is ALERT ONLY (tech lead S279, AA-1096, root ADR 0001a Note S279): the CIS gateway connection `acc1` warns without a hard stop, and `accounts/acc1-bedrock/cost_guard.tf` adds a free monthly budget `aa1-llm-monthly-total` (100 USD, acc1's own usage via LinkedAccount since acc1 pays acc3's organization; e-mail at 50/80/100 % actual and 100 % forecast) and a CUSTOM LINKED_ACCOUNT anomaly monitor `aa1-spend` with a DAILY e-mail at >= 10 USD impact; no budget action, no SNS topic, recipient from the untracked `terraform.tfvars` (`tools/terraform/tests/test_aa1096_acc1_cost_guard.py`).
+AA-Partner CRM ECS task role with its own ExternalId, for the CRM draft stage's Claude entry (`modules/environment/crm_llm_acc1.tf`, `tools/terraform/tests/test_aa1138_crm_acc1.py`); invoke on the 13 chat models of the gateway through their `global.` profiles, and since AA-1138 the `us.` profile of Claude Haiku 5.5 for the CRM (`local.crm_us_models`: CRM text stays in US regions), plus `ListFoundationModels`), its own state bucket on acc1, applied locally with the acc1 SSO profile. The caller side is the `AssumeSatelliteBedrockInvokerAcc1` statement of `accounts/aa365/bedrock_satellite_assume.tf` and the env `BEDROCK_ACCT_PAYER` on the CIS api and worker (`modules/ecs`), which the CIS connection `acc1` names. acc1 is a personal account, so its ID follows the `MGMT_ACCOUNT_ID` pattern and never appears in this repo: `TF_VAR_bedrock_acct_payer_id` from the repo secret `BEDROCK_ACCT_PAYER_ID` in the three Terraform workflows (unset: no acc1 statement, empty env), and for the acc1 root `-backend-config` plus an untracked `terraform.tfvars` (`tools/terraform/tests/test_aa1095_acc1_no_id.py`). No Batch or TripPlanner grant on acc1. Since AA-1197 (S299, root ADR 0001a Note S299) one more role: the read-only cost role `AA1-CostExplorer-Reader` (`accounts/acc1-bedrock/cost_explorer_reader.tf`; see Cost Explorer read below). Spend on acc1 is ALERT ONLY (tech lead S279, AA-1096, root ADR 0001a Note S279): the CIS gateway connection `acc1` warns without a hard stop, and `accounts/acc1-bedrock/cost_guard.tf` adds a free monthly budget `aa1-llm-monthly-total` (100 USD, acc1's own usage via LinkedAccount since acc1 pays acc3's organization; e-mail at 50/80/100 % actual and 100 % forecast) and a CUSTOM LINKED_ACCOUNT anomaly monitor `aa1-spend` with a DAILY e-mail at >= 10 USD impact; no budget action, no SNS topic, recipient from the untracked `terraform.tfvars` (`tools/terraform/tests/test_aa1096_acc1_cost_guard.py`).
 The satellite invoker roles trust only the ECS task role (`aa-cis-dev-ecs-task-role`), not an
 admin session — Claude cannot be called from a local shell.
 Model lifecycle read (AA-1024 D2): `bedrock:ListFoundationModels` (read only, free) on the CIS task role (`modules/ecs`,
@@ -105,14 +105,24 @@ nightly job that fills `shared.llm_model_catalog.lifecycle_status` / `eol_date`.
 
 Cross-account pieces added 15-25/09/2026 (same assume-role pattern as the Bedrock satellite):
 
-- **Cost Explorer read (AA-623)**: acc2 is a **member account**, not the AWS Organizations payer
-  (the payer is the reseller's management account, unrelated to acc2/acc3), so there is no consolidated CE call. Each
-  account exposes its own read role, assumed by the acc2 ECS task role (the acc1
-  `AA-CostExplorer-Reader` grant was removed by AA-998):
+- **Cost Explorer read (AA-623, AA-1197)**: acc2 is a **member account**, not the AWS Organizations payer
+  (the payer is the reseller's management account until the Billing Transfer of 01/12/2026, then acc2 joins the AA
+  organization on 02/12), so there is no consolidated CE call. Each account exposes its own read role, assumed by the
+  acc2 CIS ECS task role with a pinned ExternalId (the old acc1 `AA-CostExplorer-Reader` grant was removed by AA-998):
   - acc3 `AA3-CostExplorer-Reader` (ExternalId `aa623-satellite-cost-explorer-acc3`),
     `accounts/acc3-bedrock/cost_explorer_reader.tf`;
-  - acc2 calls CE directly (`ce:GetCostAndUsage` on the ECS task role) and gets
-    `sts:AssumeRole` on the acc3 role above via `accounts/aa365/cost_explorer_satellite_assume.tf`.
+  - acc1 `AA1-CostExplorer-Reader` (AA-1197, S299; ExternalId `aa1197-cost-reader-acc1`),
+    `accounts/acc1-bedrock/cost_explorer_reader.tf`: `ce:GetCostAndUsage` / `GetCostForecast` / `GetDimensionValues`
+    plus `invoicing:ListInvoiceSummaries` / `GetInvoicePDF` (and the `aws-portal:ViewBilling` read both authorize).
+    acc1 pays the organization of acc1 + acc3, so its Cost Explorer and invoices cover both;
+  - management `AA4-CostExplorer-Reader` (AA-1197, S299; ExternalId `aa1197-cost-reader-mgmt`),
+    `accounts/management/cost_explorer_reader.tf`: the three Cost Explorer reads only (pro forma cost under the
+    Billing Transfer); created only when the management input `cost_reader_caller_account_id` is set;
+  - acc2 calls CE directly (`ce:GetCostAndUsage` on the ECS task role) and gets `sts:AssumeRole` on the roles above
+    via `accounts/aa365/cost_explorer_satellite_assume.tf` (the acc1 and management statements only when
+    `BEDROCK_ACCT_PAYER_ID` / `MGMT_ACCOUNT_ID` are set). The CIS app builds the acc1 and management ARNs from the task
+    env `BEDROCK_ACCT_PAYER` and `AWS_MGMT_ACCOUNT_ID` (`modules/ecs`). Cost: 0 USD for the roles; 0.01 USD per
+    Cost Explorer request (about 0.30 USD a month for the monthly bill job).
 - **Bedrock Batch Inference (AA-606)**: bronze bucket prefixes `batch-input/s1-rewrite/*` and
   `batch-output/s1-rewrite/*` (`modules/s3`), plus the batch service role
   `aa3-bedrock-batch-inference-role` (acc3, `accounts/acc3-bedrock/batch.tf`); the acc1 role's
@@ -211,7 +221,7 @@ accounts/
      passed through), the ALB rule crm_api (alb_rules.tf), crm_mail_receipt.tf (MX record + SES receipt rule, in the
      shared zone and rule set), the edge files crm_edge.tf / crm_agency_edge.tf / crm_client_edge.tf, and cicd_crm.tf)
     bedrock_satellite_assume.tf   (cross-account Bedrock assume-role trust)
-    cost_explorer_satellite_assume.tf (acc2 → acc3 Cost Explorer read role, AA-623; acc1 removed, AA-998)
+    cost_explorer_satellite_assume.tf (acc2 → acc3 / acc1 / management Cost Explorer read roles, AA-623, AA-1197)
     dfs_balance.tf                (ops-probe Lambda: 06:15 UTC schedule POSTs the admin probes, AA-627/720/727,
                                    plus the daily staff directory reconcile enqueue, AA-816;
                                    20:30 UTC schedule POSTs /admin/job-runner/retention/schedule, AA-825;
@@ -655,7 +665,7 @@ accounts/
                                    tripplanner_daily_spend_cap_usd is gone, the cap is the CIS app profile)
     outputs_platform_limits.tf    (AA-1096 L6: output platform_limits, the edge, budget and alarm values, values
                                    only; rendered on the generated alarms page, section Edge, budget and alarm limits)
-  acc1-bedrock/   ← acc1 Bedrock invoker role (AA-1095, S278: serves chat models while acc3 is blocked) + alert-only spend guard (cost_guard.tf, AA-1096)
+  acc1-bedrock/   ← acc1 Bedrock invoker role (AA-1095, S278: serves chat models while acc3 is blocked) + alert-only spend guard (cost_guard.tf, AA-1096) + read-only cost role (cost_explorer_reader.tf, AA-1197)
   acc3-bedrock/   ← acc3 Bedrock invoker role (the main chat account) + Bedrock Batch (batch.tf)
                     + Cost Explorer reader + spend guards (cost_guard.tf: monthly budget,
                     daily anomaly e-mail; cost_anomaly_immediate.tf: SNS topic aa3-cost-alerts +
@@ -664,7 +674,8 @@ accounts/
                     (organization, OUs incl. Transitional (S273: SCP 1 only, where an invited account lands first),
                     member accounts), scp.tf + policies/ (3 SCPs on the OUs), org_member_access.tf (aa-org-member-access,
                     bootstrap: Identity Center AA-Admin -> member OrganizationAccountAccessRole), identity_center.tf,
-                    budgets.tf, cost_anomaly_app_tag.tf (off until a member joins), cloudtrail.tf (org trail, KMS,
+                    budgets.tf, cost_anomaly_app_tag.tf (off until a member joins), cost_explorer_reader.tf (AA4-CostExplorer-Reader,
+                    AA-1197, bootstrap), cloudtrail.tf (org trail, KMS,
                     Object Lock bucket), cicd.tf (its own OIDC provider, aa-terraform-plan / aa-terraform-apply,
                     bootstrap). State in the management account's own bucket; apply only through the GitHub
                     environment org with the tech lead as reviewer
