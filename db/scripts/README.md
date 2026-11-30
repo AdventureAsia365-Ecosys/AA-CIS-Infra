@@ -325,36 +325,11 @@ lines (component ids only) as the undo. Idempotent.
 `aa990_reader_checks.py` also prints `pins_chain` / `tp_pins_served_chain`: the same pin checks resolved the
 TripPlanner way (chain over both sources); compare them with the one-hop `pins` / `tp_pins_served` baseline.
 
-`aa838_s291_crm_load_counts.py` (AA-838, S291, one-off after the AA-Partner CRM job-load change; read-only,
-`READ_ONLY = True`): two `pg_stat_statements` snapshots 120 s apart, calls per minute and mean shared buffers per call
-for the CRM job-worker statement groups (accepted-proposal check, agency status read, job history prune, savepoint
-texts) and the eviction rate. Prints `COUNTS ` lines: counters only, never row values; never resets the statistics.
-Delete it once the C4.3 W49 review confirms the change.
-
 `aa838_s291_savepoint_counts.py` (AA-838, S291 script added in S299 for ops calendar line OC-072; read-only,
 `READ_ONLY = True`): two `pg_stat_statements` snapshots 120 s apart, per role the savepoint statement entries split into
 asyncpg counter names and the depth names of the S296 savepoint PRs (`crm_sp_`, `bk_sp_`, `cis_sp_`), the new
 asyncpg-named entries per minute (must be 0 per role) and the eviction rate. Prints `COUNTS ` lines: counters only,
 never statement text or row values; never resets the statistics. Delete it once OC-072 is closed.
-
-`aa838_s291_explain.py` (AA-838 / AA-1126, S291, one-off before the AA-CIS-App S291 follow-ups merge; read-only,
-`READ_ONLY = True`): old vs new plans of the CIS reads changed in S291 (`REQUEST_TOURS_SQL`, anomaly-breaker
-`TODAY_SQL` / `BASELINE_SQL`, the two Tenant 360 cost sums). Prints `SCRIPT ` lines: timings, buffers, plan node types,
-relation / index names and old = new parity only, never row values or ids. Delete it once the C4.3 W49 review confirms
-the change.
-
-`aa1179_tenant_read_cost.py` (AA-1179, S293, one-off after the AA-CIS-App AA-1179 merge; read-only,
-`READ_ONLY = True`): the cost per call of the CIS tenant served-badge lookup (`REQUEST_TOURS_SQL`, the W48 statement vs
-today's, typical inputs of the 3 busiest tenants, as the master and as `aa_app_user` when the master may switch to it)
-and of the anomaly-breaker `BASELINE_SQL` (W48, S291, S293; 7, 14 and 28 days per app). The PII guard refuses EXPLAIN
-statements, so it measures through `pg_stat_statements` deltas of wrapped statements (execution ms, shared hit / read,
-temp written per call), client p50 / p95 and `pg_stat_xact_user_tables` scan counts, then prints the issue's
-Done-when verdicts. `SCRIPT ` lines: counts, timings and table names only, never row values or ids.
-
-`aa1179_tenant_read_parity.py` (AA-1179, S293, same run; read-only, `READ_ONLY = True`): the W48 and today's
-`REQUEST_TOURS_SQL` over every tenant and every angle-gate request (and today's as `aa_app_user` against the master),
-and the three `BASELINE_SQL` generations over every app and window; prints only counts and the number of differing
-rows / medians (`SCRIPT verdict ... ok=True` needs 0). Delete both once the C4.3 W49 review confirms the change.
 
 `aa838_capacity_probe.py` (AA-838, S255, monthly C8 capacity review; read-only, `READ_ONLY = True`): database size and
 cache hit, size per schema, top tables (heap / index / toast, estimated rows, dead tuples), unused indexes, ledger row

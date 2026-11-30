@@ -1,7 +1,7 @@
 """AA-838 (S291 script, added to Infra in S299 for ops calendar OC-072): savepoint-like pg_stat_statements entries per role on the shared RDS. READ-ONLY,
 counts only.
 
-Run like aa838_s291_crm_load_counts.py: AA-CIS-Infra DB Migrate `mode=run-script` (master login, so every role's
+Run like aa838_capacity_probe.py: AA-CIS-Infra DB Migrate `mode=run-script` (master login, so every role's
 statement texts are visible; READ_ONLY = True makes the runner open the session read-only; the runner awaits
 `main(conn)`). Takes two snapshots WINDOW_S apart. Never writes, never resets pg_stat_statements, never reads a table
 row: only pg_stat_statements / pg_stat_statements_info counters and pg_roles. Prints no statement text.
