@@ -32,7 +32,10 @@ resource "aws_organizations_organization" "this" {
     var.extra_service_access_principals,
   ))
 
-  enabled_policy_types = ["SERVICE_CONTROL_POLICY"]
+  # S300: RESOURCE_CONTROL_POLICY (rcp.tf) and TAG_POLICY (tag_policy.tf, report only) join the SCPs. Enabling RCPs
+  # makes AWS attach RCPFullAWSAccess everywhere (allows all, not managed here). The plan guard refuses an update that
+  # drops a type from this list (README §11).
+  enabled_policy_types = ["SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY", "TAG_POLICY"]
 
   lifecycle {
     prevent_destroy = true

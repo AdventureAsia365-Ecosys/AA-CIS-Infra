@@ -21,6 +21,8 @@ runs in the management account, because SCPs do not apply there.
 |---|---|
 | `organization.tf` | The organization (created by apply 1), OUs `Transitional` / `NonProd` / `Prod` / `Suspended`, member accounts (invited ones imported, prod created), centralized root access |
 | `scp.tf` + `policies/*.json.tftpl` | 3 SCPs, attached to `NonProd` / `Prod` / `Suspended`; `Transitional` carries SCP 1 only (`scp.tf` header says why); never the root |
+| `rcp.tf` + `policies/rcp-enforce-tls.json.tftpl` | RCP `aa-rcp-enforce-tls` (deny requests without TLS to S3, STS, KMS, Secrets Manager, SQS resources), attached to `Transitional` and `NonProd` only (S300, §7a) |
+| `tag_policy.tf` | Tag policy `aa-tag-policy-core`, report only, generated from `tools/terraform/tag_policy.json`, attached to the root (S300, §7a) |
 | `org_member_access.tf` | Role `aa-org-member-access`: from an Identity Center `AA-Admin` session into `OrganizationAccountAccessRole` of the member accounts (S273); bootstrap object, applied locally |
 | `identity_center.tf` | Groups `aa-admins` / `aa-developers` / `aa-billing`, permission sets `AA-Admin` / `AA-Developer` / `AA-ReadOnly` / `AA-Billing`, the group x account matrix, users from `sso_users` (all gated on `identity_center_enabled`) |
 | `budgets.tf` | Organization budget, one budget per account, one Cost Anomaly Detection monitor + daily e-mail per account |
@@ -183,6 +185,7 @@ resource; after the console click, `data.aws_ssoadmin_instances` reads it.
 | (human) | After apply 1 | §2 step 4: enable Identity Center in us-west-1 | Access portal URL shown |
 | 2. Identity Center | Same day: `identity_center_enabled = true`, `sso_users` with the tech lead in group `admins` | No change on the organization when the trusted access check is clean (`sso.amazonaws.com` is now declared); 3 groups, 4 permission sets + 4 policy attachments, 2 assignments (management: `AA-Admin`, `AA-Billing`), 1 user + 1 membership per entry; 0 to destroy | Identity Center, Users, the tech lead, Reset password, send an e-mail. The tech lead signs in, registers MFA and opens the management account as `AA-Admin`. Then point `aa-mgmt` at that session (`aws configure sso`, role `AA-Admin`) and **delete the `AA-Bootstrap` role** |
 | 3. Each invited account | After it accepted the invitation (§6), with `ou = "transitional"`. **Local only**, with `MGMT_TFVARS` set again in the same step (§6 step 6) | 1 to import (the account), 1 in-place change (`parent_id`: root to `Transitional`), its budget, monitor, subscription and assignments; the `aa-org-member-access` inline policy is added (count 0 to 1) when no pending ID was set, which is why a CI apply cannot run it (an account that was in `org_access_pending_account_ids` gives no policy change); 0 to destroy | Developers and admins see the account in the access portal; §7 test 4 shows `Transitional` with `FullAWSAccess` + `aa-scp-deny-leave-close`; a Drift run by hand reads "In sync" |
+| 3a. RCP and tag policy (S300) | Any time after apply 3; the nonprod account may sit in `Transitional`. **CI apply** (Terraform Apply Dev, `root = management`, `org` approval): no IAM object, so the CI apply role can make it; a local §4 apply works too | **5 to add, 1 to change, 0 to destroy**: `aws_organizations_organization.this` in place (`enabled_policy_types` gains `RESOURCE_CONTROL_POLICY` and `TAG_POLICY`), `aws_organizations_policy.rcp["aa-rcp-enforce-tls"]`, `aws_organizations_policy_attachment.rcp["aa-rcp-enforce-tls:transitional"]` and `["aa-rcp-enforce-tls:nonprod"]`, `aws_organizations_policy.tag`, `aws_organizations_policy_attachment.tag_root`. `aws_service_access_principals` must not change (trusted access check above) | §7a checks |
 | 4. Move to its OU | After the checks of §6 step 6 (one quiet week, region inventory clean, bootstrap applies done or the admin profile exempted): set `ou` to `nonprod` | 1 in-place change (`parent_id`) | The SCP tests in §7 |
 | 5. Prod account | At go-live (ADR 0018): add `prod` with `account_id = null`, a new root e-mail, `ou = "prod"` | 1 account to create, its budget, monitor, subscription, assignments, and the `aa-org-member-access` policy gains the new account (a role policy write: local apply, §11) | Account in OU Prod; `OrganizationAccountAccessRole` exists in it |
 
@@ -381,6 +384,53 @@ No test below changes anything when the SCP is missing.
 
 Evidence (command output) goes into `docs/audits/<date>-S<nnn>-aa1004-scp-tests/` in the root repo.
 
+## 7a. Resource control and tag policies (S300)
+
+Turned on by the tech lead on the day the nonprod account joined (01/12/2026). Both are the smallest safe baseline;
+cost 0 USD.
+
+| Policy | Type | What it does | Attached to |
+|---|---|---|---|
+| `aa-rcp-enforce-tls` | RCP | Denies every request without TLS (`aws:SecureTransport = false`) to S3, STS, KMS, Secrets Manager and SQS resources of the member accounts, whoever the caller is. AWS example "Restrict access to only HTTPS connections to your resources", cut to these five services | OUs `Transitional` and `NonProd` (`rcp_ou_policies` in `rcp.tf`); not the root, not `Prod` yet |
+| `aa-tag-policy-core` | Tag policy | Key spelling and allowed values of the tagging standard (the eight mandatory keys with their values; `Issue` = `AA-*`, `Severity`, `Mutable`). **Report only**: no `enforced_for`, so it blocks nothing; the Terraform tag guard stays the gate | Organization root (every account, the management account included) |
+
+Enabling the RCP type makes AWS attach `RCPFullAWSAccess` to the root, every OU and every account. It allows
+everything, cannot be detached and is not in Terraform, so plans never show it. RCPs, like SCPs, never apply to the
+management account or to service-linked roles. A "deny access from outside the organization" RCP is not here: it needs
+exemptions for web-identity (GitHub Actions) and SAML (Identity Center) sessions, AWS log delivery and Cognito, and is
+a follow-up (AA-1004).
+
+Apply: row 3a of §4. Checks after it (read only; one line each; IDs are placeholders):
+
+1. Policy types: `aws organizations list-roots --profile aa-mgmt --region us-east-1 --query "Roots[0].PolicyTypes"`
+   lists `SERVICE_CONTROL_POLICY`, `RESOURCE_CONTROL_POLICY` and `TAG_POLICY`, all `ENABLED`.
+2. Attachments: `aws organizations list-policies-for-target --target-id <transitional-ou-id> --filter RESOURCE_CONTROL_POLICY --profile aa-mgmt --region us-east-1`
+   lists `RCPFullAWSAccess` and `aa-rcp-enforce-tls` (same for the `NonProd` OU);
+   `aws organizations list-policies-for-target --target-id <root-id> --filter TAG_POLICY --profile aa-mgmt --region us-east-1`
+   lists `aa-tag-policy-core`.
+3. RCP refuses plain HTTP. Presign an object of a nonprod bucket
+   (`aws s3 presign s3://<bucket>/<key> --expires-in 120 --profile aa365-admin --region us-west-1`), then `curl` the
+   URL once as printed (`https://`, expected 200) and once with `http://` in front (expected 403 `AccessDenied`). The
+   message names a resource control policy, or the bucket policy when the bucket denies non-TLS itself.
+4. Nothing broke: the health and ready endpoints of the apps, one CI run that assumes a nonprod role (any Terraform
+   Plan), and, within 24 h, new objects keep arriving in the account's CloudTrail, ALB access-log and SES buckets
+   (AWS deliveries use TLS). AccessDenied "because of a resource control policy" anywhere: detach
+   `aa-rcp-enforce-tls` from the OU in the console (management account, Organizations, Policies), then fix in a PR.
+5. Tag compliance. Effective policy in the nonprod account:
+   `aws organizations describe-effective-policy --policy-type TAG_POLICY --profile aa365-admin --region us-east-1`.
+   Non-compliant resources of that account (per region):
+   `aws resourcegroupstaggingapi get-resources --include-compliance-details --exclude-compliant-resources --profile aa365-admin --region us-west-1`
+   (console: Resource Groups and Tag Editor, Tag policies). Expected findings: old ECS task-definition revisions with
+   retired `Project` / `ManagedBy` spellings, a few hand-made secrets and snapshots; they feed the monthly C8 review,
+   nothing to fix on the day. The organization-wide report (Organizations, Tag policies, compliance report) needs an
+   S3 bucket in us-east-1 in the management account: not set up.
+
+Rollback: detach in the console (always works from the management account), or revert the PR and apply. The plan
+guard refuses deleting an organization policy or attachment and dropping a policy type, so that apply is dispatched
+with `allow_guarded=true` and an `allow_reason`. Disabling the RCP type deletes nothing but takes every RCP off.
+Widening later: add an OU to `rcp_ou_policies` (for `Prod`, when its first account lands); move to enforcement of the
+tag policy (`enforced_for`) only after the C8 review shows a clean report.
+
 ## 8. After the organization trail runs
 
 - After 7 days of clean delivery, remove the nonprod account's own trail `aa-cis-dev-trail` from `accounts/aa365`
@@ -456,7 +506,7 @@ root warn and skip (they fail instead once the repo variable `MGMT_CI_LIVE` is `
   (validated). Every 12-digit number and e-mail in the inputs is masked in the log before Terraform starts. No
   `terraform output` in CI.
 - **Plan guard.** Besides the aa365 types, `plan_guard.py` refuses any delete, replace or forget of an organization,
-  OU, member account, SCP or SCP attachment, trail, trail bucket policy, centralized root access, permission set (or its
+  OU, member account, organization policy (SCP, RCP, tag policy) or policy attachment, trail, trail bucket policy, centralized root access, permission set (or its
   policy), account assignment, Identity Center user, group or membership, and an update of the organization that drops
   an enabled policy type or a trusted-access principal (or leaves either unknown). Create, other updates and import
   pass. An intended change (a user who leaves, README §8 trail removal) is dispatched with `allow_guarded=true` and an
