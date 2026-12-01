@@ -252,6 +252,31 @@ resource "aws_cloudwatch_metric_alarm" "rds_free_storage_low" {
   tags = merge(local.ecosys_tags, { App = "shared" }, local.alert_tags.ticket, { Component = "db" }) # AA-1171: ticket, early warning at 50 % of base storage, autoscaling covers it
 }
 
+# S300 (November 2026 capacity review, risk R1 / decision D1, tech lead approved 01/12/2026; root
+# docs/audits/2026-12-01-S300-capacity-review/README.md): back on Dev after the S263 alert diet removed it. Memory is
+# now the RDS metric closest to a threshold: FreeableMemory fell to 178 MB (under 10 % of the 2 GiB of db.t4g.small)
+# for an hour on 30/11 and had hours under 300 MB on 8 days in November, and the weekly C4.3 check reads only
+# pg_stat_*, so only the monthly review saw it. 200 MiB is the C4.1 value for t4g.small (AA-832); the average over
+# 3 x 5 minutes keeps one low sample from mailing. C4.1b: change the threshold in the same PR as an instance resize.
+# Cost: 0.10 USD/month (one standard alarm metric; acc2 has no CloudWatch free tier).
+resource "aws_cloudwatch_metric_alarm" "rds_freeable_memory_low" {
+  alarm_name          = "${local.name_prefix}-rds-freeable-memory-low"
+  alarm_description   = "RDS ${module.rds.db_identifier} freeable memory below 200 MiB on average for 15 minutes (shared by CIS, TripPlanner, Booking, AA-Partner). Look for a heavy query or too many connections before resizing (data standards C3).${local.runbook_suffix.database}"
+  namespace           = "AWS/RDS"
+  metric_name         = "FreeableMemory"
+  dimensions          = { DBInstanceIdentifier = module.rds.db_identifier }
+  statistic           = "Average"
+  period              = 300
+  evaluation_periods  = 3
+  comparison_operator = "LessThanThreshold"
+  threshold           = 200 * 1048576 # 200 MiB, in bytes
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alert_actions.ticket
+  ok_actions          = local.alert_actions.ticket
+
+  tags = merge(local.ecosys_tags, { App = "shared", Issue = "AA-838" }, local.alert_tags.ticket, { Component = "db" }) # AA-1171: ticket, RDS capacity early warning, the database is up
+}
+
 # max_connections = LEAST(DBInstanceClassMemory/9531392, 5000) = 181 on db.t4g.small (measured
 # 16/10/2026, local.rds_max_connections). 3-day peak on 14/10/2026 was 25. AA-824 set > 60 for 5
 # minutes, the data standard's t3.micro value (C4.1); AA-832 moves it to the post-resize rule,
@@ -324,8 +349,9 @@ resource "aws_cloudwatch_event_target" "rds_instance_event" {
 # -----------------------------------------------------------------------------
 # S263 alert diet (AA-1025, root docs/audits/2026-11-01-S263-alerting-cost/diet.md): what left CloudWatch.
 #
-# Removed here: RDS FreeableMemory, CPUSurplusCreditsCharged, Read/WriteLatency, DiskQueueDepth (never fired; C4.3
-# weekly review), the NAT combined StatusCheckFailed alarm (now Instance-only, above), the Booking unhealthy-hosts / CPU / API 5XX and
+# Removed here: RDS CPUSurplusCreditsCharged, Read/WriteLatency, DiskQueueDepth (never fired; C4.3 weekly review) and
+# FreeableMemory (back since S300: rds_freeable_memory_low above, capacity review D1), the NAT combined
+# StatusCheckFailed alarm (now Instance-only, above), the Booking unhealthy-hosts / CPU / API 5XX and
 # the CIS API 5XX / latency alarms (an outage is the no-healthy-task alarm of each service, an app error is a Sentry
 # event), the assembly throttles alarm, and the AA-832 / AA-751 custom-metric alarms below, which became IN-APP checks
 # that read the same database state and mail the same alerts topic (sns:Publish, granted below and in

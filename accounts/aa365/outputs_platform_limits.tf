@@ -72,6 +72,7 @@ output "platform_limits" {
       rds_cpu_percent_above           = aws_cloudwatch_metric_alarm.rds_cpu_high.threshold
       rds_connections_above           = aws_cloudwatch_metric_alarm.rds_connections_high.threshold
       rds_free_storage_bytes_below    = aws_cloudwatch_metric_alarm.rds_free_storage_low.threshold
+      rds_freeable_memory_bytes_below = aws_cloudwatch_metric_alarm.rds_freeable_memory_low.threshold
       crm_slo_5xx_percent             = var.crm_slo.five_xx_percent
       crm_slo_min_requests_per_window = var.crm_slo.min_requests
       crm_slo_p95_latency_s           = var.crm_slo.p95_latency_s
