@@ -18,6 +18,16 @@ output "scp_ids" {
   value       = { for k, p in aws_organizations_policy.scp : k => p.id }
 }
 
+output "rcp_ids" {
+  description = "RCP IDs by name."
+  value       = { for k, p in aws_organizations_policy.rcp : k => p.id }
+}
+
+output "tag_policy_id" {
+  description = "ID of the report-only tag policy aa-tag-policy-core."
+  value       = aws_organizations_policy.tag.id
+}
+
 output "sso_group_ids" {
   description = "Identity Center group IDs by key (admins, developers, billing): add users to these groups in the console."
   value       = { for k, g in aws_identitystore_group.this : k => g.group_id }

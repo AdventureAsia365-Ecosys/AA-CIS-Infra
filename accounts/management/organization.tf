@@ -27,12 +27,18 @@ resource "aws_organizations_organization" "this" {
       "cloudtrail.amazonaws.com", # organization trail (cloudtrail.tf)
       "account.amazonaws.com",    # alternate contacts of member accounts, set from here (local only, README §11)
       "iam.amazonaws.com",        # centralized root access (aws_iam_organizations_features below)
+      # S300: enabling TAG_POLICY below switches this on by itself (AWS sets up tag policies' trusted access with the
+      # policy type). Declared so the next plan does not try to switch it off, which the plan guard would refuse.
+      "tagpolicies.tag.amazonaws.com",
     ],
     var.identity_center_enabled ? ["sso.amazonaws.com"] : [],
     var.extra_service_access_principals,
   ))
 
-  enabled_policy_types = ["SERVICE_CONTROL_POLICY"]
+  # S300: RESOURCE_CONTROL_POLICY (rcp.tf) and TAG_POLICY (tag_policy.tf, report only) join the SCPs. Enabling RCPs
+  # makes AWS attach RCPFullAWSAccess everywhere (allows all, not managed here). The plan guard refuses an update that
+  # drops a type from this list (README §11).
+  enabled_policy_types = ["SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY", "TAG_POLICY"]
 
   lifecycle {
     prevent_destroy = true

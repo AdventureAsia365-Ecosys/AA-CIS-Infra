@@ -177,6 +177,8 @@ Rollback from here: README §9, row "in `Transitional`" (move it to the root fir
 - **Reseller access.** After the reseller answers R3: remove its Identity Center role and SAML provider from the
   nonprod account, then run readiness check 1.6 again.
 - **Organization admin role.** README §6 steps 2-3, now in `Transitional`.
+- **RCP and tag policy (S300).** After apply 3a (README §4): the checks of README §7a, above all that the account's
+  CloudTrail, ALB access-log and SES deliveries keep arriving under the TLS RCP.
 - **Before apply 4** (one quiet week): readiness check 1.8, the us-east-2 rule vs SCP 3, SCP 2 and the `aa365-admin`
   role (README §6 step 7), a clean `accounts/aa365` plan, then the SCP tests of README §7.
 - **Paperwork** (tech lead and business owner): support plans of both accounts aligned (Basic), the management
