@@ -739,6 +739,9 @@ resource "aws_api_gateway_stage" "dev" {
 
 # AA-876 — stage-wide method defaults (`*/*`): throttling for every method, plus the AA-272 execution logging
 # when var.enable_execution_logging is on (requires the account's aws_api_gateway_account.cloudwatch_role_arn).
+# Detailed (per resource-method) metrics follow var.enable_detailed_metrics, default off (S300): they were tied to
+# the logging flag and cost ~9.6 USD a month in November 2026, growing with every route (S299 cost history 4.5).
+# The API-level metrics (ApiName + Stage) that the CIS ops pages read are free and stay on either way.
 # The default applies to each method separately (its own token bucket), shared by all callers of that method.
 # Was `diagnostic_logging` (count = 0/1, logging only); the moved block keeps the existing object.
 resource "aws_api_gateway_method_settings" "stage_defaults" {
@@ -751,7 +754,7 @@ resource "aws_api_gateway_method_settings" "stage_defaults" {
     throttling_burst_limit = var.stage_throttle_burst_limit
     logging_level          = var.enable_execution_logging ? "INFO" : "OFF"
     data_trace_enabled     = false
-    metrics_enabled        = var.enable_execution_logging
+    metrics_enabled        = var.enable_detailed_metrics
   }
 }
 
@@ -801,7 +804,7 @@ resource "aws_api_gateway_method_settings" "content_throttle" {
     throttling_burst_limit = coalesce(var.content_throttle_burst_limit, var.content_throttle_rate_limit * 2)
     logging_level          = var.enable_execution_logging ? "INFO" : "OFF"
     data_trace_enabled     = false
-    metrics_enabled        = var.enable_execution_logging
+    metrics_enabled        = var.enable_detailed_metrics
   }
 
   depends_on = [aws_api_gateway_method_settings.login_throttle]

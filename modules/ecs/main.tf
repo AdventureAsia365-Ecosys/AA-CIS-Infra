@@ -749,7 +749,8 @@ resource "aws_ecr_repository" "api" {
 resource "aws_ecr_lifecycle_policy" "api" {
   repository = aws_ecr_repository.api.name
   # AA-869: keep 30 deploy images (~1.5 days at the S241 deploy rate, so recent task-def revisions
-  # still have their image for a rollback; ~13 GB, about +0.7 USD/month over 10 images), expire
+  # still have their image for a rollback; estimated ~13 GB / +0.7 USD/month, measured 27-48 GB in November 2026,
+  # 3.68 USD that month at 0.10 USD/GB-month, S299 cost history 4.8), expire
   # untagged layers after 7 days. The frozen :latest image also carries its dev-<sha> tag, so it
   # ages out with rule 2; the task definitions' :latest placeholder then names a missing tag, which
   # is harmless (services ignore task_definition; every deploy rewrites the image).
