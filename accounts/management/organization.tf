@@ -27,6 +27,9 @@ resource "aws_organizations_organization" "this" {
       "cloudtrail.amazonaws.com", # organization trail (cloudtrail.tf)
       "account.amazonaws.com",    # alternate contacts of member accounts, set from here (local only, README §11)
       "iam.amazonaws.com",        # centralized root access (aws_iam_organizations_features below)
+      # S300: enabling TAG_POLICY below switches this on by itself (AWS sets up tag policies' trusted access with the
+      # policy type). Declared so the next plan does not try to switch it off, which the plan guard would refuse.
+      "tagpolicies.tag.amazonaws.com",
     ],
     var.identity_center_enabled ? ["sso.amazonaws.com"] : [],
     var.extra_service_access_principals,

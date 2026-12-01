@@ -1,7 +1,8 @@
 """Static tests of the organization RCP and tag policy (AA-1004, S300).
 
 What they hold:
-  - organization.tf enables SERVICE_CONTROL_POLICY, RESOURCE_CONTROL_POLICY and TAG_POLICY.
+  - organization.tf enables SERVICE_CONTROL_POLICY, RESOURCE_CONTROL_POLICY and TAG_POLICY, and declares the
+    trusted access that enabling TAG_POLICY turns on (tagpolicies.tag.amazonaws.com).
   - rcp.tf: the TLS RCP is attached to the OUs Transitional and NonProd only (never the root), lists only the five
     services RCPs launched with, and its template is a single Deny on aws:SecureTransport = false.
   - tag_policy.tf: report only (no enforced_for anywhere), generated from tools/terraform/tag_policy.json (every
@@ -52,6 +53,16 @@ def test_policy_types_enabled():
     assert m, "enabled_policy_types not found"
     types = set(re.findall(r'"([A-Z_]+)"', m.group(1)))
     assert types == {"SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY", "TAG_POLICY"}
+
+
+def test_tag_policy_trusted_access_declared():
+    # Enabling TAG_POLICY turns on trusted access for tag policies by itself; without it in the declared list the
+    # next plan would switch it off (aws_service_access_principals replaces the whole list), and the plan guard
+    # would refuse every later apply of this root.
+    org = _strip_comments(_read(MGMT, "organization.tf"))
+    m = re.search(r"aws_service_access_principals\s*=\s*distinct\(concat\(\s*\[([^\]]*)\]", org)
+    assert m, "base list of aws_service_access_principals not found"
+    assert '"tagpolicies.tag.amazonaws.com"' in m.group(1)
 
 
 def test_rcp_attached_to_transitional_and_nonprod_only():
