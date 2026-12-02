@@ -1,0 +1,15 @@
+{
+  "_about": "S301: Lambda functions whose /aws/lambda/<name> log group is created in ANOTHER Terraform folder (tools/terraform/log_retention_guard.py). Each row: lambda (<folder>:aws_lambda_function.<name>), covered_by (<folder>:aws_cloudwatch_log_group.<name>, must exist; its retention is checked like every other group) and a reason of at least 20 characters. A log group itself is never listed here: Never expire has no exception.",
+  "lambdas": [
+    {
+      "lambda": "modules/environment:aws_lambda_function.tripplanner_browse",
+      "covered_by": "accounts/aa365:aws_cloudwatch_log_group.tripplanner_lambda",
+      "reason": "The group predates the environment module (adopted by import in S235); the root creates it from the module output tripplanner_browse_function_name (local.tp_functions), retention 30 days. Moving it into the module needs a state move, not worth it."
+    },
+    {
+      "lambda": "modules/environment:aws_lambda_function.tripplanner_assembly",
+      "covered_by": "accounts/aa365:aws_cloudwatch_log_group.tripplanner_lambda",
+      "reason": "Same as tripplanner_browse: the root creates /aws/lambda/<name> from the module output tripplanner_assembly_function_name (local.tp_functions), retention 30 days."
+    }
+  ]
+}

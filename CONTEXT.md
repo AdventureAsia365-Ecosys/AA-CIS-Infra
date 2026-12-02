@@ -1099,6 +1099,14 @@ makes CI Terraform Plan fail with 403.
     `*`, NotPrincipal and unresolved trusts are never acknowledged. For an audit, the `live` mode
     (read-only `iam list-roles` / `get-role`, optional Access Analyzer status) also lists roles Terraform does not
     create, such as the Identity Center `AWSReservedSSO_*` roles, as unmanaged external trusts.
+  - **Log group retention (S301):** the same check runs `tools/terraform/log_retention_guard.py` before any
+    credential: every `aws_cloudwatch_log_group` of `accounts/` and `modules/` sets a `retention_in_days` CloudWatch
+    accepts (a literal, a `local` holding one, or a `var` whose default and every module call's value are one; 0 = Never
+    expire fails), and every `aws_lambda_function` has an explicit `/aws/lambda/<function_name>` group in its own folder
+    (or `logging_config.log_group` pointing at one), since Lambda would otherwise create a Never-expire group. A Lambda
+    whose group lives in another folder is listed in `tools/terraform/log_retention_allow.json` with the covering
+    group and a reason; a log group is never allowlisted. The `--live` mode (read-only `aws logs describe-log-groups`,
+    every region the roots name) also catches groups a service creates itself; run it in an audit, not in CI.
   - **Workflow Lint (S271 lessons guard G15):** `workflow-lint.yml` runs a pinned, checksum-verified actionlint and
     `.github/scripts/workflow_lint.py` (no sensitive `vars.*`, Playwright jobs on `ubuntu-24.04`, `npm ci` only with a
     tracked lockfile) on every workflow change. Not a required check yet.

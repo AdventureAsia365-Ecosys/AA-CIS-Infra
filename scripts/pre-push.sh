@@ -509,6 +509,9 @@ run_check() {
   local c=$1 files root tfdata cache scoped reg
   case "$c" in
     tf-fmt)
+      # S301: the static log group retention guard of terraform-plan.yml (stdlib, whole repo, < 1 s) on any .tf change.
+      step "$c" "log group retention (terraform-plan.yml)" "" "$PYQ -B tools/terraform/log_retention_guard.py" \
+        "set retention_in_days (30 app / 365 audit) or add the Lambda's /aws/lambda/<name> group; see tools/terraform/log_retention_guard.py"
       if [ -n "$TF_PINNED" ] && command -v terraform >/dev/null 2>&1; then
         local have; have=$(terraform version 2>/dev/null | sed -n '1s/^Terraform v//p')
         [ "$have" = "$TF_PINNED" ] || echo "  note  terraform $have locally, CI pins $TF_PINNED (terraform-plan.yml): fmt rules can differ"
