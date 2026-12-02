@@ -98,7 +98,13 @@ jobs:
       DRY_RUN: ${{ inputs.dry_run == true }}
       HAS_CI_BOT_APP: ${{ vars.AA_CI_BOT_APP_ID != '' && secrets.AA_CI_BOT_PRIVATE_KEY != '' }}
     steps:
+      # ref: main, not the event's SHA. A workflow_run or issue_comment run is pinned to main's head when its event was
+      # created; it then waits on the concurrency group, so the run ahead of it may merge a copy PR after that SHA. The
+      # plan and the merge pass (--repo-root .) must see main as it is when this job starts (S301: run 46793663621 at
+      # a stale main planned cis 516 again, after the previous run had merged it, and failed with HTTP 422).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
 
       # For people reading the run: which trigger started it (the run's event is in the Actions list too).
       - name: Trigger
@@ -241,6 +247,13 @@ jobs:
               gh api -X PUT "repos/$REPO/contents/$F" --input put.json >/dev/null
               echo "#$N $F: updated to the owner's main bytes"
               echo "- updated #$N \`$F\` (the owner's main changed)" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            # A person or the run ahead may have merged the file since the plan: a branch from MAIN_SHA would then
+            # already hold it, and the PUT without a blob sha is refused (HTTP 422).
+            if gh api "repos/$REPO/contents/$F?ref=$MAIN_SHA" >/dev/null 2>&1; then
+              echo "$F: already on main, nothing to copy"
+              echo "- skipped \`$F\`: already on main" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
             if gh api "repos/$REPO/git/ref/heads/$BR" >/dev/null 2>&1; then
