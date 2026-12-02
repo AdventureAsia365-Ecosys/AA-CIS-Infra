@@ -38,6 +38,15 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: python3 -B tools/terraform/iam_trust_inventory.py static --summary "$GITHUB_STEP_SUMMARY"
 
+      # S301: no CloudWatch log group is ever "Never expire". Fails when an aws_cloudwatch_log_group of accounts/ or
+      # modules/ has no (or a 0 / invalid / unreadable) retention_in_days, or an aws_lambda_function has no explicit
+      # /aws/lambda/<name> group (Lambda would create one with no retention); cross-folder cases are reviewed in
+      # tools/terraform/log_retention_allow.json. Static, stdlib only, before any credential; the live account is read by
+      # the same tool's --live mode in an audit, not here.
+      - name: Log group retention guard (static)
+        working-directory: ${{ github.workspace }}
+        run: python3 -B tools/terraform/log_retention_guard.py --summary "$GITHUB_STEP_SUMMARY"
+
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:

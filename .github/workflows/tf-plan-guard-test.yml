@@ -24,6 +24,9 @@ name: Terraform Plan Guard Tests
 # S271: plus the tag guard (tools/terraform/tag_guard.py; test_tag_guard.py reads every root's versions.tf, so those
 # files trigger it too, accounts/management/** already does) and the monthly untagged report
 # (tools/finops/untagged_report.py, tools/finops/tests).
+# S301: plus the log group retention guard (tools/terraform/log_retention_guard.py; test_log_retention_guard.py runs it
+# over accounts/ and modules/, but the required Terraform Plan (dev) check runs the same static scan on every PR, so a
+# .tf change does not need to trigger this workflow).
 # The guarded fixture must exit non-zero, the clean and no-op fixtures must exit 0, and the guard
 # must stay wired in front of the apply step in terraform-apply.yml. Offline, no AWS access.
 
