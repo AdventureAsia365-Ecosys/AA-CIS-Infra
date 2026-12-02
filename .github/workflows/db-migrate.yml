@@ -308,7 +308,7 @@ jobs:
           BUCKET="$BUCKET" LOG_GROUP="$LOG_GROUP" DB_INSTANCE="$DB_INSTANCE"
 
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           # Dev first: prod never falls back to the Dev role (an unset prod secret is empty and the action fails).
           role-to-assume: ${{ inputs.environment == 'dev' && secrets.AWS_ROLE_ARN || secrets.PROD_DB_MIGRATE_ROLE_ARN }}
