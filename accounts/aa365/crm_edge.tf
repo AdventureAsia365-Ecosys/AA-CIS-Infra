@@ -69,7 +69,7 @@ variable "crm_edge_rate_limit" {
 }
 
 variable "crm_edge_rate_count_only" {
-  description = "AA-1165: true = rule CloudFrontViewerRateLimit only COUNTS (observe window, nothing is refused); false = it BLOCKS past the limit with a 429 and the JSON body rate_limited."
+  description = "AA-1165: true = rule CloudFrontViewerRateLimit only COUNTS (observe window, nothing is refused); false = it BLOCKS past the limit with a 429 and a short HTML page (modules/waf rate_limited_page.html.tftpl, AA-1222)."
   type        = bool
   default     = false
 }

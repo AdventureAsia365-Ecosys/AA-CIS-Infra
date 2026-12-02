@@ -116,17 +116,18 @@ def test_scope_is_the_origin_secret_and_not_tripplanner_and_not_our_egress():
     assert 'position          = "FIRST"' in egress
 
 
-def test_action_is_count_or_a_429_with_the_body_and_the_security_headers():
+def test_action_is_count_or_a_429_with_the_page_and_the_security_headers():
     rule = _rule()
     action = _block_after(rule, rule.index("action {"))
     assert 'dynamic "count" {\n          for_each = local.cfv.count_only ? [1] : []' in action
     assert 'dynamic "block" {\n          for_each = local.cfv.count_only ? [] : [1]' in action
     assert "response_code            = 429" in action
-    assert 'custom_response_body_key = "rate_limited"' in action
-    assert "for_each = local.security_response_headers" in action
-    body = _block_after(WAF, WAF.index('dynamic "custom_response_body"'))
-    assert "for_each = local.tp_on || local.cfv_on ? [1] : []" in body
-    assert 'key          = "rate_limited"' in body
+    # AA-1222: the HTML page (test_aa1222_rate_limited_page.py), with the security header names and a hashed style.
+    assert 'custom_response_body_key = "rate_limited_page"' in action
+    assert "for_each = local.cfv_page_response_headers" in action
+    i = WAF.index('key          = "rate_limited_page"')
+    body = _block_after(WAF, WAF.rindex('dynamic "custom_response_body"', 0, i))
+    assert "for_each = local.cfv_on ? [1] : []" in body
 
 
 def test_rule_has_its_own_metric_and_output():
