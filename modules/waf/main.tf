@@ -59,7 +59,8 @@ locals {
   # the apps send, so a refused request is not a response without HSTS, nosniff or a CSP (ZAP counted the WAF 403s of
   # the staff hosts and the API stages as the apps' own). Same HSTS value as the apps (two years, sub-domains, no
   # preload); the body is empty or the JSON rate_limited body, so the CSP refuses everything. Free (custom responses
-  # carry no WAF fee).
+  # carry no WAF fee). AA-1222: the HTML 429 of CloudFrontViewerRateLimit takes the same names with a CSP that allows
+  # its one inline style by hash (local.cfv_page_response_headers).
   # AA-1111 (S294, ZAP re-run): the managed CommonRuleSet blocks answer the same response (local.common_rule_set_rules
   # below), so a request without a User-Agent (NoUserAgent_HEADER, ZAP's first requests) no longer gets the ALB's bare
   # 403. Four headers, not the apps' six: AWS WAF allows 100 custom response headers per web ACL (default quota) and
@@ -107,6 +108,18 @@ locals {
   ]
   common_rule_set_overrides = distinct(concat(local.common_rule_set_rules, var.managed_rule_count_overrides))
   common_rule_set_blocks    = [for r in local.common_rule_set_overrides : r if !contains(var.managed_rule_count_overrides, r)]
+
+  # AA-1222 (S300 UI audit P0-12): CloudFrontViewerRateLimit answers a short HTML page instead of the bare JSON line,
+  # so a person whose office network meets the limit reads what happened and when it clears (the page reloads itself
+  # after a minute). One response for every request the rule refuses: the BFF and the client pages read the status
+  # (429) and never the WAF body (they parse it with .catch), and a second, JSON-only response would put the ACL over
+  # the 100-header quota (25 responses x 4 headers today). The style is inline and allowed by its hash only; the same
+  # four header names as security_response_headers, so the header count does not change.
+  cfv_page_style = trimspace(file("${path.module}/rate_limited_page.css"))
+  cfv_page_html  = templatefile("${path.module}/rate_limited_page.html.tftpl", { style = local.cfv_page_style })
+  cfv_page_response_headers = merge(local.security_response_headers, {
+    "Content-Security-Policy" = "default-src 'none'; style-src 'sha256-${base64sha256(local.cfv_page_style)}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  })
 
   # Every custom response this ACL can answer, for the quota precondition on the web ACL: the managed blocks, the two
   # TripPlanner 429s, CloudFrontViewerRateLimit when it blocks, RateLimit1000, GeoBlockNonAllowed, StaffWebRateLimit.
@@ -185,14 +198,23 @@ resource "aws_wafv2_web_acl" "main" {
     content_type = "TEXT_PLAIN"
   }
 
-  # AA-1038: the JSON body of the TripPlanner rate rules' 429 (only while those rules exist); AA-1165: also the 429 of
-  # CloudFrontViewerRateLimit.
+  # AA-1038: the JSON body of the TripPlanner rate rules' 429 (only while those rules exist).
   dynamic "custom_response_body" {
-    for_each = local.tp_on || local.cfv_on ? [1] : []
+    for_each = local.tp_on ? [1] : []
     content {
       key          = "rate_limited"
       content      = jsonencode({ error = "rate_limited" })
       content_type = "APPLICATION_JSON"
+    }
+  }
+
+  # AA-1222: the HTML page of the CloudFrontViewerRateLimit 429 (was the JSON body above, AA-1165).
+  dynamic "custom_response_body" {
+    for_each = local.cfv_on ? [1] : []
+    content {
+      key          = "rate_limited_page"
+      content      = local.cfv_page_html
+      content_type = "TEXT_HTML"
     }
   }
 
@@ -715,9 +737,9 @@ resource "aws_wafv2_web_acl" "main" {
           content {
             custom_response {
               response_code            = 429
-              custom_response_body_key = "rate_limited"
+              custom_response_body_key = "rate_limited_page"
               dynamic "response_header" {
-                for_each = local.security_response_headers
+                for_each = local.cfv_page_response_headers
                 content {
                   name  = response_header.key
                   value = response_header.value

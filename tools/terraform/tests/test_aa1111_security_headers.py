@@ -123,11 +123,17 @@ def test_every_waf_block_answers_with_the_headers():
     assert len(blocks) >= 7
     for body in blocks:
         assert "custom_response {" in body
-        assert 'dynamic "response_header"' in body and "for_each = local.security_response_headers" in body
         code = re.search(r"response_code\s*=\s*(\d+)", body)
         assert code, body
         key = re.search(r'custom_response_body_key\s*=\s*"([a-z_]+)"', body)
         assert key, "every block answers a static body"
+        if key.group(1) == "rate_limited_page":
+            # AA-1222: the HTML 429 of CloudFrontViewerRateLimit: the same header names, its style allowed by hash
+            # (test_aa1222_rate_limited_page.py checks the values).
+            assert 'dynamic "response_header"' in body and "for_each = local.cfv_page_response_headers" in body
+            assert code.group(1) == "429"
+            continue
+        assert 'dynamic "response_header"' in body and "for_each = local.security_response_headers" in body
         if code.group(1) == "403":
             assert key.group(1) == "blocked"
         else:

@@ -865,7 +865,7 @@ Booking rule and the CIS default. CloudFront bypasses API Gateway throttling: th
 viewer, 5 minutes, before both allow rules): origin secret AND NOT TripPlanner AND NOT the NAT egress (the CRM web's
 server-side calls reach the API through the partner host), keyed on `x-aa-viewer-ip`, which the viewer-request
 functions of the partner, agency and client distributions write from the viewer's own address. Limit and mode
-(COUNT / BLOCK 429 `rate_limited`) are `crm_edge_rate_limit` and `crm_edge_rate_count_only` (`crm_edge.tf`,
+(COUNT / BLOCK 429 with a short HTML page, `modules/waf/rate_limited_page.html.tftpl`, AA-1222) are `crm_edge_rate_limit` and `crm_edge_rate_count_only` (`crm_edge.tf`,
 `terraform.tfvars`); review and flip: `docs/waf-count-review.md`. The CloudFront WAF comes at Go-real (W8).
 
 **AA-Booking** (`modules/environment/booking.tf` since AA-1004 P0, AA-678, root ADR 0004) is a separate app on the same cluster, VPC,
