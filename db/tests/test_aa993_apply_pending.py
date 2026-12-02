@@ -602,6 +602,18 @@ class WorkflowShapeTest(unittest.TestCase):
         self.assertIn("steps.gate.outputs.merge == 'true'", self.sync_text)
         self.assertEqual(self.sync["permissions"], {"contents": "read"})
 
+    def test_sync_plans_against_current_main_not_the_event_sha(self):
+        # S301 (run 46793663621): a workflow_run queued behind the run that merged cis 516 checked out the event's
+        # older main, planned 516 again and failed with HTTP 422 on the PUT. Checkout is main as of job start, and a
+        # file already on main is skipped before any branch is touched.
+        steps = self.sync["jobs"]["sync"]["steps"]
+        checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))
+        self.assertEqual(checkout.get("with", {}).get("ref"), "main")
+        guard = 'gh api "repos/$REPO/contents/$F?ref=$MAIN_SHA" >/dev/null 2>&1; then'
+        self.assertIn(guard, self.sync_text)
+        self.assertLess(self.sync_text.index(guard), self.sync_text.index('gh api -X DELETE "repos/$REPO/git/refs/heads/$BR"'))
+        self.assertLess(self.sync_text.index(guard), self.sync_text.index('gh api -X POST "repos/$REPO/git/refs"'))
+
     def test_sync_wakes_on_events_not_only_the_cron(self):
         # S258: GitHub's */10 cron is best effort. An owner's wake-up comment and the end of a copy PR's slow checks
         # start the sync too; the cron stays as the backstop.
