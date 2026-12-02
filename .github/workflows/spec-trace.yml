@@ -26,8 +26,8 @@ concurrency:
 jobs:
   spec-trace:
     name: Spec trace
-    uses: AdventureAsia365-Ecosys/AA-Ecosys/.github/workflows/spec-trace.yml@ff8d33e3dbe53962ac61e58ccd6d1c2326207257 # v2026.11.19
+    uses: AdventureAsia365-Ecosys/AA-Ecosys/.github/workflows/spec-trace.yml@8a97c68123cea8637ddd33c2cd3e4f8520c40657 # v2026.12.02
     with:
-      tools-ref: ff8d33e3dbe53962ac61e58ccd6d1c2326207257
+      tools-ref: 8a97c68123cea8637ddd33c2cd3e4f8520c40657
     permissions:
       contents: read
