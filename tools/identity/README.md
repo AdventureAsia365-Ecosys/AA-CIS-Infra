@@ -42,6 +42,22 @@ fails `tools/identity/tests/test_e2e_identity_fence.py`. The order of the pilot 
 then this tool) is in the root runbook `docs/ops/runbooks/pilot-agency-onboarding.md`, section "Pilot day". Undo, only
 if the pilot is called off: `aws cognito-idp admin-enable-user` per user, by hand.
 
+## IAM users without MFA: `iam_user_mfa_check.py` (AA-1111, S295 audit SA-85)
+
+Read only. Lists the IAM users of one account with `console_password`, `mfa_devices`, `active_access_keys` and a
+verdict (`FLAG` = console password and no MFA device), then one line for the root user from GetAccountSummary (root
+access keys present = `FLAG`; root MFA off = `review`, expected only for a member account under centralized root
+access). User names are masked (`user-<6 hex>`) unless `--show-names`; the output never holds an account ID, an ARN or
+an access key id. The account must be `--expect-account` (default acc2; `''` turns the guard off for another profile).
+
+| Command | What it does |
+|---|---|
+| `$PY tools/identity/iam_user_mfa_check.py` | acc2 (profile `aa365-admin`): the table + the root line. Exit 0 no flag, 1 a flag, 2 usage / account / AWS error. |
+| `$PY tools/identity/iam_user_mfa_check.py --json` | The same as one JSON document (`users`, `root`, `flagged`). |
+| `$PY tools/identity/iam_user_mfa_check.py --profile aa-mgmt --expect-account ''` | Another account (here the management account after `aws sso login --sso-session aa-mgmt-sso`). |
+
+What to do with a flag: `docs/runbooks/iam-user-mfa.md`.
+
 ## What to expect
 
 - Break-glass sign-in (init and verify) fires the alarm `aa-identity-dev-breakglass-token-issued`
