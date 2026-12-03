@@ -91,15 +91,28 @@ e-mail code gets `403 {"detail": "mfa_required"}` (a Dev staff account without T
 ## Recovery: forgotten password, lost authenticator (S303)
 
 The WORKFORCE pool has no self-service recovery (account recovery `admin_only`, on purpose): no "Forgot password" link
-and no backup codes, because either would let someone past the authenticator with the e-mail alone. Recovery is always
-done by an AWS administrator (today the tech lead). A Platform › Staff "Reset sign-in" action for a second
-administrator is planned (AA-1373).
+and no backup codes, because either would let someone past the authenticator with the e-mail alone. A lost authenticator
+is reset by a second administrator on CIS Platform › Staff (root ADR 0006e, AA-1373); everything else needs an AWS
+administrator (today the tech lead).
+
+**Reset sign-in (CIS Platform › Staff).** A platform owner other than the person: open
+<https://aa-cis.lumiguides.it.com/admin/platform/staff> → click the person → **Manage access** → **Reset sign-in** →
+first confirm the request really comes from that person (a call or face to face, not only an e-mail or chat) → Reason
+(at least 20 characters, for example `Lost the phone with the authenticator app, confirmed by a call`) → **Reset
+sign-in**. The CIS API turns the person's authenticator app off and signs them out on every device; the password does
+not change. The person gets an e-mail notice, then signs in with the e-mail code and sets up a new authenticator on
+**Security** (typing the current password there if they know it). Platform › Audit (filter `staff.security.`) shows
+`staff.security.reset_by_admin` (who, whom, the reason) and later the person's `staff.security.totp_enrolled`; every
+reset also pages (`aa-identity-dev-workforce-mfa-preference`). Nobody can reset their own sign-in, the break-glass
+account is never reset there, and the answer "not set up on this server yet" means the AA-CIS-Infra grant is not
+applied (nothing changed). From Booking: Staff → the person → **Open CIS → Platform → Staff**.
 
 | Situation | What to do |
 |---|---|
 | Knows the password, phone still works, new phone | CIS Admin › **Security** › **Replace (new phone)** (the old phone gives the code for the fresh sign-in). |
+| Lost the phone / the authenticator entry, knows the password | A second administrator: **Reset sign-in** on CIS Platform › Staff (above); the person signs in with the e-mail code and sets up a new authenticator on **Security** with their current password. |
 | Forgot the password, authenticator still works | Section A step 3 with `--rotate` for that address: the person types a new password and adds a new authenticator entry. |
-| Lost the phone / the authenticator entry (password known or not) | Section A step 3 with `--rotate`. Fallback when the tool cannot run: turn the authenticator off with `aws cognito-idp admin-set-user-mfa-preference --user-pool-id <pool> --username <username> --software-token-mfa-settings Enabled=false,PreferredMfa=false --profile aa365-admin --region us-west-1` (username from `aws cognito-idp list-users --user-pool-id <pool> --filter "email = \"<address>\"" --query "Users[0].Username" --output text --profile aa365-admin --region us-west-1`); the person then signs in with the e-mail code and sets up a new authenticator on **Security**. |
+| Lost the phone / the authenticator entry and forgot the password, or no second administrator | Section A step 3 with `--rotate`. Fallback when the tool cannot run and the person knows the password: turn the authenticator off with `aws cognito-idp admin-set-user-mfa-preference --user-pool-id <pool> --username <username> --software-token-mfa-settings Enabled=false,PreferredMfa=false --profile aa365-admin --region us-west-1` (username from `aws cognito-idp list-users --user-pool-id <pool> --filter "email = \"<address>\"" --query "Users[0].Username" --output text --profile aa365-admin --region us-west-1`); the person then signs in with the e-mail code and sets up a new authenticator on **Security**. |
 | No authenticator yet | Nothing to recover: the person signs in with the e-mail code. |
 | The tech lead is locked out | The fallback command above from the tech lead's own terminal, or the break-glass account (root ADR 0006a). |
 

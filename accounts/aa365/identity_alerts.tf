@@ -472,3 +472,46 @@ resource "aws_cloudwatch_event_target" "identity_workforce_enable_user" {
     input_template = "\"[aa-identity] WORKFORCE pool ${aws_cognito_user_pool.workforce.id}: AdminEnableUser by <principal> from <ip> at <time> (errorCode: <error>). Routine on a CIS Staff Reset or Sync. A user disabled on purpose that comes back without a planned action: disable it again and sign it out everywhere.${local.runbook_suffix.incident}\""
   }
 }
+
+# ── 6. Staff authenticator turned off (AA-1373) ──────────────────────────────
+# Root ADR 0006e: the CIS task role may call AdminSetUserMFAPreference on the WORKFORCE pool, for the CIS Staff page's
+# "Reset sign-in" (another owner, a written reason, audited staff.security.reset_by_admin in CIS). Every call pages: a
+# reset is rare, and a call nobody planned (a compromised CIS API, a console click) drops a staff member back to the
+# e-mail code. The person who reset checks the e-mail against Platform > Audit (filter staff.security.). The Security
+# page's own self-service calls use SetUserMFAPreference (the person's token, a different event name) and do not match.
+# Denied attempts match too (no errorCode filter). Write management event: state ENABLED is enough. Rule name inside
+# rule/aa-identity-* (topic policies AllowIdentityEventBridgeRules / AllowPageEventBridgeRules, CI apply grant
+# EventBridgeIdentityRuleManage): no new grant. Cost: $0/month (a few events a month).
+resource "aws_cloudwatch_event_rule" "identity_workforce_mfa_preference" {
+  name        = "${local.id_prefix}-workforce-mfa-preference"
+  description = "WORKFORCE AdminSetUserMFAPreference (CloudTrail): a staff authenticator was turned off or changed by an admin call (CIS Staff page Reset sign-in, AA-1373).${local.runbook_suffix.incident}"
+  state       = "ENABLED"
+
+  event_pattern = jsonencode({
+    source        = ["aws.cognito-idp"]
+    "detail-type" = ["AWS API Call via CloudTrail"]
+    detail = {
+      eventSource       = ["cognito-idp.amazonaws.com"]
+      eventName         = ["AdminSetUserMFAPreference"]
+      requestParameters = { userPoolId = [aws_cognito_user_pool.workforce.id] }
+    }
+  })
+
+  tags = merge(local.id_tags, { Issue = "AA-1373" }, local.alert_tags.page_locked) # page, identity: second factor off
+}
+
+resource "aws_cloudwatch_event_target" "identity_workforce_mfa_preference" {
+  rule      = aws_cloudwatch_event_rule.identity_workforce_mfa_preference.name
+  target_id = "alerts-sns"
+  arn       = aws_sns_topic.alerts.arn
+
+  input_transformer {
+    input_paths = {
+      principal = "$.detail.userIdentity.arn"
+      ip        = "$.detail.sourceIPAddress"
+      time      = "$.detail.eventTime"
+      error     = "$.detail.errorCode"
+    }
+    input_template = "\"[aa-identity] WORKFORCE pool ${aws_cognito_user_pool.workforce.id}: AdminSetUserMFAPreference by <principal> from <ip> at <time> (errorCode: <error>). Expected only from the CIS task role when an owner presses Reset sign-in on Platform > Staff: find the matching staff.security.reset_by_admin row on Platform > Audit. No such row: treat it as an incident (disable the CIS task role's grant, sign the affected staff out everywhere, have them enrol again).${local.runbook_suffix.incident}\""
+  }
+}
