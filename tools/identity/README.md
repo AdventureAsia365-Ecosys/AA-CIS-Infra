@@ -44,7 +44,7 @@ if the pilot is called off: `aws cognito-idp admin-enable-user` per user, by han
 
 ## IAM users without MFA: `iam_user_mfa_check.py` (AA-1111, S295 audit SA-85)
 
-Read only. Lists the IAM users of one account with `console_password`, `mfa_devices`, `active_access_keys` and a
+Read only. Lists the IAM users of one account with `console_login`, `mfa_devices`, `active_access_keys` and a
 verdict (`FLAG` = console password and no MFA device), then one line for the root user from GetAccountSummary (root
 access keys present = `FLAG`; root MFA off = `review`, expected only for a member account under centralized root
 access). User names are masked (`user-<6 hex>`) unless `--show-names`; the output never holds an account ID, an ARN or

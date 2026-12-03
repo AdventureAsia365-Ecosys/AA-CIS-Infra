@@ -16,7 +16,7 @@ printed), then GetAccountSummary for the root user (audit §6 item 2). The accou
 ``--expect-account`` (default: the acc2 ID the identity tools already use).
 
 One row per user: a masked label (``user-<6 hex>`` of a SHA-256 of the name, stable between runs) unless
-``--show-names``, ``console_password``, ``mfa_devices``, ``active_access_keys`` and the verdict:
+``--show-names``, ``console_login``, ``mfa_devices``, ``active_access_keys`` and the verdict:
   FLAG  console password and no MFA device: the SA-85 finding; fix it the same day (runbook
         docs/runbooks/iam-user-mfa.md: enrol a device or delete the login profile);
   ok    no console password, or a console password with at least one MFA device.
@@ -55,7 +55,7 @@ class CheckError(Exception):
 @dataclass
 class UserRow:
     user: str
-    console_password: bool
+    console_login: bool
     mfa_devices: int
     active_access_keys: int
     verdict: str
@@ -70,7 +70,7 @@ def _error_code(exc: Exception) -> str:
     return str(response.get("Error", {}).get("Code", ""))
 
 
-def has_console_password(iam: Any, user_name: str) -> bool:
+def has_console_login(iam: Any, user_name: str) -> bool:
     try:
         iam.get_login_profile(UserName=user_name)
     except Exception as exc:  # botocore ClientError; NoSuchEntity = no console password
@@ -87,12 +87,12 @@ def user_names(iam: Any) -> Iterable[str]:
 
 
 def check_user(iam: Any, user_name: str, show_names: bool) -> UserRow:
-    password = has_console_password(iam, user_name)
+    login = has_console_login(iam, user_name)
     mfa = len(iam.list_mfa_devices(UserName=user_name).get("MFADevices", []))
     keys = iam.list_access_keys(UserName=user_name).get("AccessKeyMetadata", [])
     active = sum(1 for k in keys if k.get("Status") == "Active")
-    return UserRow(user=user_name if show_names else mask(user_name), console_password=password, mfa_devices=mfa,
-                   active_access_keys=active, verdict=FLAG if password and mfa == 0 else OK)
+    return UserRow(user=user_name if show_names else mask(user_name), console_login=login, mfa_devices=mfa,
+                   active_access_keys=active, verdict=FLAG if login and mfa == 0 else OK)
 
 
 def check(iam: Any, show_names: bool = False) -> list[UserRow]:
@@ -115,7 +115,7 @@ def root_line(root: dict[str, bool]) -> str:
 def render(rows: list[UserRow], root: dict[str, bool]) -> str:
     lines = ["| User | Console password | MFA devices | Active access keys | Verdict |", "|---|---|---|---|---|"]
     for r in rows:
-        lines.append(f"| {r.user} | {'yes' if r.console_password else 'no'} | {r.mfa_devices} | "
+        lines.append(f"| {r.user} | {'yes' if r.console_login else 'no'} | {r.mfa_devices} | "
                      f"{r.active_access_keys} | {r.verdict} |")
     flagged = sum(1 for r in rows if r.verdict == FLAG)
     lines.append("")

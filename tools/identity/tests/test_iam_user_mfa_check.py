@@ -74,7 +74,7 @@ def _script(stub: Stubber, users: dict[str, tuple[object, int, list[str]]], root
         _summary(stub, *root)
 
 
-def test_console_password_without_mfa_is_flagged_and_exit_1(iam, capsys):
+def test_console_login_without_mfa_is_flagged_and_exit_1(iam, capsys):
     client, stub = iam
     _script(stub, {"alice": (True, 0, ["Active"]), "bob": (True, 1, []), "ci-bot": (False, 0, ["Active", "Inactive"])})
     rc = chk.main(["--json", "--expect-account", ACCOUNT], iam=client, account=ACCOUNT)
@@ -82,11 +82,11 @@ def test_console_password_without_mfa_is_flagged_and_exit_1(iam, capsys):
     assert rc == 1
     out = json.loads(capsys.readouterr().out)
     by_label = {r["user"]: r for r in out["users"]}
-    assert by_label[chk.mask("alice")] == {"user": chk.mask("alice"), "console_password": True, "mfa_devices": 0,
+    assert by_label[chk.mask("alice")] == {"user": chk.mask("alice"), "console_login": True, "mfa_devices": 0,
                                            "active_access_keys": 1, "verdict": "FLAG"}
     assert by_label[chk.mask("bob")]["verdict"] == "ok"
     ci = by_label[chk.mask("ci-bot")]
-    assert ci["console_password"] is False and ci["active_access_keys"] == 1 and ci["verdict"] == "ok"
+    assert ci["console_login"] is False and ci["active_access_keys"] == 1 and ci["verdict"] == "ok"
     assert out["flagged"] == 1
     assert out["root"] == {"root_mfa": True, "root_access_keys": False}
 
