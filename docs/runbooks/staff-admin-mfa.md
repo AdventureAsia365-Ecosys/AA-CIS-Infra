@@ -88,6 +88,24 @@ version).
 Check: sign out and in again with password + code: every page opens. Then the agent checks a session that used only an
 e-mail code gets `403 {"detail": "mfa_required"}` (a Dev staff account without TOTP, never a real administrator).
 
+## Recovery: forgotten password, lost authenticator (S303)
+
+The WORKFORCE pool has no self-service recovery (account recovery `admin_only`, on purpose): no "Forgot password" link
+and no backup codes, because either would let someone past the authenticator with the e-mail alone. Recovery is always
+done by an AWS administrator (today the tech lead). A Platform › Staff "Reset sign-in" action for a second
+administrator is planned (AA-1373).
+
+| Situation | What to do |
+|---|---|
+| Knows the password, phone still works, new phone | CIS Admin › **Security** › **Replace (new phone)** (the old phone gives the code for the fresh sign-in). |
+| Forgot the password, authenticator still works | Section A step 3 with `--rotate` for that address: the person types a new password and adds a new authenticator entry. |
+| Lost the phone / the authenticator entry (password known or not) | Section A step 3 with `--rotate`. Fallback when the tool cannot run: turn the authenticator off with `aws cognito-idp admin-set-user-mfa-preference --user-pool-id <pool> --username <username> --software-token-mfa-settings Enabled=false,PreferredMfa=false --profile aa365-admin --region us-west-1` (username from `aws cognito-idp list-users --user-pool-id <pool> --filter "email = \"<address>\"" --query "Users[0].Username" --output text --profile aa365-admin --region us-west-1`); the person then signs in with the e-mail code and sets up a new authenticator on **Security**. |
+| No authenticator yet | Nothing to recover: the person signs in with the e-mail code. |
+| The tech lead is locked out | The fallback command above from the tech lead's own terminal, or the break-glass account (root ADR 0006a). |
+
+Never send a screenshot of the QR code or the setup key: whoever has it can produce the codes. If one was shared,
+replace the authenticator again at once (S303).
+
 ## D. After the switches: the WAF geo rule
 
 Merge the AA-CIS-Infra PR "drop the geo rule for the staff hosts" (it adds the staff hosts to `geo_exempt_hosts`),
