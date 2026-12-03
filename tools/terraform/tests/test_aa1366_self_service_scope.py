@@ -63,6 +63,8 @@ def test_external_clients_never_get_the_scope():
 
 
 def test_cis_task_role_keeps_the_takeover_deny():
+    """AdminSetUserPassword stays denied on both pools. AA-1373 (root ADR 0006e): AdminSetUserMFAPreference is allowed on
+    WORKFORCE for the Staff page's Reset sign-in and stays denied on EXTERNAL (test_aa1373_staff_sign_in_reset.py)."""
     code = _code(IDENTITY_IAM)
     assert 'sid    = "DenyStaffTakeoverActions"' in code
     for action in ("AdminSetUserPassword", "AdminSetUserMFAPreference"):

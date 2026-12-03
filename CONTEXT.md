@@ -289,7 +289,9 @@ accounts/
                                    crm-staff WORKFORCE client)
     identity_iam.tf               (AA-816: CIS task role (api + worker) allow-list on the WORKFORCE pool
                                    only — create/group/disable/enable/global sign-out + ListUsers*;
-                                   no AdminGetUser / AdminSetUserPassword / attribute writes, ADR 0006)
+                                   AA-1373: AdminSetUserMFAPreference for the Staff page's Reset sign-in (root
+                                   ADR 0006e; every call pages, identity_alerts.tf section 6; still denied on
+                                   EXTERNAL); no AdminGetUser / AdminSetUserPassword / attribute writes, ADR 0006)
     admin_role.tf                 (AA-1004 S273: the MFA admin role nghiep-admin-12h that the CLI profiles aa365-admin
                                    and default assume (trust = IAM user nghiep-admin + MFA, sts:AssumeRole; 12 h max
                                    session; AdministratorAccess + Billing + AWSBillingConductorFullAccess; no boundary;
