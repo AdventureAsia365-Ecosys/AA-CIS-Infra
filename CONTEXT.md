@@ -804,9 +804,13 @@ allows name what the CIS code calls: S3 objects of the bronze bucket and of the 
 `aa-cis/<env>/`, `aa-llm/<env>/*`, `acp/cms/*` and `acp/social/*`, and Bedrock invoke on the providers of
 `var.bedrock_invoke_providers` in this account; no SQS and no CloudWatch Logs writes (inventory with code paths:
 `docs/implementation-notes/AA-1182.md`). These grants are the customer managed policy `aa-cis-<env>-ecs-task-data-access`
-(the role's eleven inline policies share one 10,240-character limit and are near it): a bootstrap object, so a new
+(the role's inline policies share one 10,240-character limit): a bootstrap object, so a new
 bucket, secret or Bedrock provider used by CIS code needs its line in `modules/ecs` and a local MFA admin apply of that
-policy first. The Terraform apply role's boundary
+policy first. Since AA-1374 (S304) the four largest former inline policies are customer managed policies of the same
+names, attached to the role (`aa-cis-<env>-ecs-task-policy`, `-ecs-task-tripplanner-custom-domain`,
+`-ecs-task-infra-status-readonly`, `-ecs-alert-recipients`), also bootstrap objects: any change to their text is a
+local MFA admin apply (the CI apply role has no `iam:CreatePolicyVersion`). Seven small inline policies remain
+(`tools/terraform/tests/test_aa1182_tfstate_protection.py`); a new CIS task-role grant goes into a managed policy. The Terraform apply role's boundary
 denies every `GetSecretValue` except `local.tf_plan_secret_arns` (`DenySecretValuesTerraformDoesNotRefresh`, AA-873 S261) and every
 resource-policy edit or replication of `aa-ecosys/*` / `aa-identity/*` (`DenyEcosystemGuardedSecretPolicyEdits`), and the workload
 boundary denies `GetSecretValue` on those two prefixes to every bounded role (`DenyEcosystemGuardedSecretValues`). A Terraform Apply that touches
@@ -1103,6 +1107,13 @@ makes CI Terraform Plan fail with 403.
     `*`, NotPrincipal and unresolved trusts are never acknowledged. For an audit, the `live` mode
     (read-only `iam list-roles` / `get-role`, optional Access Analyzer status) also lists roles Terraform does not
     create, such as the Identity Center `AWSReservedSSO_*` roles, as unmanaged external trusts.
+  - **IAM role policy size (AA-1374, S304):** the same check runs `tools/terraform/iam_role_policies.py size` on the
+    plan JSON: it fails when the inline total (10,240 characters for all inline policies of a role, white space not
+    counted) or a customer managed policy (6,144) of the CIS ECS task / execution roles passes 90 % of its limit, or a
+    role has more than 10 attached policies; the other ECS task / execution roles get a warning. Policy names and sizes
+    only in the log. The same tool's `plan-diff` / `snapshot` / `compare` prove that moving statements between
+    policies leaves a role's effective permissions equal (normalized action x resource x condition atoms); run them
+    locally around an apply that moves statements.
   - **Log group retention (S301):** the same check runs `tools/terraform/log_retention_guard.py` before any
     credential: every `aws_cloudwatch_log_group` of `accounts/` and `modules/` sets a `retention_in_days` CloudWatch
     accepts (a literal, a `local` holding one, or a `var` whose default and every module call's value are one; 0 = Never

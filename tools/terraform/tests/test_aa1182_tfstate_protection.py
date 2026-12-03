@@ -8,8 +8,8 @@ and the narrowed CIS ECS task role.
 2. modules/environment/tripplanner.tf: the artifacts bucket is TLS only and only its deployers write code there.
 3. modules/ecs/main.tf: no Allow on "*" for S3, Secrets Manager reads, SQS, CloudWatch Logs writes or Bedrock invoke;
    the named grants sit in a customer managed policy (the role's inline policies share one 10,240-character limit and
-   were already near it), so the role keeps exactly its eleven inline policies and the managed policy stays inside a
-   size budget; the S3 grant is the bronze bucket plus the gold tenant backup prefix; the runtime secret list never
+   were already near it), so the role keeps exactly its seven inline policies (eleven until AA-1374 moved four into
+   customer managed policies) and the managed policy stays inside a size budget; the S3 grant is the bronze bucket plus the gold tenant backup prefix; the runtime secret list never
    names the master or migrator DSN; the S18/S19 Deny statement is untouched.
 
 Run: python3 -m pytest -q tools/terraform/tests/test_aa1182_tfstate_protection.py
@@ -178,13 +178,15 @@ class ArtifactsBucketPolicyTest(unittest.TestCase):
         self.assertIn("var.identity_breakglass_admin_role_name", writers)
 
 
+# AA-1374 (S304): ecs_task_policy, ecs_task_tripplanner_custom_domain, ecs_task_infra_status_readonly and
+# cis_ecs_task_alert_recipients became customer managed policies attached to the role
+# (tools/terraform/tests/test_aa1374_iam_role_policies.py); these seven stay inline.
 TASK_ROLE_INLINE_POLICIES = {
     # modules/ecs/main.tf
-    "ecs_task_policy", "ecs_task_exec_logging", "ecs_task_tripplanner_custom_domain", "ecs_task_infra_status_readonly",
+    "ecs_task_exec_logging",
     # accounts/aa365
     "cis_ecs_task_workforce_directory", "cis_ecs_task_ses_send", "cis_ecs_task_partner_pool_read",
-    "ecs_read_compliance_evidence", "ecs_assume_bedrock_invoker", "cis_ecs_task_alert_recipients",
-    "ecs_assume_cost_explorer_reader",
+    "ecs_read_compliance_evidence", "ecs_assume_bedrock_invoker", "ecs_assume_cost_explorer_reader",
 }
 
 # Offline render of the eleven inline policies on main 27/11/2026 (lane notes, docs/implementation-notes/AA-1182.md):
@@ -227,7 +229,7 @@ def _render_data_access_policy() -> str:
 
 class CisTaskRoleNarrowTest(unittest.TestCase):
     def setUp(self):
-        start = ECS_MAIN.index('resource "aws_iam_role_policy" "ecs_task_policy"')
+        start = ECS_MAIN.index('resource "aws_iam_policy" "ecs_task_policy"')  # AA-1374: managed since S304
         self.policy = _block_after(ECS_MAIN, start)
         self.managed = _policy_document(ECS_MAIN, "ecs_task_data_access")
 
@@ -265,10 +267,11 @@ class CisTaskRoleNarrowTest(unittest.TestCase):
             with self.subTest(sid=sid):
                 self.assertNotIn(f'"{sid}"', self.policy)
 
-    def test_task_role_keeps_its_eleven_inline_policies(self):
-        # Every inline policy of a role shares one 10,240-character limit and these eleven already render to about
-        # 9.8k: a new grant for the CIS task role goes into ecs_task_data_access (or another managed policy), never
-        # into a new inline policy. A plan does not check the limit; PutRolePolicy fails at apply.
+    def test_task_role_keeps_its_seven_inline_policies(self):
+        # Every inline policy of a role shares one 10,240-character limit; the eleven of S303 reached 10,015 (AA-1374
+        # moved the four largest into customer managed policies). A new grant for the CIS task role goes into
+        # ecs_task_data_access or another managed policy, never into a new inline policy. A plan does not check the
+        # limit (PutRolePolicy fails at apply); the Terraform Plan check runs tools/terraform/iam_role_policies.py size.
         found = set()
         for path in [ROOT / "modules" / "ecs" / "main.tf", *sorted(AA365.glob("*.tf"))]:
             text = path.read_text(encoding="utf-8")

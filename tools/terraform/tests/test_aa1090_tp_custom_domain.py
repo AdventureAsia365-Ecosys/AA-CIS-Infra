@@ -158,9 +158,13 @@ def test_policy_and_env_only_when_the_agency_distribution_is_set():
     # a plan-time boolean: a count must never wait on the new distribution's ARN (unknown until it exists)
     assert "tp_custom_domain_on = var.tripplanner_custom_domains_enabled" in ECS
     assert "tripplanner_custom_domains_enabled            = local.tp_web_edge_on == 1" in MAIN
-    pol = _code(_resource(ECS, "aws_iam_role_policy", "ecs_task_tripplanner_custom_domain"))
+    # AA-1374: a customer managed policy attached to the task role (it was inline until S304)
+    pol = _code(_resource(ECS, "aws_iam_policy", "ecs_task_tripplanner_custom_domain"))
     assert "count = local.tp_custom_domain_on ? 1 : 0" in pol
-    assert "policies/tripplanner_custom_domain.json.tftpl" in pol and "role = aws_iam_role.ecs_task.id" in pol
+    assert "policies/tripplanner_custom_domain.json.tftpl" in pol
+    att = _code(_resource(ECS, "aws_iam_role_policy_attachment", "ecs_task_tripplanner_custom_domain"))
+    assert "count = local.tp_custom_domain_on ? 1 : 0" in att and "role       = aws_iam_role.ecs_task.name" in att
+    assert "policy_arn = aws_iam_policy.ecs_task_tripplanner_custom_domain[0].arn" in att
     assert "protected_cert_arns = jsonencode(var.tripplanner_custom_domain_protected_cert_arns)" in pol
     assert "tag_keys            = jsonencode(local.tp_custom_domain_tag_keys)" in pol
     assert 'TP_AGENCY_DISTRIBUTION_ID' in ECS and 'TP_WEB_BASE_CERT_ARN' not in ECS

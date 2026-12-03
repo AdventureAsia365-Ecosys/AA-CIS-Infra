@@ -319,9 +319,28 @@ resource "aws_iam_role_policy" "ecs_task_exec_logging" {
   })
 }
 
-resource "aws_iam_role_policy" "ecs_task_policy" {
-  name = "${local.name_prefix}-ecs-task-policy"
-  role = aws_iam_role.ecs_task.id
+# ── AA-1374 (S304): the larger grants of the CIS task role are customer managed policies ──────────────────────────────
+# Every inline policy of a role shares ONE 10,240-character limit (whitespace not counted), and the eleven inline
+# policies of this role reached 10,015 in S303 (Infra #1125 failed PutRolePolicy with LimitExceeded; #1126 folded the
+# grant into an existing statement). The four largest moved, statement for statement, into customer managed policies of
+# the same name (6,144 characters EACH, attached to the role): ecs_task_policy, ecs_task_tripplanner_custom_domain and
+# ecs_task_infra_status_readonly here, cis_ecs_task_alert_recipients in accounts/aa365/alert_recipients.tf. The policy
+# bodies are unchanged, so the role's effective permissions are too (an explicit Deny in a managed policy wins exactly
+# as it did inline). Proof: tools/terraform/iam_role_policies.py plan-diff / compare (normalized action x resource x
+# condition atoms before vs after). Size guard: the same tool's `size` step in terraform-plan.yml fails the required
+# Terraform Plan (dev) check when the inline total or a managed policy of the CIS task / execution roles passes 90 % of
+# its limit. A new CIS task-role grant goes into one of these managed policies (or a new one), never a new inline one
+# (tools/terraform/tests/test_aa1182_tfstate_protection.py pins the seven inline policies that remain).
+#
+# BOOTSTRAP OBJECTS, like ecs_task_data_access below: the CI apply role has no iam:CreatePolicy / CreatePolicyVersion,
+# so creating these policies, and every later change to their text, is a local apply with the MFA admin profile
+# (aa365-admin) from an up-to-date main checkout of accounts/aa365. First rollout in two steps, so the role is never
+# without a grant: (1) a targeted apply of the four aws_iam_policy + four attachments (the old inline policies stay,
+# the grants are doubled for a moment); (2) a full plan that shows only the four inline policy deletes, then its apply.
+# docs/implementation-notes/AA-1374.md has the exact commands. Cost: 0 USD (IAM).
+resource "aws_iam_policy" "ecs_task_policy" {
+  name        = "${local.name_prefix}-ecs-task-policy"
+  description = "CIS ECS task role: tenant channel secret writes, named bronze prefix reads and denies, other-owner secret denies. Local MFA apply only."
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat([
@@ -494,10 +513,17 @@ resource "aws_iam_role_policy" "ecs_task_policy" {
     ])
   })
 
+  tags = merge(var.tags, { Component = "security" }) # S271 tagging standard (FIN-03)
+
   # AA-1182: narrow only after the named grants are attached. If the managed policy cannot be created (CI apply before
   # the bootstrap apply: the apply role has no iam:CreatePolicy), the attachment fails and this policy keeps its old
   # body, so the CIS tasks never run without their S3, Secrets Manager and Bedrock grants.
   depends_on = [aws_iam_role_policy_attachment.ecs_task_data_access]
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_policy" {
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.ecs_task_policy.arn
 }
 
 # ── AA-1182 (S296, S295 security audit SA-05 + SA-66): the CIS task role's data grants, named ─────────────────────────
@@ -517,10 +543,10 @@ resource "aws_iam_role_policy" "ecs_task_policy" {
 # The compliance evidence read lives in accounts/aa365/compliance_evidence.tf.
 #
 # Why a customer managed policy (6,144 characters of its own) and not inline statements: the eleven inline policies of
-# this role share one 10,240-character limit and render to about 9.8k without these grants (offline render 27/11/2026,
-# lane notes); these grants (about 2.3k) would fail PutRolePolicy with LimitExceeded at apply, which a plan does not
-# check. Guard: tools/terraform/tests/test_aa1182_tfstate_protection.py (no new inline policy on this role, policy size
-# budget).
+# this role shared one 10,240-character limit and rendered to about 9.8k without these grants (offline render
+# 27/11/2026, lane notes); these grants (about 2.3k) would fail PutRolePolicy with LimitExceeded at apply, which a plan
+# does not check. Guards: tools/terraform/tests/test_aa1182_tfstate_protection.py (no new inline policy on this role,
+# policy size budget) and, since AA-1374, the plan-time size gate tools/terraform/iam_role_policies.py size.
 #
 # BOOTSTRAP OBJECT: the CI apply role has no iam:CreatePolicy / CreatePolicyVersion (cicd_crm.tf, cicd_sec.tf), so the
 # policy is created, and later changed, by a local apply with the MFA admin profile (aa365-admin) from an up-to-date
@@ -597,11 +623,12 @@ resource "aws_iam_role_policy_attachment" "ecs_task_data_access" {
 #   Deny                    tagging, untagging and deleting any certificate tagged ManagedBy = terraform (provider
 #                           default_tags: every certificate of this root) and the listed protected certificates.
 # Cost: 0 (IAM). Not merged by auto-merge: an IAM change gets its own review (repo convention).
-resource "aws_iam_role_policy" "ecs_task_tripplanner_custom_domain" {
+# AA-1374: a customer managed policy attached to the task role (bootstrap object, local MFA apply; see ecs_task_policy).
+resource "aws_iam_policy" "ecs_task_tripplanner_custom_domain" {
   count = local.tp_custom_domain_on ? 1 : 0
 
-  name = "${local.name_prefix}-ecs-task-tripplanner-custom-domain"
-  role = aws_iam_role.ecs_task.id
+  name        = "${local.name_prefix}-ecs-task-tripplanner-custom-domain"
+  description = "CIS ECS task role: the TripPlanner agency-domain job (ACM in us-east-1, the agency distribution). Local MFA apply only."
   policy = jsonencode(jsondecode(templatefile("${path.module}/policies/tripplanner_custom_domain.json.tftpl", {
     account_id          = element(split(":", var.tripplanner_agency_distribution_arn), 4)
     distribution_arn    = var.tripplanner_agency_distribution_arn
@@ -610,6 +637,15 @@ resource "aws_iam_role_policy" "ecs_task_tripplanner_custom_domain" {
     tag_keys            = jsonencode(local.tp_custom_domain_tag_keys)
     protected_cert_arns = jsonencode(var.tripplanner_custom_domain_protected_cert_arns)
   })))
+
+  tags = merge(var.tags, { Component = "security" }) # S271 tagging standard (FIN-03)
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_tripplanner_custom_domain" {
+  count = local.tp_custom_domain_on ? 1 : 0
+
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.ecs_task_tripplanner_custom_domain[0].arn
 }
 
 # AA-257 — GET /admin/infra/status (live ECS/RDS/NAT/ElastiCache health, aa-cis-dev-api's
@@ -628,9 +664,11 @@ resource "aws_iam_role_policy" "ecs_task_tripplanner_custom_domain" {
 # Deliberately opened as its own PR, NOT auto-merged — per the repo-wide "no self-added IAM
 # via Terraform auto-merge" convention (same one AA-256's Cost Explorer ask hit), IAM changes
 # get a manual look regardless of CI outcome.
-resource "aws_iam_role_policy" "ecs_task_infra_status_readonly" {
-  name = "${local.name_prefix}-ecs-task-infra-status-readonly"
-  role = aws_iam_role.ecs_task.id
+#
+# AA-1374: a customer managed policy attached to the task role (bootstrap object, local MFA apply; see ecs_task_policy).
+resource "aws_iam_policy" "ecs_task_infra_status_readonly" {
+  name        = "${local.name_prefix}-ecs-task-infra-status-readonly"
+  description = "CIS ECS task role: read-only infrastructure status, cost, metrics, alarm catalogue and own log group search. Local MFA apply only."
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -724,6 +762,13 @@ resource "aws_iam_role_policy" "ecs_task_infra_status_readonly" {
       }
     ]
   })
+
+  tags = merge(var.tags, { Component = "security" }) # S271 tagging standard (FIN-03)
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_infra_status_readonly" {
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.ecs_task_infra_status_readonly.arn
 }
 
 # ── CloudWatch Log Group ──────────────────────────────────────

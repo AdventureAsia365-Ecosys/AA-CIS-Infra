@@ -27,6 +27,9 @@ name: Terraform Plan Guard Tests
 # S301: plus the log group retention guard (tools/terraform/log_retention_guard.py; test_log_retention_guard.py runs it
 # over accounts/ and modules/, but the required Terraform Plan (dev) check runs the same static scan on every PR, so a
 # .tf change does not need to trigger this workflow).
+# AA-1374 (S304): plus the IAM role policy tool (tools/terraform/iam_role_policies.py: size gate + equivalence check);
+# test_aa1374_iam_role_policies.py and test_aa1182_tfstate_protection.py read modules/ecs/main.tf and
+# accounts/aa365/alert_recipients.tf (which policies of the CIS task role are inline), so those files trigger it too.
 # The guarded fixture must exit non-zero, the clean and no-op fixtures must exit 0, and the guard
 # must stay wired in front of the apply step in terraform-apply.yml. Offline, no AWS access.
 
@@ -59,6 +62,8 @@ on:
       - "accounts/acc3-bedrock/versions.tf"
       - "accounts/acc1-bedrock/**" # AA-1095 tag defaults, AA-1096 resource set, AA-1197 cost reader (test_aa1197_cost_reader_roles.py)
       - "accounts/aa365/cost_explorer_satellite_assume.tf" # AA-1197: the acc2 grants on the cost reader roles
+      - "modules/ecs/main.tf" # AA-1374: the CIS task role policies (test_aa1374_iam_role_policies.py, test_aa1182_tfstate_protection.py)
+      - "accounts/aa365/alert_recipients.tf" # AA-1374: the alert recipients grant is a managed policy
       - "accounts/acc3-bedrock/cost_guard.tf" # AA-1113: test_aa1113_llm_budgets_marketplace.py (counts Marketplace)
       - ".github/scripts/workflow_lint.py" # S271 G15: test_workflow_lint.py
   push:
@@ -89,6 +94,8 @@ on:
       - "accounts/acc3-bedrock/versions.tf"
       - "accounts/acc1-bedrock/**" # AA-1095 tag defaults, AA-1096 resource set, AA-1197 cost reader (test_aa1197_cost_reader_roles.py)
       - "accounts/aa365/cost_explorer_satellite_assume.tf" # AA-1197: the acc2 grants on the cost reader roles
+      - "modules/ecs/main.tf" # AA-1374: the CIS task role policies (test_aa1374_iam_role_policies.py, test_aa1182_tfstate_protection.py)
+      - "accounts/aa365/alert_recipients.tf" # AA-1374: the alert recipients grant is a managed policy
       - "accounts/acc3-bedrock/cost_guard.tf" # AA-1113: test_aa1113_llm_budgets_marketplace.py (counts Marketplace)
       - ".github/scripts/workflow_lint.py" # S271 G15: test_workflow_lint.py
 
