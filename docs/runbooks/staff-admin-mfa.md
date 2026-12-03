@@ -31,6 +31,12 @@ removes it. Each change writes one row to CIS › Platform › Audit (`staff.sec
 on that fresh sign-in. The Dev-only E2E identities cannot change their sign-in settings there. The tool below stays the
 path for a lost phone (`--rotate`), for someone without a working sign-in, and for the business owner if preferred.
 
+It is also the path for **setting up again after a removal**. Removing the authenticator (on the page, a rolled-back
+set-up, or this tool's own undo) leaves a random password nobody knows. Cognito then needs the previous password to set
+a new one, and the pool has no self-service reset (account recovery `admin_only`, on purpose). So the page answers
+"Your account has a password nobody knows" (`password_unknown`, audited as `staff.security.password_refused`) and
+changes nothing. Run `staff-totp-enroll` below with the person (no `--rotate`: TOTP is off).
+
 
 Run it **yourself, in your own terminal**, never through an agent: the setup key is printed once on the screen.
 Needs an authenticator app on the phone (Google Authenticator, Microsoft Authenticator, 1Password, ...) and the AWS
