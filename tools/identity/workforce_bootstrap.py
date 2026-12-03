@@ -114,7 +114,9 @@ BREAKGLASS_GROUPS = ("cis-admin", "booking-admin")  # ADR 0006 decision 11
 # break-glass client, and cis-admin, whose managed login is the one a mailbox holder would use.
 OTP_PROBE_CLIENTS = ("breakglass", "cis-admin")
 # Commands that must never create a Secrets Manager client (the break-glass secret stays unread).
-NO_SECRETS_MANAGER_COMMANDS = ("breakglass-otp-probe", "staff-totp-enroll", "staff-totp-check")
+# S303: staff-totp-enroll / staff-totp-check need Secrets Manager once a staff client has rotated secrets (AA-1182:
+# DescribeUserPoolClient then returns no value; client_secret_of reads the stored copy). Only the probe stays without it.
+NO_SECRETS_MANAGER_COMMANDS = ("breakglass-otp-probe",)
 # AA-1111 S2: the staff app clients a person may enrol / check on (aa-workforce-<env>-<name>; never breakglass).
 STAFF_TOTP_CLIENTS = ("cis-admin", "booking-staff", "crm-staff")
 # The Cognito amr value of a TOTP code (the claim CIS, Booking and the CRM check, root ADR 0006c).

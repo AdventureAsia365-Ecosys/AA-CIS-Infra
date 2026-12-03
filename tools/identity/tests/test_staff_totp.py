@@ -276,3 +276,11 @@ def test_otpauth_uri_shape():
     uri = wb.otpauth_uri(STAFF, SEED, "dev")
     assert uri.startswith("otpauth://totp/AA%20Staff%20%28dev%29%3Astaff.one%40adventure.asia?")
     assert "secret=" + SEED in uri and "digits=6" in uri and "period=30" in uri and "algorithm=SHA1" in uri
+
+
+def test_staff_commands_get_secrets_manager_for_a_rotated_client():
+    # S303: the cis-admin client has rotated secrets, so DescribeUserPoolClient returns no value and the stored copy in
+    # Secrets Manager is the only source; only the break-glass probe stays without a Secrets Manager client.
+    assert "staff-totp-enroll" not in wb.NO_SECRETS_MANAGER_COMMANDS
+    assert "staff-totp-check" not in wb.NO_SECRETS_MANAGER_COMMANDS
+    assert wb.NO_SECRETS_MANAGER_COMMANDS == ("breakglass-otp-probe",)
