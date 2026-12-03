@@ -1,0 +1,69 @@
+"""AA-1366 (root ADR 0006d): offline guards for the self-service scope of the WORKFORCE staff clients.
+
+Only cis-admin and booking-staff may hand out aws.cognito.signin.user.admin, which their Security page asks for on a
+step-up sign-in (change password, enrol / replace / remove an authenticator app with the person's own token). Every
+other WORKFORCE client and every EXTERNAL client stays on openid email profile, and the CIS task role keeps its explicit
+Deny on the admin equivalents.
+
+Run: python3 -m pytest -q tools/terraform/tests/test_aa1366_self_service_scope.py
+"""
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+AA365 = ROOT / "accounts" / "aa365"
+IDENTITY = (AA365 / "identity.tf").read_text(encoding="utf-8")
+IDENTITY_IAM = (AA365 / "identity_iam.tf").read_text(encoding="utf-8")
+SCOPE = "aws.cognito.signin.user.admin"
+
+
+def _resource(text: str, kind: str, name: str) -> str:
+    m = re.search(rf'^resource "{kind}" "{name}" \{{', text, re.M)
+    assert m, f"{kind}.{name} not found"
+    body = text[m.end():]
+    end = re.search(r"^\}", body, re.M)
+    return body[: end.start()]
+
+
+def _code(text: str) -> str:
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
+def _workforce_clients() -> dict[str, str]:
+    start = IDENTITY.index("id_workforce_clients = {")
+    block = IDENTITY[start : IDENTITY.index("\n  }\n", start)]
+    return {m.group(1): m.group(2) for m in re.finditer(r'"([a-z0-9-]+)" = \{(.*?)\n    \}', block, re.S)}
+
+
+def test_every_workforce_client_states_self_service():
+    clients = _workforce_clients()
+    assert {"cis-admin", "booking-staff", "breakglass", "crm-staff", "academy-web"} <= set(clients)
+    for name, body in clients.items():
+        assert re.search(r"self_service = (true|false)", body), name
+
+
+def test_only_the_two_staff_apps_hold_self_service():
+    on = {name for name, body in _workforce_clients().items() if "self_service = true" in body}
+    assert on == {"cis-admin", "booking-staff"}
+
+
+def test_workforce_scope_follows_the_flag_and_is_guarded():
+    client = _code(_resource(IDENTITY, "aws_cognito_user_pool_client", "workforce"))
+    line = next(x for x in client.splitlines() if "allowed_oauth_scopes" in x)
+    assert "each.value.self_service ?" in line
+    assert line.count(SCOPE) == 1
+    assert ': ["openid", "email", "profile"]' in line
+    assert 'contains(["cis-admin", "booking-staff"], each.key)' in client
+
+
+def test_external_clients_never_get_the_scope():
+    external = _code(_resource(IDENTITY, "aws_cognito_user_pool_client", "external"))
+    assert SCOPE not in external
+    assert 'allowed_oauth_scopes                 = ["openid", "email", "profile"]' in external
+
+
+def test_cis_task_role_keeps_the_takeover_deny():
+    code = _code(IDENTITY_IAM)
+    assert 'sid    = "DenyStaffTakeoverActions"' in code
+    for action in ("AdminSetUserPassword", "AdminSetUserMFAPreference"):
+        assert f'"cognito-idp:{action}"' in code, action
