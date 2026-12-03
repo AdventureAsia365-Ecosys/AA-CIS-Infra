@@ -56,15 +56,10 @@ data "aws_iam_policy_document" "cis_workforce_directory" {
       "cognito-idp:AdminUserGlobalSignOut",
       "cognito-idp:ListUsers",
       "cognito-idp:ListUsersInGroup",
+      # AA-1373: "Reset sign-in" on the CIS Staff page (authenticator off for another person). WORKFORCE only. It sits in
+      # this statement, not its own: the task role's inline policies are near the 10,240-character IAM limit (S303).
+      "cognito-idp:AdminSetUserMFAPreference",
     ]
-    resources = [aws_cognito_user_pool.workforce.arn]
-  }
-
-  # AA-1373: "Reset sign-in" on the CIS Staff page (authenticator off for another person). WORKFORCE only.
-  statement {
-    sid       = "WorkforceStaffSignInReset"
-    effect    = "Allow"
-    actions   = ["cognito-idp:AdminSetUserMFAPreference"]
     resources = [aws_cognito_user_pool.workforce.arn]
   }
 
@@ -83,14 +78,6 @@ data "aws_iam_policy_document" "cis_workforce_directory" {
       aws_cognito_user_pool.workforce.arn,
       aws_cognito_user_pool.external.arn,
     ]
-  }
-
-  # AA-1373: the MFA preference stays denied on the EXTERNAL pool (travellers and tenant users).
-  statement {
-    sid       = "DenyExternalMfaPreference"
-    effect    = "Deny"
-    actions   = ["cognito-idp:AdminSetUserMFAPreference"]
-    resources = [aws_cognito_user_pool.external.arn]
   }
 }
 

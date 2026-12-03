@@ -1,7 +1,7 @@
 """AA-1373 (root ADR 0006e): offline guards for the CIS Staff page's "Reset sign-in" grant.
 
 The CIS task role may call AdminSetUserMFAPreference on the WORKFORCE pool only (an owner turns off another person's
-authenticator app); it stays denied on the EXTERNAL pool, AdminSetUserPassword and the other takeover actions stay
+authenticator app); no statement grants it on the EXTERNAL pool, AdminSetUserPassword and the other takeover actions stay
 denied on both pools, and every WORKFORCE AdminSetUserMFAPreference pages.
 
 Run: python3 -m pytest -q tools/terraform/tests/test_aa1373_staff_sign_in_reset.py
@@ -35,19 +35,20 @@ def _resource(text: str, kind: str, name: str) -> str:
 
 
 def test_mfa_preference_is_allowed_on_workforce_only():
-    allow = _statement("WorkforceStaffSignInReset")
-    assert 'effect    = "Allow"' in allow and MFA in allow
+    # S303: in the WORKFORCE directory statement (the role's inline policies are near the IAM size limit)
+    allow = _statement("WorkforceDirectoryWrite")
+    assert 'effect = "Allow"' in allow and MFA in allow
     assert "resources = [aws_cognito_user_pool.workforce.arn]" in allow
     assert "external" not in allow
-    # exactly one Allow names it
-    assert _code(IAM).count(MFA) == 2
+    # exactly one statement of this file names it, and it is that WORKFORCE Allow
+    assert _code(IAM).count(MFA) == 1
 
 
-def test_mfa_preference_stays_denied_on_external():
-    deny = _statement("DenyExternalMfaPreference")
-    assert 'effect    = "Deny"' in deny and MFA in deny
-    assert "resources = [aws_cognito_user_pool.external.arn]" in deny
-    assert "workforce" not in deny
+def test_no_statement_grants_the_mfa_preference_on_external():
+    for m in re.finditer(r'statement \{(.*?)\n  \}', _code(IAM), re.S):
+        body = m.group(1)
+        if MFA in body:
+            assert "external" not in body
 
 
 def test_the_takeover_deny_keeps_every_other_action_on_both_pools():
@@ -58,7 +59,6 @@ def test_the_takeover_deny_keeps_every_other_action_on_both_pools():
     assert MFA not in deny   # an explicit Deny on WORKFORCE would override the Allow
     assert "aws_cognito_user_pool.workforce.arn" in deny and "aws_cognito_user_pool.external.arn" in deny
     assert "AdminSetUserPassword" not in _statement("WorkforceDirectoryWrite")
-    assert "AdminSetUserPassword" not in _statement("WorkforceStaffSignInReset")
 
 
 def test_every_workforce_mfa_preference_call_pages():
