@@ -668,7 +668,8 @@ resource "aws_cognito_identity_provider" "external_facebook" {
 # only, refresh-token rotation on (ALLOW_REFRESH_TOKEN_AUTH is incompatible with rotation: refresh via /oauth2/token).
 # AA-1366 (root ADR 0006d, amends decision 7 for two WORKFORCE clients): cis-admin and booking-staff may also hand out
 # aws.cognito.signin.user.admin (self_service = true). The staff apps request it only on the Security page's step-up
-# sign-in (prompt=login) and keep those tokens in path-scoped cookies of their server; the everyday session, every
+# sign-in (prompt=login, plus a server check of auth_time) and keep those tokens sealed (AES-256-GCM, server-only key)
+# in path-scoped cookies of their server; the everyday session, every
 # other WORKFORCE client and every EXTERNAL client stay without it. The scope lets the person's own token call
 # ChangePassword / AssociateSoftwareToken / VerifySoftwareToken / SetUserMFAPreference / GetUser; the CIS task role keeps
 # its explicit Deny on the admin equivalents (identity_iam.tf).
