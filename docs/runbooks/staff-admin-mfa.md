@@ -21,6 +21,23 @@ three switches on (section C) → **6** merge the WAF PR that drops the geo rule
 
 ## A. Enrol TOTP (each administrator, once; about 3 minutes)
 
+**Self-service first (AA-1366, root ADR 0006d).** Once the CIS release with the Security page is live, a staff person
+enrols on their own: CIS Admin › account menu › **Security** (or the "No authenticator yet? Set one up" link under the
+`mfa_required` notice on the sign-in page) → **Confirm it's me** (a fresh sign-in) → scan the QR code (or type the setup
+key) → type the 6-digit code → choose a password → **Turn on authenticator** → sign out and sign in again with password
++ code. The page also changes the password, replaces the authenticator (old phone needed for the fresh sign-in) and
+removes it. Each change writes one row to CIS › Platform › Audit (`staff.security.*`). It needs the
+`aws.cognito.signin.user.admin` scope on the `cis-admin` client (`self_service = true` in `identity.tf`), asked for only
+on that fresh sign-in. The Dev-only E2E identities cannot change their sign-in settings there. The tool below stays the
+path for a lost phone (`--rotate`), for someone without a working sign-in, and for the business owner if preferred.
+
+It is also the path for **setting up again after a removal**. Removing the authenticator (on the page, a rolled-back
+set-up, or this tool's own undo) leaves a random password nobody knows. Cognito then needs the previous password to set
+a new one, and the pool has no self-service reset (account recovery `admin_only`, on purpose). So the page answers
+"Your account has a password nobody knows" (`password_unknown`, audited as `staff.security.password_refused`) and
+changes nothing. Run `staff-totp-enroll` below with the person (no `--rotate`: TOTP is off).
+
+
 Run it **yourself, in your own terminal**, never through an agent: the setup key is printed once on the screen.
 Needs an authenticator app on the phone (Google Authenticator, Microsoft Authenticator, 1Password, ...) and the AWS
 admin profile with its MFA (the tool refuses any other account).

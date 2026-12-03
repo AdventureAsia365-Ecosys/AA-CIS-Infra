@@ -184,13 +184,16 @@ locals {
   # ADR 0006 decisions 2 and 7. Lifetimes: access/id in minutes, refresh in hours. WORKFORCE has
   # no social IdP (staff sign in with an email code), so its clients offer COGNITO only.
   id_workforce_clients = {
+    # AA-1366 (root ADR 0006d): self_service = the client may hand out the aws.cognito.signin.user.admin scope, which
+    # the staff app requests ONLY on the step-up sign-in of its Security page (change password, enrol / replace / remove
+    # an authenticator app with the person's own token). The everyday session keeps openid email profile.
     "cis-admin" = {
       secret = true, access_minutes = 15, refresh_hours = 12
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = true
     }
     "booking-staff" = {
       secret = true, access_minutes = 15, refresh_hours = 12
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = true
     }
     # AA-911 decision D-1 (S246) added the Preview-only cis-admin-preview / booking-staff-preview here; they were
     # removed with the Vercel Preview hosts at the Vercel retirement (S272, root ADR 0006a A13). Removing keys deletes
@@ -198,13 +201,13 @@ locals {
     # untouched (for_each by key).
     "breakglass" = {
       secret = true, access_minutes = 15, refresh_hours = 1
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = false
     }
     # AA-939 / root ADR 0006b decision 6: the WORKFORCE client of the AA-Partner staff routes (/crm/staff/v1). Its
     # managed login style is created with it (aws_cognito_managed_login_branding.workforce covers the whole map).
     "crm-staff" = {
       secret = true, access_minutes = 15, refresh_hours = 12
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = false
     }
     # AA-1105 / root ADR 0022 (amends ADR 0006b decision 6): the AA Academy host on the CRM web (academy.<zone>). Accepted
     # only by the CIS route class /learn/v1 (api/core/learn_identity.py); never a CIS staff issuer, never crm-staff.
@@ -212,7 +215,7 @@ locals {
     # admin of ADR 0006a A10b) can sign in; CIS decides who is a learner. Managed login style: the whole-map branding.
     "academy-web" = {
       secret = true, access_minutes = 15, refresh_hours = 12
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = false
     }
   }
   id_external_clients = {
@@ -661,9 +664,15 @@ resource "aws_cognito_identity_provider" "external_facebook" {
 }
 
 # =============================================================================
-# App clients (ADR 0006 decisions 2 and 7). Authorization code + PKCE; scopes openid email profile
-# only (never aws.cognito.signin.user.admin); ALLOW_USER_AUTH only, refresh-token rotation on
-# (ALLOW_REFRESH_TOKEN_AUTH is incompatible with rotation: refresh via /oauth2/token).
+# App clients (ADR 0006 decisions 2 and 7). Authorization code + PKCE; scopes openid email profile; ALLOW_USER_AUTH
+# only, refresh-token rotation on (ALLOW_REFRESH_TOKEN_AUTH is incompatible with rotation: refresh via /oauth2/token).
+# AA-1366 (root ADR 0006d, amends decision 7 for two WORKFORCE clients): cis-admin and booking-staff may also hand out
+# aws.cognito.signin.user.admin (self_service = true). The staff apps request it only on the Security page's step-up
+# sign-in (prompt=login, plus a server check of auth_time) and keep those tokens sealed (AES-256-GCM, server-only key)
+# in path-scoped cookies of their server; the everyday session, every
+# other WORKFORCE client and every EXTERNAL client stay without it. The scope lets the person's own token call
+# ChangePassword / AssociateSoftwareToken / VerifySoftwareToken / SetUserMFAPreference / GetUser; the CIS task role keeps
+# its explicit Deny on the admin equivalents (identity_iam.tf).
 # =============================================================================
 resource "aws_cognito_user_pool_client" "workforce" {
   for_each     = local.id_workforce_clients
@@ -673,7 +682,7 @@ resource "aws_cognito_user_pool_client" "workforce" {
   generate_secret                      = each.value.secret
   allowed_oauth_flows                  = ["code"]
   allowed_oauth_flows_user_pool_client = true
-  allowed_oauth_scopes                 = ["openid", "email", "profile"]
+  allowed_oauth_scopes                 = each.value.self_service ? ["openid", "email", "profile", "aws.cognito.signin.user.admin"] : ["openid", "email", "profile"]
   explicit_auth_flows                  = ["ALLOW_USER_AUTH"]
   supported_identity_providers         = each.value.idps
   callback_urls                        = var.identity_client_urls[each.key].callback_urls
@@ -698,6 +707,14 @@ resource "aws_cognito_user_pool_client" "workforce" {
 
   read_attributes  = distinct(concat(["email", "email_verified", "name"], each.value.writes))
   write_attributes = each.value.writes
+
+  lifecycle {
+    # AA-1366: only the two staff apps with a Security page hold the self-service scope (root ADR 0006d).
+    precondition {
+      condition     = !each.value.self_service || contains(["cis-admin", "booking-staff"], each.key)
+      error_message = "AA-1366: only cis-admin and booking-staff may hand out aws.cognito.signin.user.admin (root ADR 0006d)."
+    }
+  }
 }
 
 resource "aws_cognito_user_pool_client" "external" {
