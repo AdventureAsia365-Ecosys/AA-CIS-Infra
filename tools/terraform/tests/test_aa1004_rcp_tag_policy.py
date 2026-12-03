@@ -52,7 +52,8 @@ def test_policy_types_enabled():
     m = re.search(r"enabled_policy_types\s*=\s*\[([^\]]*)\]", org)
     assert m, "enabled_policy_types not found"
     types = set(re.findall(r'"([A-Z_]+)"', m.group(1)))
-    assert types == {"SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY", "TAG_POLICY"}
+    # AISERVICES_OPT_OUT_POLICY since S303 (OC-027, tools/terraform/tests/test_aa1111_ai_opt_out.py).
+    assert types == {"SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY", "TAG_POLICY", "AISERVICES_OPT_OUT_POLICY"}
 
 
 def test_tag_policy_trusted_access_declared():

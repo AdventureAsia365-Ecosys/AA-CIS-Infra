@@ -60,7 +60,7 @@ Account IDs: the account map in the root repo's onboarding page; never in this p
 | acc1 | Payer of acc3's organization (S277). **Since S278 (AA-1095): `AA1-Bedrock-Invoker`, the Bedrock chat account while acc3 is blocked** (root ADR 0001a, Note S278); since S279 (AA-1096) also a billing-only spend alert (budget + anomaly monitor, e-mail only, never a stop; Note S279); since S299 (AA-1197) the read-only cost role `AA1-CostExplorer-Reader` (Cost Explorer + invoice summaries / PDF, assumed by the CIS task role; Note S299); nothing else of the ecosystem runs there | `accounts/acc1-bedrock/` |
 | acc2 (aa365) | **Main dev stack** (VPC/RDS/ECS/ALB/API GW/…) + CI/CD OIDC; Bedrock embeddings, the CRM guardrail and the acc2 candidate chat models (no route) | `accounts/aa365/` |
 | acc3 | `AA3-Bedrock-Invoker`: the **main** Bedrock chat account (root ADR 0009 decision 14: acc2 may also serve eval, judge and validate stages after the qualification ladder) | `accounts/acc3-bedrock/` |
-| management (`aa-management`) | The AA organization: OUs, SCPs, organization trail, budgets, anomaly monitors, IAM Identity Center; **no workload** | `accounts/management/` |
+| management (`aa-management`) | The AA organization: OUs, SCPs, RCP, tag and AI services opt-out policies (the opt-out since S303, `ai_opt_out.tf`, OC-027), organization trail, budgets, anomaly monitors, IAM Identity Center; **no workload** | `accounts/management/` |
 
 **Target account model (root ADR 0018, accepted 31/10/2026, S262).** The ecosystem moves into an AA-owned AWS
 organization with two account-level environments. The management root is applied (checked live 2026-11-01: the
@@ -136,7 +136,9 @@ Cross-account pieces added 15-25/09/2026 (same assume-role pattern as the Bedroc
   (`accounts/aa365/cost_anomaly.tf`). An `App`-tag anomaly monitor is not possible on acc2: AWS allows
   cost-allocation-tag monitors only in the management (payer) account. The management root holds them, one per `App`
   value, off until the nonprod account joins the organization and `App` is active there
-  (`accounts/management/cost_anomaly_app_tag.tf`, `app_tag_anomaly_monitors_enabled`, AA-896 S262). acc3, where almost all LLM spend
+  (`accounts/management/cost_anomaly_app_tag.tf`, `app_tag_anomaly_monitors_enabled`, AA-896 S262). Since the Billing Transfer
+  (02/12/2026) the organization is a bill source, and AWS Cost Anomaly Detection is not available to bill-source accounts
+  (S303, `accounts/management/README.md` §7b): the switch stays off and the budgets are the cost alerts that still work. acc3, where almost all LLM spend
   lands, has its own monthly budget (credits excluded), a DAILY anomaly e-mail on the AWS-created services
   monitor (`accounts/acc3-bedrock/cost_guard.tf`) and, since S255, an IMMEDIATE subscription (impact >= 15 USD)
   to its own SNS topic `aa3-cost-alerts` with an e-mail subscriber (`accounts/acc3-bedrock/cost_anomaly_immediate.tf`). acc1 (Bedrock chat account since AA-1095) has an alert-only monthly budget (acc1's own usage, credits excluded, e-mail at 50/80/100 % actual and 100 % forecast) and a DAILY anomaly e-mail on a CUSTOM LINKED_ACCOUNT monitor, never a stop (`accounts/acc1-bedrock/cost_guard.tf`, AA-1096 S279); its owner's hand-made console budgets stay outside Terraform.

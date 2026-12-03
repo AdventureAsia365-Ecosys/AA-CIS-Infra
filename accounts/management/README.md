@@ -23,6 +23,7 @@ runs in the management account, because SCPs do not apply there.
 | `scp.tf` + `policies/*.json.tftpl` | 3 SCPs, attached to `NonProd` / `Prod` / `Suspended`; `Transitional` carries SCP 1 only (`scp.tf` header says why); never the root |
 | `rcp.tf` + `policies/rcp-enforce-tls.json.tftpl` | RCP `aa-rcp-enforce-tls` (deny requests without TLS to S3, STS, KMS, Secrets Manager, SQS resources), attached to `Transitional` and `NonProd` only (S300, §7a) |
 | `tag_policy.tf` | Tag policy `aa-tag-policy-core`, report only, generated from `tools/terraform/tag_policy.json`, attached to the root (S300, §7a) |
+| `ai_opt_out.tf` | AI services opt-out policy `aa-ai-services-opt-out` (every AI service opted out, no child override), attached to the root (S303, OC-027, §7b) |
 | `org_member_access.tf` | Role `aa-org-member-access`: from an Identity Center `AA-Admin` session into `OrganizationAccountAccessRole` of the member accounts (S273); bootstrap object, applied locally |
 | `identity_center.tf` | Groups `aa-admins` / `aa-developers` / `aa-billing`, permission sets `AA-Admin` / `AA-Developer` / `AA-ReadOnly` / `AA-Billing`, the group x account matrix, users from `sso_users` (all gated on `identity_center_enabled`) |
 | `budgets.tf` | Organization budget, one budget per account, one Cost Anomaly Detection monitor + daily e-mail per account |
@@ -186,6 +187,7 @@ resource; after the console click, `data.aws_ssoadmin_instances` reads it.
 | 2. Identity Center | Same day: `identity_center_enabled = true`, `sso_users` with the tech lead in group `admins` | No change on the organization when the trusted access check is clean (`sso.amazonaws.com` is now declared); 3 groups, 4 permission sets + 4 policy attachments, 2 assignments (management: `AA-Admin`, `AA-Billing`), 1 user + 1 membership per entry; 0 to destroy | Identity Center, Users, the tech lead, Reset password, send an e-mail. The tech lead signs in, registers MFA and opens the management account as `AA-Admin`. Then point `aa-mgmt` at that session (`aws configure sso`, role `AA-Admin`) and **delete the `AA-Bootstrap` role** |
 | 3. Each invited account | After it accepted the invitation (§6), with `ou = "transitional"`. **Local only**, with `MGMT_TFVARS` set again in the same step (§6 step 6) | 1 to import (the account), 1 in-place change (`parent_id`: root to `Transitional`), its budget, monitor, subscription and assignments; the `aa-org-member-access` inline policy is added (count 0 to 1) when no pending ID was set, which is why a CI apply cannot run it (an account that was in `org_access_pending_account_ids` gives no policy change); 0 to destroy | Developers and admins see the account in the access portal; §7 test 4 shows `Transitional` with `FullAWSAccess` + `aa-scp-deny-leave-close`; a Drift run by hand reads "In sync" |
 | 3a. RCP and tag policy (S300) | Any time after apply 3; the nonprod account may sit in `Transitional`. **CI apply** (Terraform Apply Dev, `root = management`, `org` approval): no IAM object, so the CI apply role can make it; a local §4 apply works too | **5 to add, 1 to change, 0 to destroy**: `aws_organizations_organization.this` in place (`enabled_policy_types` gains `RESOURCE_CONTROL_POLICY` and `TAG_POLICY`), `aws_organizations_policy.rcp["aa-rcp-enforce-tls"]`, `aws_organizations_policy_attachment.rcp["aa-rcp-enforce-tls:transitional"]` and `["aa-rcp-enforce-tls:nonprod"]`, `aws_organizations_policy.tag`, `aws_organizations_policy_attachment.tag_root`. In the same in-place change `aws_service_access_principals` gains `tagpolicies.tag.amazonaws.com` (AWS turns it on with the tag policy type; declared so the next plan does not switch it off) and loses nothing (trusted access check above) | §7a checks; the trusted access check above then lists `tagpolicies.tag.amazonaws.com`, and the next plan of this root shows no change |
+| 3b. AI services opt-out policy (S303, OC-027) | Any time after 3a. **CI apply** (Terraform Apply Dev, `root = management`, `org` approval): no IAM object; a local §4 apply works too | **2 to add, 2 to change, 0 to destroy** (local plan S303): `aws_organizations_organization.this` in place (`enabled_policy_types` gains `AISERVICES_OPT_OUT_POLICY`; `aws_service_access_principals` unchanged), `aws_organizations_policy.ai_opt_out`, `aws_organizations_policy_attachment.ai_opt_out_root`, and `aws_s3_bucket_policy.trail` shown as `known after apply` (its policy document reads the organization, so any in-place organization change defers the read; the statements come out the same) | §7b checks; the next plan of this root shows no change |
 | 4. Move to its OU | After the checks of §6 step 6 (one quiet week, region inventory clean, bootstrap applies done or the admin profile exempted): set `ou` to `nonprod` | 1 in-place change (`parent_id`) | The SCP tests in §7 |
 | 5. Prod account | At go-live (ADR 0018): add `prod` with `account_id = null`, a new root e-mail, `ou = "prod"` | 1 account to create, its budget, monitor, subscription, assignments, and the `aa-org-member-access` policy gains the new account (a role policy write: local apply, §11) | Account in OU Prod; `OrganizationAccountAccessRole` exists in it |
 
@@ -431,6 +433,39 @@ with `allow_guarded=true` and an `allow_reason`. Disabling the RCP type deletes 
 Widening later: add an OU to `rcp_ou_policies` (for `Prod`, when its first account lands); move to enforcement of the
 tag policy (`enforced_for`) only after the C8 review shows a clean report.
 
+## 7b. AI services opt-out policy and cost alerts after the transfer (S303)
+
+**AI services opt-out (`ai_opt_out.tf`, OC-027).** Policy `aa-ai-services-opt-out`, type `AISERVICES_OPT_OUT_POLICY`,
+attached to the organization root (every account, the management account included): `default` = `optOut` with
+`@@operators_allowed_for_child_policies = ["@@none"]`, so every AWS AI service (and any added later) stops storing and
+using our content for service improvement, in every account and Region, and no OU or account can opt back in. It
+changes no permission and blocks no call. Cost 0 USD.
+
+Checks after the apply (read only; one line each; IDs are placeholders):
+
+1. `aws organizations list-roots --profile aa-mgmt --region us-east-1 --query "Roots[0].PolicyTypes"` lists
+   `AISERVICES_OPT_OUT_POLICY` as `ENABLED` beside the three others.
+2. `aws organizations list-policies-for-target --target-id <root-id> --filter AISERVICES_OPT_OUT_POLICY --profile aa-mgmt --region us-east-1`
+   lists `aa-ai-services-opt-out`.
+3. Effective policy in the nonprod account:
+   `aws organizations describe-effective-policy --policy-type AISERVICES_OPT_OUT_POLICY --profile aa365-admin --region us-east-1`
+   shows `default` -> `optOut`.
+4. Nothing broke: the health and ready endpoints of the apps and one LLM gateway probe (Bedrock chat + one embedding).
+   The policy is not an access control, so an AccessDenied there would have another cause.
+
+Rollback: detach the policy in the console (management account, Organizations, Policies), or revert the PR and apply
+with `allow_guarded=true` and an `allow_reason` (the plan guard refuses deleting an organization policy or attachment and
+dropping a policy type).
+
+**Budgets and anomaly monitors (OC-028).** Nothing to add in Terraform: the organization budget, one budget per account
+and one anomaly monitor + subscription per account exist since apply 1 / apply 3 (`budgets.tf`), and budgets without
+actions are free (none of ours has an action). Under the Billing Transfer this organization is the **bill source**, and
+AWS Cost Anomaly Detection does not support bill-source accounts: existing and new monitors generate no alert (AWS
+Billing user guide, "Transfer billing management to external accounts", Important impacts). So
+`app_tag_anomaly_monitors_enabled` stays false (creating the per-App monitors would only add silent monitors), and the
+cost alerts that still work are the budgets (pro forma figures) and the CIS daily AWS bill job. Revisit if the billing
+model changes (the transfer ends, or the reseller offers anomaly alerts for our usage).
+
 ## 8. After the organization trail runs
 
 - After 7 days of clean delivery, remove the nonprod account's own trail `aa-cis-dev-trail` from `accounts/aa365`
@@ -462,7 +497,7 @@ tag policy (`enforced_for`) only after the C8 review shows a clean report.
 
 | Item | USD per month |
 |---|---|
-| Organizations, Identity Center, SCPs, budgets without actions, Cost Anomaly Detection | 0 |
+| Organizations, Identity Center, SCPs, RCP, tag and AI services opt-out policies, budgets without actions, Cost Anomaly Detection | 0 |
 | KMS key of the trail | 1 |
 | Trail bucket (management events, a few GB a year) | under 0.5 |
 | Second copy of the nonprod account's management events, from the accept until its own trail is removed (§8) | about 17-53 per 30 days (estimate) |

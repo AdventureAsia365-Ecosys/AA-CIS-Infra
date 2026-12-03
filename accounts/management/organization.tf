@@ -36,9 +36,10 @@ resource "aws_organizations_organization" "this" {
   ))
 
   # S300: RESOURCE_CONTROL_POLICY (rcp.tf) and TAG_POLICY (tag_policy.tf, report only) join the SCPs. Enabling RCPs
-  # makes AWS attach RCPFullAWSAccess everywhere (allows all, not managed here). The plan guard refuses an update that
+  # makes AWS attach RCPFullAWSAccess everywhere (allows all, not managed here). S303 (OC-027):
+  # AISERVICES_OPT_OUT_POLICY for ai_opt_out.tf; no trusted access comes with it. The plan guard refuses an update that
   # drops a type from this list (README §11).
-  enabled_policy_types = ["SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY", "TAG_POLICY"]
+  enabled_policy_types = ["SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY", "TAG_POLICY", "AISERVICES_OPT_OUT_POLICY"]
 
   lifecycle {
     prevent_destroy = true
