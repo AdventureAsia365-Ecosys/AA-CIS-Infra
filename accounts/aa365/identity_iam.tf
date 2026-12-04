@@ -86,3 +86,46 @@ resource "aws_iam_role_policy" "cis_ecs_task_workforce_directory" {
   role   = module.ecs.task_role_name
   policy = data.aws_iam_policy_document.cis_workforce_directory.json
 }
+
+# =============================================================================
+# AA-1366 follow-up (S304) — the CIS Security page shows the WORKFORCE pool's password rules before the person types.
+#
+# The CIS API reads them once per process with DescribeUserPool on the WORKFORCE pool (AA-CIS-App
+# api/core/password_policy.py) and answers them to the page's BFF; the page holds no rule and no number, so a change of
+# password_policy in identity.tf reaches the page at the next CIS deploy, never by hand.
+#
+# Allowed: cognito-idp:DescribeUserPool on the WORKFORCE pool ARN only. A pool read: it returns no user, no password,
+#          no app client secret (DescribeUserPoolClient, not granted, is the call that does) and does not count as a MAU.
+#          The CIS code keeps only the five password rule fields of the answer.
+# Not here: the EXTERNAL and partner pools (DenyPartnerTakeoverActions in identity_partner_read.tf denies every other
+#          action on the partner pool anyway).
+#
+# A customer managed policy, not inline (AA-1374: the task role's inline policies share one 10,240-character limit):
+# a bootstrap object, so creating it and any later change to its text is a LOCAL apply with the MFA admin profile (the
+# CI apply role has no iam:CreatePolicy / CreatePolicyVersion). Attached policies on the role: 7 of the default 10.
+# Until it is applied the Security page shows its fallback text instead of the checklist (nothing breaks); after the
+# apply the next status read gets the rules, no redeploy (the CIS API does not keep a failed read).
+# Cost: 0 USD (IAM; DescribeUserPool is a free control-plane read).
+# =============================================================================
+
+data "aws_iam_policy_document" "cis_workforce_pool_read" {
+  statement {
+    sid       = "WorkforcePasswordRulesRead"
+    effect    = "Allow"
+    actions   = ["cognito-idp:DescribeUserPool"]
+    resources = [aws_cognito_user_pool.workforce.arn]
+  }
+}
+
+resource "aws_iam_policy" "cis_ecs_task_workforce_pool_read" {
+  name        = "aa-cis-${var.environment}-ecs-workforce-pool-read"
+  description = "CIS ECS task role: read the WORKFORCE pool's password rules (DescribeUserPool). Local MFA apply only."
+  policy      = data.aws_iam_policy_document.cis_workforce_pool_read.json
+
+  tags = merge(local.cis_app_tags, { Component = "security" }) # S271 tagging standard (FIN-03)
+}
+
+resource "aws_iam_role_policy_attachment" "cis_ecs_task_workforce_pool_read" {
+  role       = module.ecs.task_role_name
+  policy_arn = aws_iam_policy.cis_ecs_task_workforce_pool_read.arn
+}

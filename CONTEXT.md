@@ -816,7 +816,9 @@ bucket, secret or Bedrock provider used by CIS code needs its line in `modules/e
 policy first. Since AA-1374 (S304) the four largest former inline policies are customer managed policies of the same
 names, attached to the role (`aa-cis-<env>-ecs-task-policy`, `-ecs-task-tripplanner-custom-domain`,
 `-ecs-task-infra-status-readonly`, `-ecs-alert-recipients`), also bootstrap objects: any change to their text is a
-local MFA admin apply (the CI apply role has no `iam:CreatePolicyVersion`). Seven small inline policies remain
+local MFA admin apply (the CI apply role has no `iam:CreatePolicyVersion`). A fifth, `aa-cis-<env>-ecs-workforce-pool-read`
+(AA-1366 follow-up, S304, `identity_iam.tf`), grants only `cognito-idp:DescribeUserPool` on the WORKFORCE pool: the CIS
+API reads the pool's password rules for the Security page (same bootstrap rule). Seven small inline policies remain
 (`tools/terraform/tests/test_aa1182_tfstate_protection.py`); a new CIS task-role grant goes into a managed policy. The Terraform apply role's boundary
 denies every `GetSecretValue` except `local.tf_plan_secret_arns` (`DenySecretValuesTerraformDoesNotRefresh`, AA-873 S261) and every
 resource-policy edit or replication of `aa-ecosys/*` / `aa-identity/*` (`DenyEcosystemGuardedSecretPolicyEdits`), and the workload
