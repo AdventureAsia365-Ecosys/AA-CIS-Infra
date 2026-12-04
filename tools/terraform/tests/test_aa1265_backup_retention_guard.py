@@ -195,6 +195,65 @@ def test_missing_store_is_a_registry_violation(tmp_path):
     assert _kinds(_check(tmp_path, registry=reg)) == ["registry"]
 
 
+ARCHIVE_EXEMPT = {"store": "demo-files-*/archive/", "kind": "s3_prefix", "folder": "modules/store", "resource": "files",
+                  "prefix": "archive/", "days": None,
+                  "reason": "retention archive of ledger rows, tenant-keyed archives in the erasure scan"}
+ARCHIVE_RULE = """
+  rule {
+    id     = "archive-to-ia"
+    status = "%(status)s"
+    filter {
+      prefix = "%(prefix)s"
+    }
+    transition {
+      days          = 90
+      storage_class = "STANDARD_IA"
+    }
+  }
+"""
+
+
+@pytest.mark.parametrize("status,prefix,bad", [
+    ("Enabled", "archive/", False),
+    ("Enabled", "retention-archive/", True),
+    ("Disabled", "archive/", True),
+])
+def test_exempt_prefix_must_match_a_lifecycle_rule(tmp_path, status, prefix, bad):
+    # AA-1265 review: the archive/ prefix keeps current objects without expiry; its exemption must stay tied to the
+    # lifecycle rule it explains, so a renamed prefix is not exempt unseen.
+    reg = json.loads(json.dumps(REGISTRY))
+    reg["exempt"].append(ARCHIVE_EXEMPT)
+    rules = (WHOLE_RULE % {"status": "Enabled", "filter": "", "days": "30"}
+             + ARCHIVE_RULE % {"status": status, "prefix": prefix})
+    v = _check(tmp_path, rules=rules, registry=reg)
+    assert _kinds(v) == (["registry"] if bad else [])
+    if bad:
+        assert "stale" in v[0].detail and v[0].where == "exempt:demo-files-*/archive/"
+
+
+def test_exempt_prefix_with_unknown_bucket(tmp_path):
+    reg = json.loads(json.dumps(REGISTRY))
+    reg["exempt"].append(dict(ARCHIVE_EXEMPT, resource="gone"))
+    assert _kinds(_check(tmp_path, registry=reg)) == ["registry"]
+
+
+def test_exempt_prefix_without_its_fields_fails_closed(tmp_path):
+    reg = json.loads(json.dumps(REGISTRY))
+    reg["exempt"].append({k: v for k, v in ARCHIVE_EXEMPT.items() if k != "prefix"})
+    root, path = _repo(tmp_path, registry=reg)
+    with pytest.raises(g.InputError):
+        g.static_violations(root, path)
+
+
+def test_repo_registry_exempts_the_archive_prefix():
+    # DM-9.7: the bronze archive/ prefix is a stated exemption with its reason, checked against modules/s3.
+    with open(g.DEFAULT_REGISTRY, encoding="utf-8") as fh:
+        reg = json.load(fh)
+    prefixes = [e for e in reg["exempt"] if e.get("kind") == "s3_prefix"]
+    assert [(e["resource"], e["prefix"]) for e in prefixes] == [("bronze", "archive/")]
+    assert "erasure" in prefixes[0]["reason"]
+
+
 @pytest.mark.parametrize("change", [{"ceiling_days": 40}, {"promise_days": 0},
                                     {"exempt": [{"store": "x", "reason": "short"}]}])
 def test_bad_registry_fails_closed(tmp_path, change):

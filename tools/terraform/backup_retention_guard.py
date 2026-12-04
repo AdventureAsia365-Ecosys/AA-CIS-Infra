@@ -20,7 +20,8 @@ Modes:
                                   versions within the ceiling;
                     - log         a listed log group whose retention (module default, or the value a module call
                                   passes) is above the ceiling;
-                    - registry    a store of the registry that the Terraform no longer has.
+                    - registry    a store of the registry that the Terraform no longer has, or an exempt S3
+                                  prefix (kind s3_prefix) that its bucket's lifecycle no longer filters on.
                     No AWS, no Terraform, stdlib only. CI: the required "Terraform Plan (dev)" check
                     (.github/workflows/terraform-plan.yml), before any credential, plus scripts/pre-push.sh.
                       python3 tools/terraform/backup_retention_guard.py [--summary $GITHUB_STEP_SUMMARY]
@@ -248,11 +249,46 @@ def log_violations(mods: dict, reg: dict) -> list[Violation]:
     return out
 
 
+def exempt_prefix_violations(mods: dict, reg: dict) -> list[Violation]:
+    """An exempt S3 prefix (kind s3_prefix) must still be a prefix rule of its bucket's lifecycle.
+
+    The exemption states why the current objects under that prefix may outlive the ceiling (the DM-7.3 retention
+    archive: ledger rows without Agency content, tenant-keyed archives in the erasure scan). A stale entry would let a
+    renamed prefix pass unseen, so the guard reads the bucket's lifecycle for an enabled rule filtered on it.
+    """
+    out = []
+    for item in reg.get("exempt", []):
+        if item.get("kind") != "s3_prefix":
+            continue
+        folder, resource, prefix = item.get("folder"), item.get("resource"), item.get("prefix")
+        where = f"exempt:{item.get('store')}"
+        if not (folder and resource and prefix):
+            raise InputError(f"registry: exempt s3_prefix {item.get('store')!r} needs folder, resource and prefix")
+        mod = mods.get(folder)
+        f, body = _resource(mod, "aws_s3_bucket_lifecycle_configuration", resource) if mod else (None, None)
+        if body is None:
+            out.append(Violation(where, "registry", f"{folder}:aws_s3_bucket_lifecycle_configuration.{resource} "
+                                                    "not found"))
+            continue
+        found = False
+        for rule in _sub_blocks(body, "rule"):
+            if (_attr(rule, "status") or "").strip('"') != "Enabled":
+                continue
+            for flt in _sub_blocks(rule, "filter"):
+                if (_attr(flt, "prefix") or "").strip('"') == prefix:
+                    found = True
+        if not found:
+            out.append(Violation(where, "registry", f"no enabled lifecycle rule filtered on prefix {prefix!r} in "
+                                                    f"{mod.rel}/{f}: the exemption is stale"))
+    return out
+
+
 def static_violations(repo_root: str = REPO_ROOT, registry: str = DEFAULT_REGISTRY) -> tuple[list[Violation], dict]:
     reg = load_registry(registry)
     mods = load_modules(repo_root)
     out = (rds_violations(mods, reg) + snapshot_violations(repo_root, mods, reg)
-           + db_migrate_violations(repo_root, reg) + bucket_violations(mods, reg) + log_violations(mods, reg))
+           + db_migrate_violations(repo_root, reg) + bucket_violations(mods, reg) + log_violations(mods, reg)
+           + exempt_prefix_violations(mods, reg))
     return out, {"buckets": len(reg.get("buckets", [])), "log_groups": len(reg.get("log_groups", [])),
                  "ceiling": reg["ceiling_days"], "promise": reg["promise_days"]}
 
@@ -366,7 +402,7 @@ def render(violations: list[Violation], head: str, notes: Iterable[str] = ()) ->
     lines = [head]
     if violations:
         lines.append(f"FAILED: {len(violations)} store(s) keep a copy of tenant data longer than the backup ceiling "
-                     "(root data standard DM-9.2, DPA 11.3). Lower the window, or record an exemption with its reason "
+                     "(root data standard DM-9.7, DPA 11.3). Lower the window, or record an exemption with its reason "
                      "in tools/terraform/backup_retention_stores.json after the tech lead decides it.")
     else:
         lines.append("OK: every listed store keeps tenant data copies within the backup ceiling.")

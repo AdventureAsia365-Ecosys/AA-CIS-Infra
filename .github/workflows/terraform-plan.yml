@@ -47,7 +47,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: python3 -B tools/terraform/log_retention_guard.py --summary "$GITHUB_STEP_SUMMARY"
 
-      # AA-1265: no copy of tenant data outlives the erasure promise (root DPA 11.3, data standard DM-9.2). Fails when
+      # AA-1265: no copy of tenant data outlives the erasure promise (root DPA 11.3, data standard DM-9.7). Fails when
       # the RDS automated backups, the snapshot expiry windows, the DB Migrate snapshot tag, the older-version expiry of
       # a listed bucket or the retention of a listed log group goes above the backup ceiling of
       # tools/terraform/backup_retention_stores.json. Static, stdlib only, before any credential; the same tool's

@@ -1127,8 +1127,8 @@ makes CI Terraform Plan fail with 403.
     credential: no copy of tenant data outlives the erasure promise (root DPA 11.3, data standard DM-9.7). It reads the
     store registry `tools/terraform/backup_retention_stores.json` (promise 35 days, ceiling 30 days; the RDS instance,
     the snapshot expiry, the DB Migrate snapshot tag, 9 versioned buckets, 4 log groups, and an exempt list with
-    reasons) and fails when a window is above the ceiling or a listed bucket has no whole-bucket expiry of older
-    versions. `--live` reads the account read-only (snapshot ages, automated backups, bucket lifecycles, log groups,
+    reasons, the bronze `archive/` prefix included) and fails when a window is above the ceiling, a listed bucket has
+    no whole-bucket expiry of older versions, or an exempt prefix no longer matches a lifecycle rule. `--live` reads the account read-only (snapshot ages, automated backups, bucket lifecycles, log groups,
     AWS Backup plans) for an audit or after an apply.
   - **Workflow Lint (S271 lessons guard G15):** `workflow-lint.yml` runs a pinned, checksum-verified actionlint and
     `.github/scripts/workflow_lint.py` (no sensitive `vars.*`, Playwright jobs on `ubuntu-24.04`, `npm ci` only with a

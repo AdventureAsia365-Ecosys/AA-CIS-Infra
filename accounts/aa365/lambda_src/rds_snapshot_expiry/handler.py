@@ -20,7 +20,8 @@ Rule
   tenant data, which must leave every backup copy within the erasure promise). A retain-until tag can no longer
   keep such a copy longer; a longer archive of some rows is an S3 export of those rows (data standard DM-7.3), never
   a longer snapshot. The explicit holds (a keep- name, aa:retain=keep) are not capped: they stay a deliberate,
-  reported exception that keeps the copy-age alarm red.
+  reported exception that keeps the copy-age alarm red, set by the tech lead only for a legal obligation or an
+  incident (root data standard DM-9.7, the exception in DPA clause 11.3).
   Orphan guard (fail safe): a snapshot that would expire is KEPT, and reported, when its source
   instance no longer exists or was re-created (the snapshot's InstanceCreateTime differs from the
   live instance's). This covers the final snapshot RDS writes when the instance is deleted
