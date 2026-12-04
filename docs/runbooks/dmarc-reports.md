@@ -22,7 +22,8 @@ A report address in another organizational domain is used only when that domain 
 `lumiguides.it.com._report._dmarc.<that domain> TXT "v=DMARC1"` (RFC 7489 section 7.1). The earlier `rua` pointed at
 the ops inbox on the company mail domain, whose DNS zone neither the tech lead nor the agent can edit, so receivers
 dropped every report. `it.com` is a public suffix, so the organizational domain of `dmarc.lumiguides.it.com` is
-`lumiguides.it.com` itself: no authorization record is needed anywhere.
+`lumiguides.it.com` itself: no authorization record is needed anywhere. For a receiver with an older suffix list, the
+zone also publishes `lumiguides.it.com._report._dmarc.dmarc.lumiguides.it.com TXT "v=DMARC1"` (our zone, no cost).
 
 ## Rules that must not be broken
 
@@ -39,7 +40,8 @@ dropped every report. `it.com` is a public suffix, so the organizational domain 
 
 1. The TXT record: `dig +short TXT _dmarc.lumiguides.it.com` answers
    `"v=DMARC1; p=none; adkim=r; aspf=r; rua=mailto:rua@dmarc.lumiguides.it.com"`.
-2. The MX: `dig +short MX dmarc.lumiguides.it.com` answers `10 inbound-smtp.us-west-1.amazonaws.com.`
+2. The MX: `dig +short MX dmarc.lumiguides.it.com` answers `10 inbound-smtp.us-west-1.amazonaws.com.`, and
+   `dig +short TXT lumiguides.it.com._report._dmarc.dmarc.lumiguides.it.com` answers `"v=DMARC1"`.
 3. The rule order: `aws ses describe-receipt-rule-set --rule-set-name aa-cis-dev-e2e --profile aa365-admin --region us-west-1 --query 'Rules[].Name'`
    ends with `"dmarc-reports"`, and `aws ses describe-active-receipt-rule-set --profile aa365-admin --region us-west-1 --query 'Metadata.Name'`
    is still `aa-cis-dev-e2e`.

@@ -92,3 +92,10 @@ def test_tags_name_the_issue_and_mail_component():
     tags = _local("dmarc_report_tags")
     assert 'Component = "mail"' in tags and 'Issue = "AA-1185"' in tags and 'App = "shared"' in tags
     assert "tags = local.dmarc_report_tags" in _block(DMARC, "aws_s3_bucket", "dmarc_reports")
+
+
+def test_the_in_zone_authorization_record_covers_old_suffix_lists():
+    auth = _block(DMARC, "aws_route53_record", "dmarc_reports_authorization")
+    assert 'name    = "${var.dns_zone_name}._report._dmarc.${local.dmarc_report_domain}"' in auth
+    assert 'type    = "TXT"' in auth and 'records = ["v=DMARC1"]' in auth
+    assert "zone_id = aws_route53_zone.lumiguides.zone_id" in auth

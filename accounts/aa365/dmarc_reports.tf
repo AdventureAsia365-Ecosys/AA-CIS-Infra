@@ -53,6 +53,17 @@ resource "aws_route53_record" "dmarc_reports_mx" {
   records = ["10 inbound-smtp.${var.aws_region}.amazonaws.com"]
 }
 
+# Belt and braces, in our own zone: a receiver whose public suffix list is older than the `it.com` entry would take
+# it.com as the organizational domain, see dmarc.lumiguides.it.com as "another domain" and look for this
+# authorization record before sending (RFC 7489 section 7.1). Publishing it costs nothing and covers that case.
+resource "aws_route53_record" "dmarc_reports_authorization" {
+  zone_id = aws_route53_zone.lumiguides.zone_id
+  name    = "${var.dns_zone_name}._report._dmarc.${local.dmarc_report_domain}"
+  type    = "TXT"
+  ttl     = 1800
+  records = ["v=DMARC1"]
+}
+
 # ── 2. S3 bucket for the received reports ────────────────────────────────────────────────────────
 resource "aws_s3_bucket" "dmarc_reports" {
   bucket        = local.dmarc_report_bucket
