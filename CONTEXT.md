@@ -239,7 +239,8 @@ accounts/
                                    .github/workflows/ops-probe-test.yml)
     rds_snapshot_expiry.tf        (AA-869, DM-7.5: daily 22:00 UTC Lambda that expires manual
                                    aa-cis-dev-db snapshots after 30 d unless keep-* / aa:retain=keep /
-                                   aa:retain-until; keeps and reports snapshots of a deleted or
+                                   aa:retain-until (counted at most to creation + 30 d since AA-1265,
+                                   the backup ceiling, COPY_MAX_AGE_DAYS); keeps and reports snapshots of a deleted or
                                    re-created instance (final snapshot); DRY_RUN default "true", max 3
                                    deletions per run; lambda_src/rds_snapshot_expiry + _tests,
                                    .github/workflows/rds-snapshot-expiry-test.yml)
@@ -1122,6 +1123,13 @@ makes CI Terraform Plan fail with 403.
     whose group lives in another folder is listed in `tools/terraform/log_retention_allow.json` with the covering
     group and a reason; a log group is never allowlisted. The `--live` mode (read-only `aws logs describe-log-groups`,
     every region the roots name) also catches groups a service creates itself; run it in an audit, not in CI.
+  - **Backup retention (AA-1265):** the same check runs `tools/terraform/backup_retention_guard.py` before any
+    credential: no copy of tenant data outlives the erasure promise (root DPA 11.3, data standard DM-9.7). It reads the
+    store registry `tools/terraform/backup_retention_stores.json` (promise 35 days, ceiling 30 days; the RDS instance,
+    the snapshot expiry, the DB Migrate snapshot tag, 9 versioned buckets, 4 log groups, and an exempt list with
+    reasons, the bronze `archive/` prefix included) and fails when a window is above the ceiling, a listed bucket has
+    no whole-bucket expiry of older versions, or an exempt prefix no longer matches a lifecycle rule. `--live` reads the account read-only (snapshot ages, automated backups, bucket lifecycles, log groups,
+    AWS Backup plans) for an audit or after an apply.
   - **Workflow Lint (S271 lessons guard G15):** `workflow-lint.yml` runs a pinned, checksum-verified actionlint and
     `.github/scripts/workflow_lint.py` (no sensitive `vars.*`, Playwright jobs on `ubuntu-24.04`, `npm ci` only with a
     tracked lockfile) on every workflow change. Not a required check yet.

@@ -147,6 +147,24 @@ resource "aws_s3_bucket_lifecycle_configuration" "bronze" {
       days_after_initiation = 1
     }
   }
+
+  # AA-1265: the bucket is versioned, so a delete (the erasure runbook's recursive remove of a tenant prefix, or an
+  # expiration) only adds a delete marker and the older version stayed forever. Every older version now goes
+  # var.noncurrent_version_days (30) after it was replaced, so erased tenant files leave this copy within the erasure
+  # promise (root DPA 11.3, DM-7.1). A prefix rule with a shorter noncurrent window wins where they overlap (S3 applies
+  # the shorter expiration).
+  rule {
+    id     = "noncurrent-expire"
+    status = "Enabled"
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.noncurrent_version_days
+    }
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
 }
 
 # Encryption at rest
@@ -307,6 +325,24 @@ resource "aws_s3_bucket_lifecycle_configuration" "silver" {
       days = 365
     }
   }
+
+  # AA-1265: the bucket is versioned, so a delete (the erasure runbook's recursive remove of a tenant prefix, or an
+  # expiration) only adds a delete marker and the older version stayed forever. Every older version now goes
+  # var.noncurrent_version_days (30) after it was replaced, so erased tenant files leave this copy within the erasure
+  # promise (root DPA 11.3, DM-7.1). A prefix rule with a shorter noncurrent window wins where they overlap (S3 applies
+  # the shorter expiration).
+  rule {
+    id     = "noncurrent-expire"
+    status = "Enabled"
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.noncurrent_version_days
+    }
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "silver" {
@@ -431,6 +467,24 @@ resource "aws_s3_bucket_lifecycle_configuration" "gold" {
       storage_class = "INTELLIGENT_TIERING"
     }
   }
+
+  # AA-1265: the bucket is versioned, so a delete (the erasure runbook's recursive remove of a tenant prefix, or an
+  # expiration) only adds a delete marker and the older version stayed forever. Every older version now goes
+  # var.noncurrent_version_days (30) after it was replaced, so erased tenant files leave this copy within the erasure
+  # promise (root DPA 11.3, DM-7.1). A prefix rule with a shorter noncurrent window wins where they overlap (S3 applies
+  # the shorter expiration).
+  rule {
+    id     = "noncurrent-expire"
+    status = "Enabled"
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.noncurrent_version_days
+    }
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "gold" {
@@ -522,6 +576,24 @@ resource "aws_s3_bucket_lifecycle_configuration" "acp_bronze" {
     }
     expiration { days = 2555 }
   }
+
+  # AA-1265: the bucket is versioned, so a delete (the erasure runbook's recursive remove of a tenant prefix, or an
+  # expiration) only adds a delete marker and the older version stayed forever. Every older version now goes
+  # var.noncurrent_version_days (30) after it was replaced, so erased tenant files leave this copy within the erasure
+  # promise (root DPA 11.3, DM-7.1). A prefix rule with a shorter noncurrent window wins where they overlap (S3 applies
+  # the shorter expiration).
+  rule {
+    id     = "noncurrent-expire"
+    status = "Enabled"
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.noncurrent_version_days
+    }
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "acp_bronze" {
@@ -587,6 +659,24 @@ resource "aws_s3_bucket_lifecycle_configuration" "acp_silver" {
       storage_class = "GLACIER"
     }
     expiration { days = 365 }
+  }
+
+  # AA-1265: the bucket is versioned, so a delete (the erasure runbook's recursive remove of a tenant prefix, or an
+  # expiration) only adds a delete marker and the older version stayed forever. Every older version now goes
+  # var.noncurrent_version_days (30) after it was replaced, so erased tenant files leave this copy within the erasure
+  # promise (root DPA 11.3, DM-7.1). A prefix rule with a shorter noncurrent window wins where they overlap (S3 applies
+  # the shorter expiration).
+  rule {
+    id     = "noncurrent-expire"
+    status = "Enabled"
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.noncurrent_version_days
+    }
+    expiration {
+      expired_object_delete_marker = true
+    }
   }
 }
 
@@ -654,6 +744,24 @@ resource "aws_s3_bucket_lifecycle_configuration" "acp_gold" {
     transition {
       days          = 30
       storage_class = "INTELLIGENT_TIERING"
+    }
+  }
+
+  # AA-1265: the bucket is versioned, so a delete (the erasure runbook's recursive remove of a tenant prefix, or an
+  # expiration) only adds a delete marker and the older version stayed forever. Every older version now goes
+  # var.noncurrent_version_days (30) after it was replaced, so erased tenant files leave this copy within the erasure
+  # promise (root DPA 11.3, DM-7.1). A prefix rule with a shorter noncurrent window wins where they overlap (S3 applies
+  # the shorter expiration).
+  rule {
+    id     = "noncurrent-expire"
+    status = "Enabled"
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.noncurrent_version_days
+    }
+    expiration {
+      expired_object_delete_marker = true
     }
   }
 }

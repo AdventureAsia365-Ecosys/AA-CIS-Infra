@@ -15,6 +15,13 @@ Rule
     - tag aa:retain-until is malformed (fail safe: keep, and report it).
   Otherwise expire when aa:retain-until is in the past, or when the snapshot is older than
   RETAIN_DAYS (strictly: now - SnapshotCreateTime > RETAIN_DAYS days).
+  Backup ceiling (AA-1265): when COPY_MAX_AGE_DAYS is set, an aa:retain-until later than the snapshot's creation day
+  + COPY_MAX_AGE_DAYS counts only up to that day, for every snapshot created on or after COPY_AGE_SINCE (those may hold
+  tenant data, which must leave every backup copy within the erasure promise). A retain-until tag can no longer
+  keep such a copy longer; a longer archive of some rows is an S3 export of those rows (data standard DM-7.3), never
+  a longer snapshot. The explicit holds (a keep- name, aa:retain=keep) are not capped: they stay a deliberate,
+  reported exception that keeps the copy-age alarm red, set by the tech lead only for a legal obligation or an
+  incident (root data standard DM-9.7, the exception in DPA clause 11.3).
   Orphan guard (fail safe): a snapshot that would expire is KEPT, and reported, when its source
   instance no longer exists or was re-created (the snapshot's InstanceCreateTime differs from the
   live instance's). This covers the final snapshot RDS writes when the instance is deleted
@@ -142,11 +149,26 @@ def source_instance_problem(snapshot: dict, live_instances: dict[str, datetime |
     return None
 
 
+def ceiling_day(created_dt: datetime, *, max_age_days: int | None, since: datetime | None) -> date | None:
+    """Last UTC day a retain-until tag may keep a snapshot created at created_dt, or None when no ceiling applies.
+
+    AA-1265: snapshots created on or after ``since`` may hold tenant data; their copies must leave within the erasure
+    promise, so a tag counts at most up to the creation day + max_age_days (the same span DB Migrate tags).
+    """
+    if max_age_days is None:
+        return None
+    if since is not None and created_dt < since:
+        return None
+    return created_dt.date() + timedelta(days=max_age_days)
+
+
 def decide_one(snapshot: dict, *, now: datetime, retain_days: int, allowlist: Iterable[str],
-               live_instances: dict[str, datetime | None]) -> Decision:
+               live_instances: dict[str, datetime | None], max_age_days: int | None = None,
+               since: datetime | None = None) -> Decision:
     """Apply the keep/expire rule to one DescribeDBSnapshots item. No AWS calls.
 
     live_instances: allowlisted instances that exist now -> InstanceCreateTime (orphan guard).
+    max_age_days / since: the backup ceiling for retain-until tags (AA-1265, see ceiling_day); None = no ceiling.
     """
     ident = snapshot.get("DBSnapshotIdentifier", "")
     instance = snapshot.get("DBInstanceIdentifier")
@@ -191,11 +213,20 @@ def decide_one(snapshot: dict, *, now: datetime, retain_days: int, allowlist: It
     if malformed:
         return out(KEEP, f"malformed tag {TAG_RETAIN_UNTIL}={raw_until!r} (fail safe)", True)
     today = now.date()
-    if until is not None and until >= today:
+    ceiling = ceiling_day(created_dt, max_age_days=max_age_days, since=since)
+    capped = until is not None and ceiling is not None and until > ceiling
+    if capped:
+        if ceiling >= today:
+            return out(KEEP, f"tag {TAG_RETAIN_UNTIL}={until.isoformat()} capped at {ceiling.isoformat()} "
+                             f"({max_age_days}-day backup ceiling), not reached")
+    elif until is not None and until >= today:
         return out(KEEP, f"tag {TAG_RETAIN_UNTIL}={until.isoformat()} not reached")
 
     # Expire rules.
-    if until is not None:
+    if capped:
+        expire_reason = (f"tag {TAG_RETAIN_UNTIL}={until.isoformat()} is beyond the {max_age_days}-day backup "
+                         f"ceiling ({ceiling.isoformat()} is in the past)")
+    elif until is not None:
         expire_reason = f"tag {TAG_RETAIN_UNTIL}={until.isoformat()} is in the past"
     elif now - created_dt > timedelta(days=retain_days):
         expire_reason = f"older than {retain_days} days"
@@ -230,10 +261,12 @@ def apply_cap_and_mode(decisions: list[Decision], *, max_deletes: int, dry_run: 
 
 
 def plan(snapshots: list[dict], *, now: datetime, retain_days: int, allowlist: Iterable[str],
-         live_instances: dict[str, datetime | None], max_deletes: int, dry_run: bool) -> list[Decision]:
+         live_instances: dict[str, datetime | None], max_deletes: int, dry_run: bool,
+         max_age_days: int | None = None, since: datetime | None = None) -> list[Decision]:
     allow = list(allowlist)
     decisions = [
-        decide_one(s, now=now, retain_days=retain_days, allowlist=allow, live_instances=live_instances)
+        decide_one(s, now=now, retain_days=retain_days, allowlist=allow, live_instances=live_instances,
+                   max_age_days=max_age_days, since=since)
         for s in snapshots
     ]
     return apply_cap_and_mode(decisions, max_deletes=max_deletes, dry_run=dry_run)
@@ -284,7 +317,8 @@ def build_message(decisions: list[Decision], *, env_name: str, dry_run: bool) ->
             lines.append(f"- {d.decision}: {d.identifier} (created {d.created}, {d.age_days} d) - {d.reason}")
     lines += [
         "",
-        "Keep a snapshot: name it keep-..., or tag aa:retain=keep, or aa:retain-until=YYYY-MM-DD.",
+        "Keep a snapshot: name it keep-..., or tag aa:retain=keep, or aa:retain-until=YYYY-MM-DD "
+        "(a retain-until counts at most up to the backup ceiling, AA-1265).",
         "Rule: AA-869 / DM-7.5 (AA-CIS-Infra accounts/aa365/rds_snapshot_expiry.tf).",
     ]
     return subject[:100], "\n".join(lines)
@@ -405,6 +439,8 @@ def run(rds, sns, *, env: dict, now: datetime, cloudwatch=None) -> dict:
     since = parse_since(env.get("COPY_AGE_SINCE"))
     retain_days = _int_env(env, "RETAIN_DAYS", 30, 1)
     max_deletes = _int_env(env, "MAX_DELETES_PER_RUN", 3, 0)
+    # AA-1265: the backup ceiling for retain-until tags; unset or empty = no ceiling.
+    max_age_days = _int_env(env, "COPY_MAX_AGE_DAYS", 0, 1) if env.get("COPY_MAX_AGE_DAYS") else None
     allowlist = parse_allowlist(env.get("INSTANCE_ALLOWLIST"))
     if not allowlist:
         raise ValueError("INSTANCE_ALLOWLIST is empty")
@@ -414,7 +450,7 @@ def run(rds, sns, *, env: dict, now: datetime, cloudwatch=None) -> dict:
     decisions = plan(
         list_manual_snapshots(rds), now=now, retain_days=retain_days, allowlist=allowlist,
         live_instances=describe_live_instances(rds, allowlist), max_deletes=max_deletes,
-        dry_run=dry_run,
+        dry_run=dry_run, max_age_days=max_age_days, since=since,
     )
 
     if not dry_run:
