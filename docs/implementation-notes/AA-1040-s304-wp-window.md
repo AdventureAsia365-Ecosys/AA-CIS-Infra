@@ -52,3 +52,9 @@ the window: three Infra PRs (open, attach, close) and one root PR pair (exceptio
 
 - Only `test_wp_service_attached = true`: the service registers the sidecar in its target group. Merge only after the
   Booking admin deploy put a revision with the container on the service (ECS refuses it before).
+
+## PR 3 (close)
+
+- Both switches back to false, the window line and the libzstd1 `.trivyignore` entry removed; the pin stays on the
+  new digest (the next window reads the newest digest again). Then a Booking admin deploy stops the container, and the
+  root PR drops the register row.

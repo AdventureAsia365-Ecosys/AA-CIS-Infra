@@ -148,9 +148,8 @@ org_access_adopt_existing_role = false
 # While a window is open, one dated "# Test window: opened <date>, closes by <date>" line sits right above the switches
 # (tools/terraform/tests/test_aa1060_test_wp.py: at most 2 days, every .trivyignore entry expires by the close date);
 # the closing PR removes that line with both switches.
-# Test window: opened 2026-12-04, closes by 2026-12-05 (S304: the live WordPress publish check of the AI marks).
-test_wp_enabled          = true
-test_wp_service_attached = true
+test_wp_enabled          = false
+test_wp_service_attached = false
 
 # AA-1092 (S278 audit M24, pre-PII): the shared REGIONAL web ACL (modules/waf) on the CIS and Booking REST API stages,
 # where WAF sees the real client IP: per-IP RateLimit1000 for api-cis / api-booking (NAT egress scoped out), the API
