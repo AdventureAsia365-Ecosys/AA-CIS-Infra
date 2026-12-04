@@ -32,13 +32,15 @@ locals {
 
   ses_tags = merge(local.ecosys_tags, { App = "shared", Component = "mail", Issue = "AA-811" })
 
-  ses_dmarc = join("; ", compact([
+  # AA-1185 (S304): aggregate reports (rua) go to an address of this domain that SES receives here
+  # (dmarc_reports.tf), so no report-authorization record is needed in any other zone.
+  ses_dmarc = join("; ", [
     "v=DMARC1",
     "p=none",
     "adkim=r",
     "aspf=r",
-    var.ses_dmarc_rua_email == "" ? "" : "rua=mailto:${var.ses_dmarc_rua_email}",
-  ]))
+    "rua=mailto:${local.dmarc_rua_address}",
+  ])
 }
 
 # -----------------------------------------------------------------------------
@@ -66,6 +68,15 @@ resource "aws_sesv2_configuration_set" "stream" {
   }
 
   tags = local.ses_tags
+
+  # The SES API reports a delivery_options block (max_delivery_seconds = 0) that this resource does not
+  # set, and the AWS provider plans "0 -> null" on every run. That never-converging update also defers
+  # data.aws_iam_policy_document.ses_send to apply time, so the five SES send policies showed a change in
+  # every plan and the nightly Terraform Drift run stayed red after each apply (S286). Delivery options are
+  # not managed here; ignore them until a stream needs a TLS policy or a delivery window.
+  lifecycle {
+    ignore_changes = [delivery_options]
+  }
 }
 
 # Bounce / complaint / reject events. No subscription yet: the app send helpers subscribe when they
@@ -254,10 +265,10 @@ resource "aws_cloudwatch_metric_alarm" "ses_bounce_rate" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = 0.025
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alert_actions.ticket
+  ok_actions          = local.alert_actions.ticket
 
-  tags = local.ses_tags
+  tags = merge(local.ses_tags, local.alert_tags.ticket) # AA-1171: ticket, SES reputation rate (D10: enough for Dev)
 }
 
 resource "aws_cloudwatch_metric_alarm" "ses_complaint_rate" {
@@ -271,10 +282,10 @@ resource "aws_cloudwatch_metric_alarm" "ses_complaint_rate" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = 0.0005
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alert_actions.ticket
+  ok_actions          = local.alert_actions.ticket
 
-  tags = local.ses_tags
+  tags = merge(local.ses_tags, local.alert_tags.ticket) # AA-1171: ticket, SES reputation rate (D10: enough for Dev)
 }
 
 # -----------------------------------------------------------------------------

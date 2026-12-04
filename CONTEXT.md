@@ -57,10 +57,10 @@ Account IDs: the account map in the root repo's onboarding page; never in this p
 
 | Account | Role in ecosystem | Managed here |
 |---------|-------------------|--------------|
-| acc1 | Payer of acc3's organization (S277). **Since S278 (AA-1095): `AA1-Bedrock-Invoker`, the Bedrock chat account while acc3 is blocked** (root ADR 0001a, Note S278); since S279 (AA-1096) also a billing-only spend alert (budget + anomaly monitor, e-mail only, never a stop; Note S279); nothing else of the ecosystem runs there | `accounts/acc1-bedrock/` |
+| acc1 | Payer of acc3's organization (S277). **Since S278 (AA-1095): `AA1-Bedrock-Invoker`, the Bedrock chat account while acc3 is blocked** (root ADR 0001a, Note S278); since S279 (AA-1096) also a billing-only spend alert (budget + anomaly monitor, e-mail only, never a stop; Note S279); since S299 (AA-1197) the read-only cost role `AA1-CostExplorer-Reader` (Cost Explorer + invoice summaries / PDF, assumed by the CIS task role; Note S299); nothing else of the ecosystem runs there | `accounts/acc1-bedrock/` |
 | acc2 (aa365) | **Main dev stack** (VPC/RDS/ECS/ALB/API GW/…) + CI/CD OIDC; Bedrock embeddings, the CRM guardrail and the acc2 candidate chat models (no route) | `accounts/aa365/` |
 | acc3 | `AA3-Bedrock-Invoker`: the **main** Bedrock chat account (root ADR 0009 decision 14: acc2 may also serve eval, judge and validate stages after the qualification ladder) | `accounts/acc3-bedrock/` |
-| management (`aa-management`) | The AA organization: OUs, SCPs, organization trail, budgets, anomaly monitors, IAM Identity Center; **no workload** | `accounts/management/` |
+| management (`aa-management`) | The AA organization: OUs, SCPs, RCP, tag and AI services opt-out policies (the opt-out since S303, `ai_opt_out.tf`, OC-027), organization trail, budgets, anomaly monitors, IAM Identity Center; **no workload** | `accounts/management/` |
 
 **Target account model (root ADR 0018, accepted 31/10/2026, S262).** The ecosystem moves into an AA-owned AWS
 organization with two account-level environments. The management root is applied (checked live 2026-11-01: the
@@ -96,7 +96,7 @@ the next model on the same account, or the job retries. The cross-account assume
 lets the main stack (acc2) and TripPlanner reach Bedrock in acc3 lives in
 `accounts/aa365/bedrock_satellite_assume.tf` (caller side) and the `acc3-bedrock` root (trust side).
 The former `accounts/acc1-bedrock/` was destroyed on 28/10/2026 (7 resources, state bucket deleted) and removed from the repo (AA-998). AA-1095 (S278) brings a new, minimal `accounts/acc1-bedrock/` back: the role `AA1-Bedrock-Invoker` only (trust: the CIS ECS task role, ExternalId pinned, and since AA-1138 (S285) the
-AA-Partner CRM ECS task role with its own ExternalId, for the CRM draft stage's Claude entry (`modules/environment/crm_llm_acc1.tf`, `tools/terraform/tests/test_aa1138_crm_acc1.py`); invoke on the 13 chat models of the gateway through their `global.` profiles, and since AA-1138 the `us.` profile of Claude Haiku 5.5 for the CRM (`local.crm_us_models`: CRM text stays in US regions), plus `ListFoundationModels`), its own state bucket on acc1, applied locally with the acc1 SSO profile. The caller side is the `AssumeSatelliteBedrockInvokerAcc1` statement of `accounts/aa365/bedrock_satellite_assume.tf` and the env `BEDROCK_ACCT_PAYER` on the CIS api and worker (`modules/ecs`), which the CIS connection `acc1` names. acc1 is a personal account, so its ID follows the `MGMT_ACCOUNT_ID` pattern and never appears in this repo: `TF_VAR_bedrock_acct_payer_id` from the repo secret `BEDROCK_ACCT_PAYER_ID` in the three Terraform workflows (unset: no acc1 statement, empty env), and for the acc1 root `-backend-config` plus an untracked `terraform.tfvars` (`tools/terraform/tests/test_aa1095_acc1_no_id.py`). No Batch, Cost Explorer reader or TripPlanner grant on acc1. Spend on acc1 is ALERT ONLY (tech lead S279, AA-1096, root ADR 0001a Note S279): the CIS gateway connection `acc1` warns without a hard stop, and `accounts/acc1-bedrock/cost_guard.tf` adds a free monthly budget `aa1-llm-monthly-total` (100 USD, acc1's own usage via LinkedAccount since acc1 pays acc3's organization; e-mail at 50/80/100 % actual and 100 % forecast) and a CUSTOM LINKED_ACCOUNT anomaly monitor `aa1-spend` with a DAILY e-mail at >= 10 USD impact; no budget action, no SNS topic, recipient from the untracked `terraform.tfvars` (`tools/terraform/tests/test_aa1096_acc1_cost_guard.py`).
+AA-Partner CRM ECS task role with its own ExternalId, for the CRM draft stage's Claude entry (`modules/environment/crm_llm_acc1.tf`, `tools/terraform/tests/test_aa1138_crm_acc1.py`); invoke on the 13 chat models of the gateway through their `global.` profiles, and since AA-1138 the `us.` profile of Claude Haiku 5.5 for the CRM (`local.crm_us_models`: CRM text stays in US regions), plus `ListFoundationModels`), its own state bucket on acc1, applied locally with the acc1 SSO profile. The caller side is the `AssumeSatelliteBedrockInvokerAcc1` statement of `accounts/aa365/bedrock_satellite_assume.tf` and the env `BEDROCK_ACCT_PAYER` on the CIS api and worker (`modules/ecs`), which the CIS connection `acc1` names. acc1 is a personal account, so its ID follows the `MGMT_ACCOUNT_ID` pattern and never appears in this repo: `TF_VAR_bedrock_acct_payer_id` from the repo secret `BEDROCK_ACCT_PAYER_ID` in the three Terraform workflows (unset: no acc1 statement, empty env), and for the acc1 root `-backend-config` plus an untracked `terraform.tfvars` (`tools/terraform/tests/test_aa1095_acc1_no_id.py`). No Batch or TripPlanner grant on acc1. Since AA-1197 (S299, root ADR 0001a Note S299) one more role: the read-only cost role `AA1-CostExplorer-Reader` (`accounts/acc1-bedrock/cost_explorer_reader.tf`; see Cost Explorer read below). Spend on acc1 is ALERT ONLY (tech lead S279, AA-1096, root ADR 0001a Note S279): the CIS gateway connection `acc1` warns without a hard stop, and `accounts/acc1-bedrock/cost_guard.tf` adds a free monthly budget `aa1-llm-monthly-total` (100 USD, acc1's own usage via LinkedAccount since acc1 pays acc3's organization; e-mail at 50/80/100 % actual and 100 % forecast) and a CUSTOM LINKED_ACCOUNT anomaly monitor `aa1-spend` with a DAILY e-mail at >= 10 USD impact; no budget action, no SNS topic, recipient from the untracked `terraform.tfvars` (`tools/terraform/tests/test_aa1096_acc1_cost_guard.py`).
 The satellite invoker roles trust only the ECS task role (`aa-cis-dev-ecs-task-role`), not an
 admin session — Claude cannot be called from a local shell.
 Model lifecycle read (AA-1024 D2): `bedrock:ListFoundationModels` (read only, free) on the CIS task role (`modules/ecs`,
@@ -105,14 +105,24 @@ nightly job that fills `shared.llm_model_catalog.lifecycle_status` / `eol_date`.
 
 Cross-account pieces added 15-25/09/2026 (same assume-role pattern as the Bedrock satellite):
 
-- **Cost Explorer read (AA-623)**: acc2 is a **member account**, not the AWS Organizations payer
-  (the payer is the reseller's management account, unrelated to acc2/acc3), so there is no consolidated CE call. Each
-  account exposes its own read role, assumed by the acc2 ECS task role (the acc1
-  `AA-CostExplorer-Reader` grant was removed by AA-998):
+- **Cost Explorer read (AA-623, AA-1197)**: acc2 is a **member account**, not the AWS Organizations payer
+  (the payer is the reseller's management account until the Billing Transfer of 01/12/2026, then acc2 joins the AA
+  organization on 02/12), so there is no consolidated CE call. Each account exposes its own read role, assumed by the
+  acc2 CIS ECS task role with a pinned ExternalId (the old acc1 `AA-CostExplorer-Reader` grant was removed by AA-998):
   - acc3 `AA3-CostExplorer-Reader` (ExternalId `aa623-satellite-cost-explorer-acc3`),
     `accounts/acc3-bedrock/cost_explorer_reader.tf`;
-  - acc2 calls CE directly (`ce:GetCostAndUsage` on the ECS task role) and gets
-    `sts:AssumeRole` on the acc3 role above via `accounts/aa365/cost_explorer_satellite_assume.tf`.
+  - acc1 `AA1-CostExplorer-Reader` (AA-1197, S299; ExternalId `aa1197-cost-reader-acc1`),
+    `accounts/acc1-bedrock/cost_explorer_reader.tf`: `ce:GetCostAndUsage` / `GetCostForecast` / `GetDimensionValues`
+    plus `invoicing:ListInvoiceSummaries` / `GetInvoicePDF` (and the `aws-portal:ViewBilling` read both authorize).
+    acc1 pays the organization of acc1 + acc3, so its Cost Explorer and invoices cover both;
+  - management `AA4-CostExplorer-Reader` (AA-1197, S299; ExternalId `aa1197-cost-reader-mgmt`),
+    `accounts/management/cost_explorer_reader.tf`: the three Cost Explorer reads only (pro forma cost under the
+    Billing Transfer); created only when the management input `cost_reader_caller_account_id` is set;
+  - acc2 calls CE directly (`ce:GetCostAndUsage` on the ECS task role) and gets `sts:AssumeRole` on the roles above
+    via `accounts/aa365/cost_explorer_satellite_assume.tf` (the acc1 and management statements only when
+    `BEDROCK_ACCT_PAYER_ID` / `MGMT_ACCOUNT_ID` are set). The CIS app builds the acc1 and management ARNs from the task
+    env `BEDROCK_ACCT_PAYER` and `AWS_MGMT_ACCOUNT_ID` (`modules/ecs`). Cost: 0 USD for the roles; 0.01 USD per
+    Cost Explorer request (about 0.30 USD a month for the monthly bill job).
 - **Bedrock Batch Inference (AA-606)**: bronze bucket prefixes `batch-input/s1-rewrite/*` and
   `batch-output/s1-rewrite/*` (`modules/s3`), plus the batch service role
   `aa3-bedrock-batch-inference-role` (acc3, `accounts/acc3-bedrock/batch.tf`); the acc1 role's
@@ -126,7 +136,9 @@ Cross-account pieces added 15-25/09/2026 (same assume-role pattern as the Bedroc
   (`accounts/aa365/cost_anomaly.tf`). An `App`-tag anomaly monitor is not possible on acc2: AWS allows
   cost-allocation-tag monitors only in the management (payer) account. The management root holds them, one per `App`
   value, off until the nonprod account joins the organization and `App` is active there
-  (`accounts/management/cost_anomaly_app_tag.tf`, `app_tag_anomaly_monitors_enabled`, AA-896 S262). acc3, where almost all LLM spend
+  (`accounts/management/cost_anomaly_app_tag.tf`, `app_tag_anomaly_monitors_enabled`, AA-896 S262). Since the Billing Transfer
+  (02/12/2026) the organization is a bill source, and AWS Cost Anomaly Detection is not available to bill-source accounts
+  (S303, `accounts/management/README.md` §7b): the switch stays off and the budgets are the cost alerts that still work. acc3, where almost all LLM spend
   lands, has its own monthly budget (credits excluded), a DAILY anomaly e-mail on the AWS-created services
   monitor (`accounts/acc3-bedrock/cost_guard.tf`) and, since S255, an IMMEDIATE subscription (impact >= 15 USD)
   to its own SNS topic `aa3-cost-alerts` with an e-mail subscriber (`accounts/acc3-bedrock/cost_anomaly_immediate.tf`). acc1 (Bedrock chat account since AA-1095) has an alert-only monthly budget (acc1's own usage, credits excluded, e-mail at 50/80/100 % actual and 100 % forecast) and a DAILY anomaly e-mail on a CUSTOM LINKED_ACCOUNT monitor, never a stop (`accounts/acc1-bedrock/cost_guard.tf`, AA-1096 S279); its owner's hand-made console budgets stay outside Terraform.
@@ -142,6 +154,9 @@ accounts/
                                    legacy shared CI role aa-cis-dev-role retired in AA-806 step 3)
     cicd_split.tf                 (AA-806: aa-cis-dev-app-deploy, aa-cis-infra-tf-plan/-apply,
                                    permissions boundaries; bootstrap, applied by a human)
+    cicd_deploy_alerts.tf         (AA-1193: sns:Publish on the alerts topic for the three API deploy roles
+                                   (CIS, Booking, CRM): their deploy-dev.yml alerts after a rollback on a red
+                                   post-deploy verify; the CIS one is bootstrap, applied by a human with -target)
     cicd_db_auto_apply.tf         (AA-993 I1, root ADR 0017 d6: aa-cis-infra-db-auto-apply, trusted only for
                                    environment:dev-db-auto + ref main; RunTask/Register/Deregister of the migrator
                                    family, PassRole on the two migrator roles, S3 prefix db-auto-apply/, log read.
@@ -208,7 +223,7 @@ accounts/
      passed through), the ALB rule crm_api (alb_rules.tf), crm_mail_receipt.tf (MX record + SES receipt rule, in the
      shared zone and rule set), the edge files crm_edge.tf / crm_agency_edge.tf / crm_client_edge.tf, and cicd_crm.tf)
     bedrock_satellite_assume.tf   (cross-account Bedrock assume-role trust)
-    cost_explorer_satellite_assume.tf (acc2 → acc3 Cost Explorer read role, AA-623; acc1 removed, AA-998)
+    cost_explorer_satellite_assume.tf (acc2 → acc3 / acc1 / management Cost Explorer read roles, AA-623, AA-1197)
     dfs_balance.tf                (ops-probe Lambda: 06:15 UTC schedule POSTs the admin probes, AA-627/720/727,
                                    plus the daily staff directory reconcile enqueue, AA-816;
                                    20:30 UTC schedule POSTs /admin/job-runner/retention/schedule, AA-825;
@@ -224,7 +239,8 @@ accounts/
                                    .github/workflows/ops-probe-test.yml)
     rds_snapshot_expiry.tf        (AA-869, DM-7.5: daily 22:00 UTC Lambda that expires manual
                                    aa-cis-dev-db snapshots after 30 d unless keep-* / aa:retain=keep /
-                                   aa:retain-until; keeps and reports snapshots of a deleted or
+                                   aa:retain-until (counted at most to creation + 30 d since AA-1265,
+                                   the backup ceiling, COPY_MAX_AGE_DAYS); keeps and reports snapshots of a deleted or
                                    re-created instance (final snapshot); DRY_RUN default "true", max 3
                                    deletions per run; lambda_src/rds_snapshot_expiry + _tests,
                                    .github/workflows/rds-snapshot-expiry-test.yml)
@@ -250,7 +266,9 @@ accounts/
     identity_m2m.tf               (AA-972, root ADR 0006b d7: M2M pool aa-m2m-dev, resource servers
                                    booking.b2b (read/quote/hold/book), AA-976 cis.catalog (read),
                                    AA-978 cis.tenant (read) and AA-1038 tripplanner.leads (deliver: the CRM
-                                   pulls and acknowledges TripPlanner leads), client-credentials client aa-m2m-dev-crm
+                                   pulls and acknowledges TripPlanner leads; AA-1139 manage: the agency app's
+                                   TripPlanner module reads lead status and usage and rotates the webhook signing
+                                   key), client-credentials client aa-m2m-dev-crm
                                    (AA-Partner -> Booking B2B, -> CIS catalog.http.v1 and -> CIS
                                    tenant.membership.v1; each receiver checks only its own scope),
                                    prefix domain for the token endpoint, secret container
@@ -274,7 +292,9 @@ accounts/
                                    crm-staff WORKFORCE client)
     identity_iam.tf               (AA-816: CIS task role (api + worker) allow-list on the WORKFORCE pool
                                    only — create/group/disable/enable/global sign-out + ListUsers*;
-                                   no AdminGetUser / AdminSetUserPassword / attribute writes, ADR 0006)
+                                   AA-1373: AdminSetUserMFAPreference for the Staff page's Reset sign-in (root
+                                   ADR 0006e; every call pages, identity_alerts.tf section 6; still denied on
+                                   EXTERNAL); no AdminGetUser / AdminSetUserPassword / attribute writes, ADR 0006)
     admin_role.tf                 (AA-1004 S273: the MFA admin role nghiep-admin-12h that the CLI profiles aa365-admin
                                    and default assume (trust = IAM user nghiep-admin + MFA, sts:AssumeRole; 12 h max
                                    session; AdministratorAccess + Billing + AWSBillingConductorFullAccess; no boundary;
@@ -294,6 +314,12 @@ accounts/
                                    apply boundary denies Put/DeleteResourcePolicy and ReplicateSecretToRegions on
                                    aa-ecosys/* + aa-identity/*, and the workload boundary denies GetSecretValue on both
                                    prefixes; offline guard tools/terraform/tests/test_secret_read_guards.py)
+    tfstate_protection.tf         (AA-1182, S296: on the hand-made state bucket of versions.tf, never a resource here:
+                                   versioning + bucket Block Public Access imported (no change), bucket policy: TLS
+                                   only, state objects and the S3 lockfile for the CI plan / apply roles and the MFA
+                                   admin only, the plan role writes only *.tflock, version deletes and bucket
+                                   configuration changes for the MFA admin only (so later edits are a local MFA apply);
+                                   guard tools/terraform/tests/test_aa1182_tfstate_protection.py)
     security_baseline.tf          (AA-873 PR 1, S255: account S3 Block Public Access (4 flags); IAM Access Analyzer
                                    aa-sec-<env>-external-access (ACCOUNT, external access only; no paid unused-access
                                    analyzer) + rule on ACTIVE findings; EventBridge rules aa-sec-<env>-* on CloudTrail
@@ -301,7 +327,10 @@ accounts/
                                    change (not by the CI apply role), root activity (all management events); a us-east-1
                                    rule forwards IAM write calls and root events (global services) to the us-west-1
                                    default bus through role aa-sec-<env>-events-forwarder. Topic policy statement
-                                   AllowSecurityEventBridgeRules (identity_alerts.tf). 0 USD/month)
+                                   AllowSecurityEventBridgeRules (identity_alerts.tf). AA-1183 (S296): rule
+                                   aa-sec-<env>-acm-expiry (ACM approaching expiration on var.acm_expiry_alert_days,
+                                   renewal action required, expired; ticket) + aa-sec-<env>-acm-expiry-forward in
+                                   us-east-1 through the same forwarder role. 0 USD/month)
     security_cloudtrail.tf        (AA-873 PR 2, S255: KMS key alias/aa-cis-<env>-cloudtrail (rotation, App=shared,
                                    CloudTrail GenerateDataKey for this trail only, no account-wide decrypt), trail
                                    bucket versioning + Object Lock GOVERNANCE 365 days on the existing bucket (no
@@ -345,6 +374,12 @@ accounts/
                                    shared RDS down / stopped / failed / low storage -> SNS alerts (free; the
                                    aa-sec- prefix reuses the existing topic policy and CI grants);
                                    sns:Publish grants for the in-app checks),
+                                   alert_severity.tf (AA-1171, S287: Severity page | ticket + Mutable tags on
+                                   every alarm and SNS-notifying rule (guard: gen_docs.py check-source), the
+                                   page topic aa-ecosys-<env>-page-alerts (page alarms and rules notify both
+                                   topics; recipients managed on the CIS admin page), the alerts topic
+                                   delivery-failed watchdog, CIS worker liveness and CIS API 5xx rate; the Booking
+                                   pair is modules/environment/booking_alarms.tf),
                                    diagnostics.tf (Dev flow logs: REJECT only, 30 days)
     dns.tf                        (Route 53 public zone lumiguides.it.com + records copied from Namecheap, AA-811)
     db_dns.tf                     (AA-829: private zone <env>.internal on the VPC, CNAME db.<env>.internal -> RDS,
@@ -360,10 +395,39 @@ accounts/
                                    main). A10b (AA-816, S252, dev only): rule e2e-cognito-admin (recipient
                                    e2e-cis-admin@, after aa-crm-dev-ingest; A10c e2e-crm-staff@, A10d e2e-cis-cs@ and,
                                    AA-1087 A10e, the Booking write users e2e-booking-staff@ / -maker@ / -checker@,
-                                   AA-1091 A10e-2 the pricing checker e2e-booking-pricing-checker@ too)
+                                   AA-1091 A10e-2 the pricing checker e2e-booking-pricing-checker@ and, AA-1155
+                                   A10f / A10g, e2e-cis-content-lead@ and the custom-role maker e2e-custom-maker@ and,
+                                   AA-1176 A10h, the Dev-only E2E owner e2e-owner@ too)
                                    -> inbound-admin/, object reads there denied
                                    to every principal except the MFA admin role (the reader role included). Any future
                                    SES receiving in us-west-1 adds rules to this set)
+    dmarc_reports.tf              (AA-1185, S304: DMARC aggregate reports. rua=mailto:rua@dmarc.lumiguides.it.com (in
+                                   the policy's own organizational domain, no external authorization record); MX
+                                   dmarc.lumiguides.it.com -> SES inbound, rule dmarc-reports appended last in the
+                                   active set -> S3 aa-cis-dev-dmarc-reports-<acct>/aggregate/ (expiry
+                                   var.dmarc_report_retention_days, 30). Summary: tools/security/dmarc_report_summary.py;
+                                   runbook docs/runbooks/dmarc-reports.md)
+    image_scan.tf                 (AA-1164: GitHub OIDC role aa-cis-<env>-image-scan-upload, trusted only by this repo
+                                   on refs/heads/main; PutObject on docs-reader/security/image-scan/summary.json of the
+                                   bronze bucket, nothing else: the nightly Image Scan's masked summary. < $0.01/month)
+    compliance_evidence.tf        (AA-1173, compliance readiness phase 2; tech lead S287 Q6 / Q8 / Q11): bucket
+                                   aa-cis-<env>-compliance-evidence-<account> (versioning + Object Lock GOVERNANCE,
+                                   var.compliance_evidence_retention_days = 365, SSE-S3, private, TLS only; the bucket
+                                   policy denies every principal delete, version delete, retention / legal-hold change,
+                                   governance bypass, a PutObject without If-None-Match (write-once) and any write but
+                                   the collector role's under evidence/) and the GitHub OIDC role
+                                   aa-cis-<env>-compliance-evidence (SecurityAudit + ViewOnlyAccess + a few reads,
+                                   List/Get/Put on evidence/ only, explicit deny of every tamper action; trust = the
+                                   immutable subject + ref + job_workflow_ref of the root "Compliance evidence" workflow
+                                   on master and this repo's "Compliance AWS" workflow on main; AA-1183: also the root
+                                   "Secret rotation" workflow on master, with exactly the 13 metadata reads of
+                                   rotation_check.py and an explicit deny of every secret-value read, including
+                                   the Cognito DescribeUserPoolClient / DescribeIdentityProvider calls that
+                                   SecurityAudit grants; the two Prowler checks built on DescribeUserPoolClient are
+                                   excluded and pinned in Terraform instead). The CIS task role
+                                   reads evidence/ (ecs_read_compliance_evidence). Layout and writer:
+                                   tools/compliance/seal.py; reader: AA-CIS-App api/services/compliance_store.py.
+                                   < $0.05/month)
     docs_reader.tf                (AA-898: GitHub OIDC role aa-cis-<env>-docs-sync, trusted only by the root repo
                                    AA-Ecosys on refs/heads/master (immutable subject), ListBucket on docs-reader/ +
                                    Put/Delete on docs-reader/* + Get on docs-reader/manifest.json only (AA-1132: the
@@ -412,6 +476,20 @@ accounts/
                                    bronze bucket-policy statement AllowPhotosCdnRead (GetObject photos/* for
                                    that distribution only, no ListBucket). The CIS /content/photos/{id}
                                    302 points here; output photos_cdn)
+    website_edge.tf               (AA-1192, edge: the commercial site of repo AA-Website. Private bucket
+                                   aa-website-<env>-site-<account> (BPA, owner enforced, SSE-S3, TLS only,
+                                   versioned, noncurrent expiry var.website_noncurrent_days) -> CloudFront with OAC
+                                   (bucket policy GetObject for that distribution only, no ListBucket), root object
+                                   index.html, 403/404 -> /404.html as 404, path-only cache policy, headers policy
+                                   with the apps' security headers + strict CSP + X-Robots-Tag noindex
+                                   (var.website_noindex), PriceClass_200, no WAF / logs. Host (S298):
+                                   partners.lumiguides.it.com, var.website_domain in the Route 53 zone: ACM
+                                   us-east-1 + validation CNAME + alias A/AAAA all here, one apply; a host outside
+                                   the zone (company domain) = validation CNAME by hand, then
+                                   var.website_domain_attach. OIDC role
+                                   aa-website-<env>-deploy (only once var.website_github_repo_id is set; immutable
+                                   subject, environment dev, main) for s3 sync + invalidation; output website_edge;
+                                   tags App = website)
     alb_rules.tf                  (AA-931, v2.2 V3: the one priority map for the shared ALB :80 listener rules +
                                    the X-AA-Origin header name; order = CloudFront host rules < "any
                                    X-AA-Origin -> 403" < API Gateway path rules < default; checked by
@@ -583,6 +661,11 @@ accounts/
     (crm_membership_alarms.tf, crm_support_alarms.tf, crm_ops_release_alarms.tf, tenant_pool_alarms.tf: deleted by the
      S263 alert diet, AA-1025; those log events are in-app checks of AA-Partner and AA-CIS-App now)
     alert_recipients.tf           (AA-913: the CIS admin manages the e-mail subscriptions of the alerts topic)
+    chat_alerts.tf                (AA-1110, S297: Slack chat alert channel through Amazon Q Developer in chat
+                                   applications, OFF by var.chat_alerts_enabled; workspace / channel IDs from repo
+                                   secrets; notification-only role + CloudWatchReadOnlyAccess guardrail; us-west-2
+                                   provider (no chatbot API in us-west-1); 0 USD. Turn-on steps: root
+                                   docs/ops/runbooks/chat-alert-channel.md)
     alarm_runbooks.tf             (AA-893: a runbook link at the end of every alarm description)
     agent_session.tf              (AA-730: the narrow role agent shells assume, profile aa365-agent)
     security_access_analyzer_archive.tf (AA-873: archive rules for the triaged Access Analyzer findings)
@@ -593,7 +676,7 @@ accounts/
                                    tripplanner_daily_spend_cap_usd is gone, the cap is the CIS app profile)
     outputs_platform_limits.tf    (AA-1096 L6: output platform_limits, the edge, budget and alarm values, values
                                    only; rendered on the generated alarms page, section Edge, budget and alarm limits)
-  acc1-bedrock/   ← acc1 Bedrock invoker role (AA-1095, S278: serves chat models while acc3 is blocked) + alert-only spend guard (cost_guard.tf, AA-1096)
+  acc1-bedrock/   ← acc1 Bedrock invoker role (AA-1095, S278: serves chat models while acc3 is blocked) + alert-only spend guard (cost_guard.tf, AA-1096) + read-only cost role (cost_explorer_reader.tf, AA-1197)
   acc3-bedrock/   ← acc3 Bedrock invoker role (the main chat account) + Bedrock Batch (batch.tf)
                     + Cost Explorer reader + spend guards (cost_guard.tf: monthly budget,
                     daily anomaly e-mail; cost_anomaly_immediate.tf: SNS topic aa3-cost-alerts +
@@ -602,7 +685,8 @@ accounts/
                     (organization, OUs incl. Transitional (S273: SCP 1 only, where an invited account lands first),
                     member accounts), scp.tf + policies/ (3 SCPs on the OUs), org_member_access.tf (aa-org-member-access,
                     bootstrap: Identity Center AA-Admin -> member OrganizationAccountAccessRole), identity_center.tf,
-                    budgets.tf, cost_anomaly_app_tag.tf (off until a member joins), cloudtrail.tf (org trail, KMS,
+                    budgets.tf, cost_anomaly_app_tag.tf (off until a member joins), cost_explorer_reader.tf (AA4-CostExplorer-Reader,
+                    AA-1197, bootstrap), cloudtrail.tf (org trail, KMS,
                     Object Lock bucket), cicd.tf (its own OIDC provider, aa-terraform-plan / aa-terraform-apply,
                     bootstrap). State in the management account's own bucket; apply only through the GitHub
                     environment org with the tech lead as reviewer
@@ -612,7 +696,8 @@ modules/          ← reusable building blocks, consumed by the account roots
                     (AA-Booking ECS service, ECR, REST API on the existing VPC link, OIDC deploy role trusting
                     environment:<env> + ref main, secret shells booking/<env>/database-url and sentry-dsn),
                     booking_media.tf (supplier-photo bucket, CIS task role denied writes), booking_ops_docs.tf (ops
-                    documents bucket, PII, only the Booking task role touches objects). The listener rule /booking/*
+                    documents bucket, PII, only the Booking task role touches objects), booking_supplier_bank.tf
+                    (AA-1158 part 2: the supplier bank account KMS key, only the Booking task role uses it). The listener rule /booking/*
                     stays in the root (alb_rules.tf). Slice 2: the AA-Partner CRM stack (crm_app.tf, crm_web.tf,
                     crm_data.tf, crm_storage.tf, crm_mail.tf, crm_scrub.tf, crm_llm.tf, crm_llm_acc1.tf (crm_portal.tf was retired in AA-1036); crm_inputs.tf =
                     the CRM naming contract + the root inputs, crm_outputs.tf = what the root reads back); the CRM
@@ -631,7 +716,10 @@ tools/
                     (AdminCreateUser SUPPRESS + groups), breakglass-init / -verify (password + TOTP
                     into aa-identity/dev/breakglass, user left DISABLED), breakglass-otp-probe
                     (AA-816: is EMAIL_OTP offered to break-glass; no secret read, no token, Enabled
-                    state restored), PKCE spike helpers; tests
+                    state restored), staff-totp-enroll / staff-totp-check (AA-1111 S2, root ADR 0006c: a
+                    staff member sets a password and enrols TOTP; the check proves the amr "otp" claim the
+                    CIS / Booking / CRM MFA switches read; runbook docs/runbooks/staff-admin-mfa.md; the user
+                    is signed out, never disabled), PKCE spike helpers; tests
                     in tools/identity/tests (job in identity-triggers-test.yml). Tracked on purpose:
                     scripts/ is gitignored, so hand-run tools that must be kept go in tools/.
   contracts/      ← check_contract_copies.py (AA-826, X7): consumer contract-copy hash guard. Pins the
@@ -640,6 +728,22 @@ tools/
                     copy); --workspace also proves the pins against the canonical files (the root repo is
                     private, CI cannot read it). Tests in tools/contracts/tests (contract-copy-guard.yml:
                     PR + nightly).
+  security/       ← image_scan.py + image_scan.toml (AA-1164, root SEC-03, D11): the nightly scan of the images that
+                    actually run (image-scan.yml): the image digest of every RUNNING task of aa-cis-dev-cluster, one
+                    CycloneDX SBOM per digest (Trivy, pulled once by digest, cached), a nightly Trivy scan of each SBOM,
+                    the root triage rule (tools/security/vuln_triage.py: KEV, EPSS, CVSS) and the root exception
+                    register (docs/security/vuln-exceptions.toml) read from root master; fails on a fixable finding the
+                    gate in image_scan.toml names. Every output masked (aws_mask). Tests in tools/security/tests
+                    (image-scan-test.yml).
+  compliance/     ← AA-1173 (compliance readiness phase 2): aws_checks.py + aws_checks.toml (eleven nightly read-only
+                    checks: CloudTrail, S3 Block Public Access, KMS rotation, IAM MFA, open security groups, Access
+                    Analyzer, RDS protections, ECR immutable + scan, the WAF rate rule, alarms on the alerts topic, Audit
+                    Manager off), prowler_summary.py (the weekly Prowler JSON-OCSF findings -> counts by severity and
+                    framework; the critical / high tolerance is the CIS setting cis.compliance.prowler_critical_high_max)
+                    and seal.py (write-once objects + a hash-chained manifest per source in the evidence bucket; the
+                    same file as AA-Ecosys tools/compliance/seal.py, hash pinned in both test suites). Workflow
+                    compliance-aws.yml (nightly checks, Prowler weekly from its image pinned by digest, role
+                    aa-cis-<env>-compliance-evidence, counts only in the log). Tests in tools/compliance/tests.
   secrets/        ← register_check.py (AA-878): metadata-only drift check of the root repo's
                     docs/security/secrets-register.yaml against Secrets Manager list-secrets, GitHub
                     secret lists, Vercel env names and Lambda env keys collected beforehand; never
@@ -676,6 +780,9 @@ weekly export and Gate C veto window fired into a bus with no rule and were remo
 `modules/vpc` (AA-1022): besides the NAT default route, the private route table carries the route of the S3 gateway
 endpoint `aa-cis-<env>-vpce-s3` (free; same-region S3, ECR layers included, no longer goes through the NAT instance;
 default endpoint policy, bucket policies unchanged). The db route table stays without any route out of the VPC.
+The NAT instance is patched in place every Sunday (AA-1185, `security_account_defaults.tf` sections 4 and 5): a swap
+association (`aa-ecosys-<env>-nat-swap`, persistent 1 GB swapfile, 20:45 UTC), then `AWS-RunPatchBaseline` (21:00 UTC,
+reboot only if needed, 3,600 s step timeout); runbook `docs/runbooks/nat-instance-patching.md`.
 `observability_ecosys.tf` (S235 Phase 0) covers what is not CIS: NAT status check (+ AA-1022 the
 `StatusCheckFailed_System` alarm with the EC2 recover action), Booking target
 health / CPU / REST 5XX, TripPlanner Lambda errors + sustained throttles (AA-833: > 5 in 2 of 3
@@ -698,7 +805,21 @@ drain on deploy (AA-310, `modules/ecs/main.tf`). The CIS api and worker `DATABAS
 the runtime role `cis_app` (`secret_rds_arn` → `aws_secretsmanager_secret.rds_cis_app`, X1 S18), and the CIS task
 role has an explicit Deny on `GetSecretValue` for the master, `db-migrator`, `booking/*`, `tripplanner/*` and `crm/*` (AA-932) secrets,
 and since AA-873 S261 `aa-crm/*`, `aa-ecosys/*` and `aa-identity/*` (`aa-llm/*` stays readable: the LLM gateway's own namespace)
-(`DenyMasterAndOtherAppSecrets`, X1 S19), so ECS-exec scripts run as `cis_app` too. The Terraform apply role's boundary
+(`DenyMasterAndOtherAppSecrets`, X1 S19), so ECS-exec scripts run as `cis_app` too. Since AA-1182 (S296) the task role's
+allows name what the CIS code calls: S3 objects of the bronze bucket and of the gold bucket's tenant backup prefix
+`exports/tenants/` (plus a read of Booking's supply-media bucket), `GetSecretValue` on `var.runtime_secret_names` under
+`aa-cis/<env>/`, `aa-llm/<env>/*`, `acp/cms/*` and `acp/social/*`, and Bedrock invoke on the providers of
+`var.bedrock_invoke_providers` in this account; no SQS and no CloudWatch Logs writes (inventory with code paths:
+`docs/implementation-notes/AA-1182.md`). These grants are the customer managed policy `aa-cis-<env>-ecs-task-data-access`
+(the role's inline policies share one 10,240-character limit): a bootstrap object, so a new
+bucket, secret or Bedrock provider used by CIS code needs its line in `modules/ecs` and a local MFA admin apply of that
+policy first. Since AA-1374 (S304) the four largest former inline policies are customer managed policies of the same
+names, attached to the role (`aa-cis-<env>-ecs-task-policy`, `-ecs-task-tripplanner-custom-domain`,
+`-ecs-task-infra-status-readonly`, `-ecs-alert-recipients`), also bootstrap objects: any change to their text is a
+local MFA admin apply (the CI apply role has no `iam:CreatePolicyVersion`). A fifth, `aa-cis-<env>-ecs-workforce-pool-read`
+(AA-1366 follow-up, S304, `identity_iam.tf`), grants only `cognito-idp:DescribeUserPool` on the WORKFORCE pool: the CIS
+API reads the pool's password rules for the Security page (same bootstrap rule). Seven small inline policies remain
+(`tools/terraform/tests/test_aa1182_tfstate_protection.py`); a new CIS task-role grant goes into a managed policy. The Terraform apply role's boundary
 denies every `GetSecretValue` except `local.tf_plan_secret_arns` (`DenySecretValuesTerraformDoesNotRefresh`, AA-873 S261) and every
 resource-policy edit or replication of `aa-ecosys/*` / `aa-identity/*` (`DenyEcosystemGuardedSecretPolicyEdits`), and the workload
 boundary denies `GetSecretValue` on those two prefixes to every bounded role (`DenyEcosystemGuardedSecretValues`). A Terraform Apply that touches
@@ -727,15 +848,22 @@ and the durable job worker.
 admits only :80 from the VPC CIDR (NLB), so it cannot be called directly. The REGIONAL web ACL
 `aa-cis-dev-waf` evaluates CommonRuleSet (enforced since AA-806 S239; `SizeRestrictions_BODY`,
 `CrossSiteScripting_BODY` and `GenericLFI_BODY` stay COUNT; credential headers redacted in the WAF log)
-→ the three TripPlanner web rules (AA-1038, TripPlanner host + origin secret only) → VpcLinkInternalAllow →
+→ the three TripPlanner web rules (AA-1038, TripPlanner host + origin secret only) → CloudFrontViewerRateLimit
+(AA-1165, the CloudFront path of the CRM hosts) → VpcLinkInternalAllow →
 CloudFrontOriginAllow → RateLimit → GeoBlock (→ StaffWebRateLimit), in the order of `modules/waf`
 `local.rule_priorities`; rate and
 geo only bite on REST API stages (`var.waf_protect_rest_api_stages`, needs `apigateway:SetWebACL`
 on the CI role). RDS `aa-cis-dev-db` has deletion protection on.
-**Security headers on edge answers (AA-1111, S284 ZAP baseline):** every block of the web ACL answers a custom
-response (403, or the TripPlanner 429 with its JSON body) carrying `local.security_response_headers` (HSTS two years
-with sub-domains and no preload, `nosniff`, `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'; default-src
-'none'`); the ALB's own `Server: awselb/2.0` cannot be removed. Both REST APIs (CIS `modules/api_gateway`, Booking
+**Security headers on edge answers (AA-1111, S284 ZAP baseline; S294 managed blocks):** every block of the web ACL
+answers a custom response (403 with the static text body `blocked`, or the TripPlanner / CloudFront viewer 429 with its
+JSON body) carrying `local.security_response_headers` (HSTS two years with sub-domains and no preload, `nosniff`, CSP
+`default-src 'none'; frame-ancestors 'none'`, the apps' Permissions-Policy). Since S294 that includes the managed
+CommonRuleSet: every sub-rule (`local.common_rule_set_rules`, the 22 of the default version) has a rule action
+override, COUNT for `managed_rule_count_overrides` as before, else its own BLOCK with the custom response, so a
+request without a User-Agent (`NoUserAgent_HEADER`) no longer gets a bare 403. Four headers per response because AWS
+allows 100 custom response headers per web ACL (default quota, `var.custom_response_header_quota`, a plan-time
+precondition); Dev uses 25 x 4 = 100, so a new block rule needs a quota increase first. The ALB's own
+`Server: awselb/2.0` on these answers cannot be removed (accepted). Both REST APIs (CIS `modules/api_gateway`, Booking
 `modules/environment/booking.tf`) set `DEFAULT_4XX` / `DEFAULT_5XX` gateway responses with HSTS + `nosniff` and the
 default JSON message, hashed into the stage deployment (AA-432 trap). The apps send the same headers on their own
 responses (Next.js config / proxy, FastAPI middleware).
@@ -750,7 +878,12 @@ which would otherwise judge the CloudFront edge instead of the viewer; `x-aa-ori
 ALB rules (`alb_rules.tf`): partner host + secret → partner target group; client host `go-dev.` + secret →
 `/crm/public/*` to the CRM API, everything else to the CRM web (AA-936, its own distribution); any `X-AA-Origin` → 403, before the
 Booking rule and the CIS default. CloudFront bypasses API Gateway throttling: the AA-Partner app rate-limits on
-`CloudFront-Viewer-Address` (AA-933); the CloudFront WAF comes at Go-real (W8).
+`CloudFront-Viewer-Address` (AA-933), and since AA-1165 the ALB web ACL has rule `CloudFrontViewerRateLimit` (per
+viewer, 5 minutes, before both allow rules): origin secret AND NOT TripPlanner AND NOT the NAT egress (the CRM web's
+server-side calls reach the API through the partner host), keyed on `x-aa-viewer-ip`, which the viewer-request
+functions of the partner, agency and client distributions write from the viewer's own address. Limit and mode
+(COUNT / BLOCK 429 with a short HTML page, `modules/waf/rate_limited_page.html.tftpl`, AA-1222) are `crm_edge_rate_limit` and `crm_edge_rate_count_only` (`crm_edge.tf`,
+`terraform.tfvars`); review and flip: `docs/waf-count-review.md`. The CloudFront WAF comes at Go-real (W8).
 
 **AA-Booking** (`modules/environment/booking.tf` since AA-1004 P0, AA-678, root ADR 0004) is a separate app on the same cluster, VPC,
 ALB and RDS: ECS service `aa-booking-dev-api` (created at `desired_count = 0`, scaled by hand,
@@ -758,12 +891,27 @@ ALB and RDS: ECS service `aa-booking-dev-api` (created at `desired_count = 0`, s
 own execution/task roles, secret `booking/dev/database-url` (container only, value set out-of-band),
 supplier-photo bucket `aa-booking-dev-supply-media-<account>` (`booking_media.tf`, AA-835; CIS reads it to copy
 rights-cleared photos, never writes), operations-document bucket `aa-booking-dev-ops-docs-<account>`
-(`booking_ops_docs.tf`, AA-682; PII, only the Booking task role touches its objects).
+(`booking_ops_docs.tf`, AA-682; PII, only the Booking task role touches its objects), KMS key
+`alias/aa-booking-dev-supplier-bank` (`booking_supplier_bank.tf`, AA-1158 part 2: envelope encryption of supplier bank
+accounts, rotation on; crypto use only by the Booking task role (GenerateDataKey + Decrypt, no Encrypt) under the
+context `{purpose, supplier_id}`; CI creates
+and describes it, never uses it; env `SUPPLIER_BANK_KMS_KEY_ID`). Alarms on it (S294, page severity, App = booking):
+`aa-sec-dev-booking-kms-key-admin` (policy/grant/deletion/disable/rotation/alias/tag change) and
+`aa-sec-dev-booking-kms-foreign-use` (crypto by anyone but the Booking task role / an AWS service); the `aa-sec-*`
+prefix is the one the CI apply grant and both alert topic policies already admit.
 Routing: its own REST API `aa-booking-dev-api` on the existing VPC link → NLB → ALB HTTP listener
 rule `/booking`, `/booking/*` (priority 100) → target group `aa-booking-dev-api-tg` (health
-`/booking/health`). That listener rule (in the root, `alb_rules.tf`) is the only object attached to a CIS resource. Dev uses
-the execute-api URL (output `booking_api_base_url`); both CIS custom domains use an empty base
-path, so a `booking` mapping cannot be added there, and the ACM cert has no Booking name yet.
+`/booking/health`). That listener rule (in the root, `alb_rules.tf`) is the only object attached to a CIS resource. Clients
+use its own custom domain `api-booking.<zone>` (`custom_domains.tf`, output `booking_api_base_url`); both CIS custom
+domains use an empty base path, so a `booking` mapping cannot be added there.
+
+**Default execute-api endpoints off (AA-1185, S296):** the CIS and Booking REST APIs and the TripPlanner HTTP API have
+`disable_execute_api_endpoint` set (root variable `api_default_endpoints_disabled`, default true; Booking and TripPlanner
+only while `custom_domains_enabled`). Their default `<api id>.execute-api.<region>.amazonaws.com` URLs answer 403 (REST)
+or 404 (HTTP API); every caller (staff web, TripPlanner web, CRM api and web, CI smoke and deploy gates) uses
+`api-cis.`, `api-booking.` or `api-tripplanner.<zone>`. A REST API applies the setting only when its stage is updated,
+so the flag is part of each deployment trigger hash; the TripPlanner `$default` stage auto-deploys. Rollback: set the
+variable to false and apply.
 
 **DNS + email (AA-811, S237):** `lumiguides.it.com` is a Route 53 public hosted zone in this root
 (`dns.tf`, `prevent_destroy`; the CI apply role has no `route53:DeleteHostedZone`). It is served
@@ -817,6 +965,12 @@ makes CI Terraform Plan fail with 403.
   (`use_lockfile = true`, object `<key>.tflock`). The DynamoDB lock table
   `aa-cis-tfstate-lock-<acct>` is no longer used (AA-846, S245); its IAM grants and the
   table itself are removed in separate steps.
+- The bucket stays a hand-made bootstrap object; its versioning, Block Public Access and bucket policy are managed in
+  `accounts/aa365/tfstate_protection.tf` (AA-1182). Only the CI plan role, the CI apply role and the MFA admin role
+  (plus the company Identity Center permission sets in `var.tfstate_admin_sso_permission_sets` and, once
+  `org_access_role_enabled`, the organization break-glass role `OrganizationAccountAccessRole`) read or write state;
+  a change to that policy is applied locally with the MFA admin profile. Lock-out recovery: the account root user can
+  always replace or delete a bucket policy.
 - No `profile` is hardcoded in the aa365 backend: CI (GitHub Actions OIDC) uses ambient env-var
   credentials; locally you `export AWS_PROFILE=aa365-admin` before running Terraform.
 - The acc1 and acc3 roots are applied only by a human and **must** get the profile at backend
@@ -843,8 +997,11 @@ makes CI Terraform Plan fail with 403.
   repo's own Terraform / DB Migrate / schema-dump workflows), `modules/environment/tripplanner.tf`
   (`aa-tripplanner-dev-app-deploy`), `modules/environment/booking.tf` (`aa-booking-dev-app-deploy`) and `crm_app.tf`
   (`aa-crm-dev-app-deploy`, AA-Partner, AA-933), plus `crm_scrub.tf` (`aa-crm-dev-scrub-corpus`, AA-Partner
-  "Scrub corpus" workflow, environment `scrub-corpus`, AA-938), and `docs_reader.tf` (`aa-cis-dev-docs-sync`, the root repo's
-  "Docs sync" workflow on `master`, AA-898). Each app repo
+  "Scrub corpus" workflow, environment `scrub-corpus`, AA-938), `docs_reader.tf` (`aa-cis-dev-docs-sync`, the root repo's
+  "Docs sync" workflow on `master`, AA-898), `compliance_evidence.tf` (`aa-cis-dev-compliance-evidence`, the root
+  "Compliance evidence" and "Secret rotation" and this repo's "Compliance AWS" workflows, each pinned by
+  `job_workflow_ref`, AA-1173 / AA-1183) and `image_scan.tf` (`aa-cis-dev-image-scan-upload`, this repo's "Image
+  Scan" workflow on `main`: PutObject on one summary key only, AA-1164; its reads use the plan role). Each app repo
   and each job type gets its **own** role. The old shared `aa-cis-dev-role` is retired (AA-806
   step 3); the apply boundary denies every write on that name so it cannot come back.
 - **OIDC subject fact (learned AA-588, re-verified AA-678):** the repos have GitHub's immutable
@@ -959,6 +1116,28 @@ makes CI Terraform Plan fail with 403.
     `*`, NotPrincipal and unresolved trusts are never acknowledged. For an audit, the `live` mode
     (read-only `iam list-roles` / `get-role`, optional Access Analyzer status) also lists roles Terraform does not
     create, such as the Identity Center `AWSReservedSSO_*` roles, as unmanaged external trusts.
+  - **IAM role policy size (AA-1374, S304):** the same check runs `tools/terraform/iam_role_policies.py size` on the
+    plan JSON: it fails when the inline total (10,240 characters for all inline policies of a role, white space not
+    counted) or a customer managed policy (6,144) of the CIS ECS task / execution roles passes 90 % of its limit, or a
+    role has more than 10 attached policies; the other ECS task / execution roles get a warning. Policy names and sizes
+    only in the log. The same tool's `plan-diff` / `snapshot` / `compare` prove that moving statements between
+    policies leaves a role's effective permissions equal (normalized action x resource x condition atoms); run them
+    locally around an apply that moves statements.
+  - **Log group retention (S301):** the same check runs `tools/terraform/log_retention_guard.py` before any
+    credential: every `aws_cloudwatch_log_group` of `accounts/` and `modules/` sets a `retention_in_days` CloudWatch
+    accepts (a literal, a `local` holding one, or a `var` whose default and every module call's value are one; 0 = Never
+    expire fails), and every `aws_lambda_function` has an explicit `/aws/lambda/<function_name>` group in its own folder
+    (or `logging_config.log_group` pointing at one), since Lambda would otherwise create a Never-expire group. A Lambda
+    whose group lives in another folder is listed in `tools/terraform/log_retention_allow.json` with the covering
+    group and a reason; a log group is never allowlisted. The `--live` mode (read-only `aws logs describe-log-groups`,
+    every region the roots name) also catches groups a service creates itself; run it in an audit, not in CI.
+  - **Backup retention (AA-1265):** the same check runs `tools/terraform/backup_retention_guard.py` before any
+    credential: no copy of tenant data outlives the erasure promise (root DPA 11.3, data standard DM-9.7). It reads the
+    store registry `tools/terraform/backup_retention_stores.json` (promise 35 days, ceiling 30 days; the RDS instance,
+    the snapshot expiry, the DB Migrate snapshot tag, 9 versioned buckets, 4 log groups, and an exempt list with
+    reasons, the bronze `archive/` prefix included) and fails when a window is above the ceiling, a listed bucket has
+    no whole-bucket expiry of older versions, or an exempt prefix no longer matches a lifecycle rule. `--live` reads the account read-only (snapshot ages, automated backups, bucket lifecycles, log groups,
+    AWS Backup plans) for an audit or after an apply.
   - **Workflow Lint (S271 lessons guard G15):** `workflow-lint.yml` runs a pinned, checksum-verified actionlint and
     `.github/scripts/workflow_lint.py` (no sensitive `vars.*`, Playwright jobs on `ubuntu-24.04`, `npm ci` only with a
     tracked lockfile) on every workflow change. Not a required check yet.
@@ -1094,7 +1273,9 @@ makes CI Terraform Plan fail with 403.
   `AA-Ecosys/docs/database/schema-ownership.md`. DB Migrate, the dump and the isolation probe run from the
   migrator task definition (`accounts/aa365/db_migrator.tf`) and log in as **`db_migrator`** since X1 S22
   (AA-860); the RDS master is break-glass plus three automated uses (`roles/` files, `set-password`,
-  `run-script`), whose DSN the runner reads in the task (`db/README.md`, `db/owners.yaml` `master_secret`).
+  `run-script`), whose login the runner reads in the task: since AA-1182 the RDS-managed master secret
+  (`modules/rds` `manage_master_user_password`, 180-day rotation; `db/owners.yaml` `master_db_instance`), the old DSN
+  secret `master_secret` only as a fallback until it is deleted (`db/README.md`).
   A run-script never reads row-level personal data (AA-969, root ADR 0019 d16): the runner hands `main(conn)` a
   guarded connection that plans every statement first and refuses one that would return a `pii:` tagged column of a
   tenant table (counts and `IS NULL` tests only) or copy one into an untagged table, and logs a failed statement's

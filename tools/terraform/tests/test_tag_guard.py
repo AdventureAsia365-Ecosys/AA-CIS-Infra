@@ -74,8 +74,11 @@ def _run(*args: str) -> subprocess.CompletedProcess:
 
 def test_policy_lists_the_eight_mandatory_keys_and_today_app_values(policy):
     assert set(policy.mandatory) == set(GOOD)
-    # The seven App values Cost Explorer already shows (S271); a new one needs a root doc change first.
-    assert policy.mandatory["App"] == {"cis", "booking", "tripplanner", "crm", "identity", "shared", "ecosystem"}
+    # The seven App values Cost Explorer already shows (S271), plus website (AA-1192, the commercial site); a new one
+    # needs a root doc change first.
+    assert policy.mandatory["App"] == {
+        "cis", "booking", "tripplanner", "crm", "website", "identity", "shared", "ecosystem",
+    }
     assert policy.mandatory["Environment"] >= {"dev", "staging", "prod"}  # root ADR 0018 decision 2
     assert policy.plan_values == {"ManagedBy": "terraform"}
     assert {"env", "service", "account"} <= policy.forbidden

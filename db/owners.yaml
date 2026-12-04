@@ -7,7 +7,7 @@
 #                              role_lint_from, view_owner_roles), IDLE_EXEMPT_KINDS,
 #                              CONTRACT_AUTO_ENVIRONMENTS (AA-1032)
 #   * db/check_migration_copies.py  OWNERS (repo, path, key prefix, native), PATH_RE
-#   * db/run_migration.py      PASSWORD_ROLES (password_roles, X1 S12)
+#   * db/run_migration.py      ROLE_DSN_IDS (password_roles, X1 S12)
 #   * .github/workflows/db-migrate.yml  input regex, key prefix case, environment choices, set-password role regex
 #   * db/isolation_probe.py    MASTER_ROLE, OWNERS (schemas, anchor_schema, owner_role, owner_transfer_key,
 #                              runtime_secrets, view_owner_roles, runtime_privileges[_from]),
@@ -31,9 +31,13 @@ environments: [dev]
 # mode=set-password (ALTER ROLE … PASSWORD needs CREATEROLE) / run-script; otherwise break-glass only from X1 S22
 # (DM-8.9). Owns the public extensions (vector, pg_stat_statements) and the public.* leftovers.
 master_role: aa_cis_admin
-# Where the master DSN lives. From X1 S22 the migrator task definition injects db_migrator's DSN (migrator_secret)
-# as DATABASE_URL, and the runner reads this secret itself, in the task (migrator task role only), for the three
-# master uses above and nothing else. Mirrored by db/run_migration.py MASTER_SECRET.
+# Where the master login lives. From X1 S22 the migrator task definition injects db_migrator's DSN (migrator_secret)
+# as DATABASE_URL, and the runner reads the master login itself, in the task (migrator task role only), for the three
+# master uses above and nothing else. AA-1182 (S297): RDS manages the master password of master_db_instance
+# (manage_master_user_password, 180-day rotation, modules/rds); the runner reads that instance's MasterUserSecret
+# first (JSON {username, password}, host from DATABASE_URL). master_secret is the legacy DSN secret, read only as a
+# fallback until the orchestrator deletes it. Mirrored by db/run_migration.py MASTER_DB_INSTANCE / MASTER_DSN_ID.
+master_db_instance: aa-cis-dev-db
 master_secret: aa-cis/dev/rds
 
 # DB Migrate / DB Schema Dump / DB Isolation Probe login from X1 S22 (rl-002, X1 S20, creates it, NOCREATEROLE):
@@ -53,11 +57,15 @@ migrator_member_of: [bk_owner, catalog_owner, cis_app, cis_owner, crm_owner, pg_
 
 # DB Migrate mode=set-password (X1 S12, plan XD2): the LOGIN roles whose password the workflow sets, and the
 # DSN secret each one's password is read from inside the task (Nghiệp writes the DSN in the Console, S17 /
-# S20). Mirrored by db/run_migration.py PASSWORD_ROLES and the role regex of db-migrate.yml "Validate input".
+# S20). Mirrored by db/run_migration.py ROLE_DSN_IDS and the role regex of db-migrate.yml "Validate input".
 # The legacy runtime roles (booking, tripplanner, aa_app_user) keep the passwords they have (XD1).
 # crm_app (AA-932, rl-003): the partner CRM runtime; its DSN secret crm/dev/database-url is a Terraform shell
 # (modules/environment/crm_data.tf) that Nghiệp fills in the Console before set-password.
-password_roles: {cis_app: aa-cis/dev/rds-cis-app, crm_app: crm/dev/database-url, db_migrator: aa-cis/dev/db-migrator}
+# tripplanner (AA-1182, S296): the TripPlanner Lambdas' login, so its password can be rotated the same way (the migrator
+# task already reads tripplanner/dev/database-url for the isolation probe; db_migrator.tf db_migrate_task_secret_arns).
+# aa_app_user and booking (AA-1182, S297): the key ceremony rotates every app login, so the tenant pool login and the
+# Booking runtime join too; both DSN secrets are probe login secrets the migrator task already reads.
+password_roles: {aa_app_user: aa-cis/dev/rds-app-user, booking: booking/dev/database-url, cis_app: aa-cis/dev/rds-cis-app, crm_app: crm/dev/database-url, db_migrator: aa-cis/dev/db-migrator, tripplanner: tripplanner/dev/database-url}
 
 # AA-993 M2a (root ADR 0017 d3, design Q17): tables an expand migration file must not name (only a non-unique
 # CREATE INDEX CONCURRENTLY may, and it waits for an open rerun wave). Running code reads them with SELECT * /
@@ -84,7 +92,8 @@ owners:
     # retired: the quarantine schema of DM-3.9 (CIS 294, AA-850): dead CIS objects wait there for their drop with no
     # grant to any role, so it is NOT in runtime_privileges.cis_app.schemas below.
     # learn: AA Academy learner records (AA-1105, root ADR 0022, decision D3), created by CIS 420.
-    schemas: [acp_contract, acp_deliver, acp_shared, catalog, geo, gold_aa_internal, learn, retired, shared,
+    # compliance: the compliance readiness register (AA-1170, S287 decisions Q2 / Q4), created by CIS 466.
+    schemas: [acp_contract, acp_deliver, acp_shared, catalog, compliance, geo, gold_aa_internal, learn, retired, shared,
               silver_aa_internal]
     # Schemas the owner dropped (AA-850: CIS 299 dropped the four empty ACP v1 stage schemas). Not live: the isolation
     # probe, the ownership post-check and the RLS catalogue do not look for them. The ownership lint still lets this
@@ -107,7 +116,7 @@ owners:
     # aa_app_user has no schema-wide rights (per table + RLS, CIS 241), so only cis_app is listed.
     runtime_privileges:
       cis_app:
-        schemas: [acp_contract, acp_deliver, acp_shared, geo, gold_aa_internal, learn, shared,
+        schemas: [acp_contract, acp_deliver, acp_shared, compliance, geo, gold_aa_internal, learn, shared,
                   silver_aa_internal]   # catalog: no grant (244); the four schemas CIS 299 dropped left the list
         objects: {relation: [SELECT], sequence: [USAGE], function: [EXECUTE]}
         default_acl: {tables: [DELETE, INSERT, SELECT, UPDATE], sequences: [SELECT, UPDATE, USAGE],
@@ -116,7 +125,7 @@ owners:
         # that migration. The probe expects its runtime grants and default privileges only once the key is
         # registered, so merging the registry entry before the DB Migrate apply never turns the nightly probe red
         # (the same rule as consumer_grants expected_from, AA-858).
-        schemas_from: {learn: "420"}
+        schemas_from: {learn: "420", compliance: "466"}   # AA-1170: CIS 466 creates compliance
     runtime_privileges_from: "244"       # CIS 244 (X1 S16) grants cis_app before the 245 transfer
     # catalog.* views are owned by catalog_owner (NOLOGIN, CIS 225); the schema itself goes to cis_owner.
     # The ownership post-check accepts new objects owned by these roles besides the dir's live owner.
@@ -158,6 +167,10 @@ owners:
       - {grantee: tripplanner, privilege: "USAGE, SELECT", object: catalog.v_tenant_tripplanner_v1,      status: contract,      source: "379 (AA-1038)", expected_from: "379"}
       # AA-1094: an agency tenant's own tours with its own text (contract catalog.tenant_tour.v1), CIS 404 (contract file).
       - {grantee: tripplanner, privilege: "USAGE, SELECT", object: catalog.v_tenant_tour_v1,             status: contract,      source: "404 (AA-1094)", expected_from: "404"}
+      # AA-1155 (root ADR 0006a A14, Q2 option A): Booking reads each staff member's Booking custom role and the owner /
+      # business-owner markers from the key-only contract view (no e-mail, no name); USAGE on schema shared is new for
+      # booking (CIS 462, a contract file). The base tables stay unreadable (CROSS_APP in the isolation probe).
+      - {grantee: booking,     privilege: "USAGE, SELECT", object: shared.v_staff_booking_grant,         status: contract,      source: "462 (AA-1155)", expected_from: "462"}
       - {grantee: tripplanner, privilege: SELECT,          object: "shared.llm_role_config, shared.llm_model_catalog", status: grandfathered, source: "173"}
       - {grantee: tripplanner, privilege: SELECT,          object: "silver_aa_internal.raw_tours (tour_id, country)",  status: grandfathered, source: "179; revoked by CIS 254 (AA-847)"}
       - {grantee: tripplanner, privilege: SELECT,          object: "acp_contract.tour_atoms, acp_contract.v_active_tour_atoms (columns)", status: grandfathered, source: "180 (revoked by CIS 254, AA-847), 216 (revoked by CIS 270, AA-712)"}
@@ -202,7 +215,7 @@ owners:
         objects: {relation: [SELECT], sequence: [USAGE], function: [EXECUTE]}
         default_acl: {tables: [DELETE, INSERT, SELECT, UPDATE], sequences: [SELECT, USAGE], functions: [EXECUTE]}
         # Optional: relations the owner keeps from the runtime role on purpose. Left out of runtime_grants.<owner>;
-        # cell owner_only.<owner> asserts the role holds NO privilege on them (absent = nothing held). bk-045
+        # cell owner_only.<owner> asserts the role holds NO privilege on them (absent = nothing held). bk-076
         # (AA-1046): the archive of the retired customer money rows (accounting exception, DM-7.1).
         owner_only_relations: [booking.retired_b2c_record]
     job_table: booking.job
@@ -226,6 +239,18 @@ owners:
       - {grantee: cis_app, privilege: "USAGE, SELECT", object: booking.v_from_prices, status: contract, source: "bk-040 (AA-1029, price.from.v1, Content studio Marketplace)", expected_from: bk-040}
       - {grantee: cis_app, privilege: "USAGE, SELECT", object: booking.v_tenant_billing_status, status: contract, source: "bk-042 (AA-1037, agency billing status for the CIS tenant_billing_tick)", expected_from: bk-042}
       - {grantee: cis_app, privilege: "USAGE, SELECT", object: booking.v_tenant_erasure_report_v1, status: contract, source: "bk-057 (AA-1093, tenant.erasure.v1 Booking report for the CIS tenant_erasure_saga)", expected_from: bk-057}
+      # AA-1155: the Booking custom roles and their capabilities for the CIS "Roles & permissions" page and the Staff page
+      # pickers (key-only: codes, labels, capability names; no person). The base tables stay Booking-only.
+      - {grantee: cis_app, privilege: "USAGE, SELECT", object: booking.v_staff_role_capability, status: contract, source: "bk-062 (AA-1155, custom staff roles for the CIS matrix page and Staff pickers)", expected_from: bk-062}
+      # AA-1189 D2: each restricted agency's AA assortment rules for the CIS Content studio (booking.assortment.v1; no
+      # staff identity, note or price). The rule table stays Booking-only.
+      - {grantee: cis_app, privilege: "USAGE, SELECT", object: booking.v_tenant_assortment_v1, status: contract, source: "bk-079 (AA-1189 D2, booking.assortment.v1)", expected_from: bk-079}
+      # AA-1151: the add-ons of a CIS place per day with an in-force price (supply.place_addons.v1) for the TripPlanner
+      # day cards; no net, price or supplier. The offer tables stay Booking-only.
+      - {grantee: tripplanner, privilege: "USAGE, SELECT", object: booking.v_place_addons, status: contract, source: "bk-068 (AA-1151, supply.place_addons.v1)", expected_from: bk-068}
+      # AA-1148: the identity of every AA supplier (supply.supplier.v1: id, code, company name, categories, country,
+      # status) for the CIS content workspace, which links a source tour to its supplier. No contact, note or price.
+      - {grantee: cis_app, privilege: "USAGE, SELECT", object: booking.v_supply_suppliers, status: contract, source: "bk-073 (AA-1148, supply.supplier.v1)", expected_from: bk-073}
 
   tripplanner:
     repo: AA-TripPlanner-Web

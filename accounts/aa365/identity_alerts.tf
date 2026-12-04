@@ -114,7 +114,7 @@ resource "aws_cloudwatch_event_rule" "identity_breakglass_secret" {
     }
   })
 
-  tags = local.id_tags
+  tags = merge(local.id_tags, local.alert_tags.page_locked) # AA-1171: page, identity: break-glass secret read
 }
 
 resource "aws_cloudwatch_event_target" "identity_breakglass_secret" {
@@ -159,7 +159,7 @@ resource "aws_cloudwatch_event_rule" "identity_denied_secret_read" {
     }
   })
 
-  tags = local.id_tags
+  tags = merge(local.id_tags, local.alert_tags.page_locked) # AA-1171: page, identity: denied secret read
 }
 
 resource "aws_cloudwatch_event_target" "identity_denied_secret_read" {
@@ -360,7 +360,7 @@ resource "aws_cloudwatch_event_rule" "identity_workforce_admincreateuser_passwor
     }
   })
 
-  tags = local.id_tags
+  tags = merge(local.id_tags, local.alert_tags.page_locked) # AA-1171: page, identity: staff user created with a password
 }
 
 resource "aws_cloudwatch_event_target" "identity_workforce_admincreateuser_password" {
@@ -380,5 +380,138 @@ resource "aws_cloudwatch_event_target" "identity_workforce_admincreateuser_passw
       error     = "$.detail.errorCode"
     }
     input_template = "\"[aa-identity] WORKFORCE pool ${aws_cognito_user_pool.workforce.id}: AdminCreateUser by <principal> from <ip> at <time> with messageAction=<action> temporaryPassword=<temp> (errorCode: <error>). Staff users are always created with SUPPRESS and no password, so unless this was a planned admin action, treat it as an incident: find the user created at that time (ListUsers, UserCreateDate), disable it and sign it out everywhere (root ADR 0006a A8).${local.runbook_suffix.incident}\""
+  }
+}
+
+# ── 5. Admin group membership and re-enabled staff users (AA-1185) ───────────
+# S295 security audit SA-53: only AdminCreateUser with a password alerted (section 4). Adding a user to an
+# administrator group of the WORKFORCE pool, or enabling a staff user, gave no signal. Two rules, two severities:
+#   a. PAGE: AdminAddUserToGroup into one of local.id_admin_groups (CloudTrail logs groupName in clear; the username
+#      is HIDDEN_DUE_TO_SECURITY_REASONS, so look the change up with ListUsersInGroup). Admin rights granted: a person
+#      checks it now. CloudTrail records the call even when it changes nothing, so a CIS Staff "Sync" of a user who
+#      already is an administrator re-sends the add and pages too (rare: three admin groups, a handful of members).
+#   b. TICKET: AdminEnableUser on the pool. The CIS Staff page sends it on routine actions, also on an enabled user
+#      (api/services/staff_directory.py: every "Reset" and "Sync", and every create or re-link of an existing user),
+#      so it is a working-hours record, never a page.
+# Legitimate grants (the CIS Staff page, workforce_bootstrap.py) alert too: the e-mail is the record that someone
+# checks the change against the access register (root ISMS-09). Denied attempts match too (no errorCode filter).
+# Write management events: state ENABLED is enough. Rule names inside rule/aa-identity-* (topic policies
+# AllowIdentityEventBridgeRules and AllowPageEventBridgeRules, CI apply grant EventBridgeIdentityRuleManage): no new
+# grant. Cost: $0/month (a few events a month).
+locals {
+  # The groups whose members administer an app (identity.tf local.id_staff_groups). The index lookups fail the plan
+  # if a group is renamed there without this list.
+  id_admin_groups = [for g in ["cis-admin", "booking-admin", "crm-platform-admin"] : aws_cognito_user_group.workforce[g].name]
+}
+
+resource "aws_cloudwatch_event_rule" "identity_workforce_admin_membership" {
+  name        = "${local.id_prefix}-workforce-admin-membership"
+  description = "WORKFORCE user added to an admin group (cis-admin, booking-admin, crm-platform-admin) (CloudTrail; a CIS Sync of an existing admin re-sends the add). AA-1185.${local.runbook_suffix.incident}"
+  state       = "ENABLED"
+
+  event_pattern = jsonencode({
+    source        = ["aws.cognito-idp"]
+    "detail-type" = ["AWS API Call via CloudTrail"]
+    detail = {
+      eventSource       = ["cognito-idp.amazonaws.com"]
+      eventName         = ["AdminAddUserToGroup"]
+      requestParameters = { userPoolId = [aws_cognito_user_pool.workforce.id], groupName = local.id_admin_groups }
+    }
+  })
+
+  tags = merge(local.id_tags, { Issue = "AA-1185" }, local.alert_tags.page_locked) # page, identity: admin rights granted
+}
+
+resource "aws_cloudwatch_event_target" "identity_workforce_admin_membership" {
+  rule      = aws_cloudwatch_event_rule.identity_workforce_admin_membership.name
+  target_id = "alerts-sns"
+  arn       = aws_sns_topic.alerts.arn
+
+  input_transformer {
+    input_paths = {
+      group     = "$.detail.requestParameters.groupName"
+      principal = "$.detail.userIdentity.arn"
+      ip        = "$.detail.sourceIPAddress"
+      time      = "$.detail.eventTime"
+      error     = "$.detail.errorCode"
+    }
+    input_template = "\"[aa-identity] WORKFORCE pool ${aws_cognito_user_pool.workforce.id}: AdminAddUserToGroup (group: <group>) by <principal> from <ip> at <time> (errorCode: <error>). Check the change against the access register: ListUsersInGroup for the group (a CIS Sync of a user who already is an administrator re-sends the add). Not planned: remove the user from the group and sign it out everywhere.${local.runbook_suffix.incident}\""
+  }
+}
+
+resource "aws_cloudwatch_event_rule" "identity_workforce_enable_user" {
+  name        = "${local.id_prefix}-workforce-enable-user"
+  description = "WORKFORCE staff user enabled (CloudTrail AdminEnableUser; the CIS Staff page also sends it on Reset and Sync of an enabled user). AA-1185.${local.runbook_suffix.incident}"
+  state       = "ENABLED"
+
+  event_pattern = jsonencode({
+    source        = ["aws.cognito-idp"]
+    "detail-type" = ["AWS API Call via CloudTrail"]
+    detail = {
+      eventSource       = ["cognito-idp.amazonaws.com"]
+      eventName         = ["AdminEnableUser"]
+      requestParameters = { userPoolId = [aws_cognito_user_pool.workforce.id] }
+    }
+  })
+
+  tags = merge(local.id_tags, { Issue = "AA-1185" }, local.alert_tags.ticket_locked) # ticket: routine staff-page call, a record only
+}
+
+resource "aws_cloudwatch_event_target" "identity_workforce_enable_user" {
+  rule      = aws_cloudwatch_event_rule.identity_workforce_enable_user.name
+  target_id = "alerts-sns"
+  arn       = aws_sns_topic.alerts.arn
+
+  input_transformer {
+    input_paths = {
+      principal = "$.detail.userIdentity.arn"
+      ip        = "$.detail.sourceIPAddress"
+      time      = "$.detail.eventTime"
+      error     = "$.detail.errorCode"
+    }
+    input_template = "\"[aa-identity] WORKFORCE pool ${aws_cognito_user_pool.workforce.id}: AdminEnableUser by <principal> from <ip> at <time> (errorCode: <error>). Routine on a CIS Staff Reset or Sync. A user disabled on purpose that comes back without a planned action: disable it again and sign it out everywhere.${local.runbook_suffix.incident}\""
+  }
+}
+
+# ── 6. Staff authenticator turned off (AA-1373) ──────────────────────────────
+# Root ADR 0006e: the CIS task role may call AdminSetUserMFAPreference on the WORKFORCE pool, for the CIS Staff page's
+# "Reset sign-in" (another owner, a written reason, audited staff.security.reset_by_admin in CIS). Every call pages: a
+# reset is rare, and a call nobody planned (a compromised CIS API, a console click) drops a staff member back to the
+# e-mail code. The person who reset checks the e-mail against Platform > Audit (filter staff.security.). The Security
+# page's own self-service calls use SetUserMFAPreference (the person's token, a different event name) and do not match.
+# Denied attempts match too (no errorCode filter). Write management event: state ENABLED is enough. Rule name inside
+# rule/aa-identity-* (topic policies AllowIdentityEventBridgeRules / AllowPageEventBridgeRules, CI apply grant
+# EventBridgeIdentityRuleManage): no new grant. Cost: $0/month (a few events a month).
+resource "aws_cloudwatch_event_rule" "identity_workforce_mfa_preference" {
+  name        = "${local.id_prefix}-workforce-mfa-preference"
+  description = "WORKFORCE AdminSetUserMFAPreference (CloudTrail): a staff authenticator was turned off or changed by an admin call (CIS Staff page Reset sign-in, AA-1373).${local.runbook_suffix.incident}"
+  state       = "ENABLED"
+
+  event_pattern = jsonencode({
+    source        = ["aws.cognito-idp"]
+    "detail-type" = ["AWS API Call via CloudTrail"]
+    detail = {
+      eventSource       = ["cognito-idp.amazonaws.com"]
+      eventName         = ["AdminSetUserMFAPreference"]
+      requestParameters = { userPoolId = [aws_cognito_user_pool.workforce.id] }
+    }
+  })
+
+  tags = merge(local.id_tags, { Issue = "AA-1373" }, local.alert_tags.page_locked) # page, identity: second factor off
+}
+
+resource "aws_cloudwatch_event_target" "identity_workforce_mfa_preference" {
+  rule      = aws_cloudwatch_event_rule.identity_workforce_mfa_preference.name
+  target_id = "alerts-sns"
+  arn       = aws_sns_topic.alerts.arn
+
+  input_transformer {
+    input_paths = {
+      principal = "$.detail.userIdentity.arn"
+      ip        = "$.detail.sourceIPAddress"
+      time      = "$.detail.eventTime"
+      error     = "$.detail.errorCode"
+    }
+    input_template = "\"[aa-identity] WORKFORCE pool ${aws_cognito_user_pool.workforce.id}: AdminSetUserMFAPreference by <principal> from <ip> at <time> (errorCode: <error>). Expected only from the CIS task role when an owner presses Reset sign-in on Platform > Staff: find the matching staff.security.reset_by_admin row on Platform > Audit. No such row: treat it as an incident (disable the CIS task role's grant, sign the affected staff out everywhere, have them enrol again).${local.runbook_suffix.incident}\""
   }
 }

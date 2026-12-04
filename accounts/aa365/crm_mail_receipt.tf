@@ -1,7 +1,7 @@
 # =============================================================================
 # AA-945 (CRM-17) — the two shared-platform pieces of the AA-Partner forward-in mailbox: the MX record in the account's
 # zone and the SES receipt rule in the region's one active receipt rule set (e2e_mailbox.tf owns the set and the rule
-# order: e2e-cognito -> aa-crm-<env>-ingest -> e2e-cognito-admin).
+# order: e2e-cognito -> aa-crm-<env>-ingest -> e2e-cognito-admin -> dmarc-reports).
 #
 # AA-1004 slice 2 (S266) moved the rest of crm_mail.tf (variables, task-role grant, OAuth secret shell, the task env)
 # into modules/environment/crm_mail.tf; these two stay in the account root with the zone and the rule set they sit

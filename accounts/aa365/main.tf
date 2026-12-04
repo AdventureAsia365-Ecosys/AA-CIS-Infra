@@ -1,5 +1,5 @@
 # =============================================================================
-# AA-246 Track B — AA-CIS root module for account 005097885195 (aa365)
+# AA-246 Track B — AA-CIS root module for account acc2 (aa365)
 # Mirrors the architecture of the account-1 root module (../../main.tf) but
 # wires ARNs through module outputs instead of literal account-1 ARNs.
 # Scope (confirmed): VPC, RDS, ECS, ALB, S3, Secrets, API Gateway, WAF,
@@ -88,10 +88,13 @@ module "rds" {
   project              = var.project
   environment          = var.environment
   db_username          = var.db_username
-  db_password          = var.db_password
   db_subnet_group_name = module.vpc.db_subnet_group_name
   sg_rds_id            = module.vpc.sg_rds_id
   apply_immediately    = var.rds_apply_immediately
+  # AA-1265: the exported postgresql log may hold row values written before log_error_verbosity = terse (DETAIL
+  # lines), so on Dev it follows the erasure promise (30 days, root DM-7.1 row "CloudWatch postgresql log export")
+  # instead of the 365-day security class (the module default, which a prod root decides on its own).
+  log_retention_days = 30
 
   # AA-828 / DM-10.3: one instance for CIS + TripPlanner + Booking, owned by Infra. Tag change is
   # AddTagsToResource only (no ModifyDBInstance, no reboot); copy_tags_to_snapshot carries it to
@@ -132,7 +135,6 @@ module "elasticache" {
   environment        = var.environment
   vpc_id             = module.vpc.vpc_id
   private_subnet_ids = module.vpc.private_subnet_ids
-  sg_app_id          = module.vpc.sg_app_id
   ingress_sg_ids     = local.redis_ingress_sg_ids                                                              # ADR 0004b (X1 S11), app_security_groups.tf
   tags               = merge(local.cis_app_tags, { Component = "cache", DataClassification = "confidential" }) # only the CIS api reads REDIS_HOST
 
@@ -172,7 +174,6 @@ module "ecs" {
   aws_region  = var.aws_region
 
   private_subnet_ids = module.vpc.private_subnet_ids
-  sg_app_id          = module.vpc.sg_app_id
   # ADR 0004b (X1 S13c): api and worker on their own groups (app_security_groups.tf).
   sg_api_id    = aws_security_group.cis_api.id
   sg_worker_id = aws_security_group.cis_worker.id
@@ -247,14 +248,17 @@ module "ecs" {
   # Wired via module outputs (no hardcoded account-1 ARNs) — the two
   # exceptions are ecs_cluster/task_def <-> step_functions, see locals above.
   # X1 S18 (AA-860): api + worker DATABASE_URL = the cis_app DSN (db_migrator.tf). Was the RDS master
-  # (module.secrets.rds_secret_arn, aa-cis/dev/rds), which DB Migrate keeps until S22. Rollback: put the
-  # master back here, or update-service to the revision recorded before the apply (plan S18).
+  # (aa-cis/dev/rds). AA-1182: the master is RDS-managed now and never an app login; there is no way back to it here.
   secret_rds_arn        = aws_secretsmanager_secret.rds_cis_app.arn
   secret_openai_arn     = var.secret_openai_arn
   secret_admin_arn      = var.secret_admin_arn
   secret_jwt_arn        = var.secret_jwt_arn
   secret_dataforseo_arn = module.secrets.dataforseo_secret_arn
   bronze_bucket_name    = module.s3.bronze_bucket_name
+  # AA-1182: the task role's S3 object grant is the bronze and gold buckets only, plus a read of Booking's supplier
+  # photos; secrets and Bedrock providers keep the module defaults (inventory: docs/implementation-notes/AA-1182.md).
+  gold_bucket_name                 = module.s3.gold_bucket_name
+  booking_supply_media_bucket_name = module.environment.booking_supply_media_bucket
 
   step_functions_arn = local.sfn_pipeline_arn
   # AA-1096 L6: SF_BATCH_THRESHOLD (15) is gone, no app reads it.
@@ -282,6 +286,10 @@ module "ecs" {
   # the ops-mail fallback.
   alerts_topic_arn      = aws_sns_topic.alerts.arn
   alert_bootstrap_email = var.alert_email
+  # AA-1171 (D5): the page topic (alert_severity.tf), managed on the same admin page.
+  page_topic_arn = aws_sns_topic.page.arn
+  # AA-1171 (D7): the management account ID (repo secret MGMT_ACCOUNT_ID, org_access.tf); "" when unset.
+  mgmt_account_id = var.org_management_account_id == null ? "" : var.org_management_account_id
 
   depends_on = [module.vpc, module.alb]
 }
@@ -356,6 +364,14 @@ module "waf" {
     value = random_password.tp_web_site_marker[0].result
   } : null
 
+  # AA-1165 (crm_edge.tf): per-viewer rate rule CloudFrontViewerRateLimit on the CloudFront path (CRM partner, agency,
+  # client), keyed on the header the CRM viewer-request functions write. null while the edge is off.
+  cloudfront_viewer_rate = local.crm_edge_on == 1 ? {
+    viewer_ip_header = local.crm_viewer_ip_header
+    limit            = var.crm_edge_rate_limit
+    count_only       = var.crm_edge_rate_count_only
+  } : null
+
   tags = merge(local.shared_tags, { Component = "edge" }) # AA-828: on the ALB and on the CIS + Booking REST API stages
 
   # S235 Phase 0: CommonRuleSet started in observe mode (whole group COUNT); enforced since
@@ -401,6 +417,10 @@ module "api_gateway" {
   acm_cert_arn_us_east1    = var.acm_certificate_arn
   domain_name              = var.domain_name
   enable_execution_logging = true # AA-272 diagnostic only
+  # S300: per-method detailed metrics off (~9.6 USD/month, grew with every route); API-level metrics stay on.
+  enable_detailed_metrics = false
+  # AA-1185: the default execute-api endpoint is off; clients use api-cis.<zone> (and the second CIS host).
+  disable_execute_api_endpoint = var.api_default_endpoints_disabled
 
   # AA-876 — throttling without the WAF (deferred per S241). Sized from 14 days of execution logs (21/10/2026):
   # busiest second per method — /content 100, other /auth 20, the two login routes 6. Stage default 50/100 per

@@ -1,0 +1,42 @@
+{
+  "_doc": "AA-1265: every store that keeps a copy of tenant data, and the backup ceiling it must respect. Read by tools/terraform/backup_retention_guard.py (static in the Terraform Plan check, live in an audit). The promise is the root DPA clause 11.3 (erased data leaves every backup copy within promise_days); ceiling_days is the longest window a store may be configured with, the difference covers the daily expiry run and S3 lifecycle's asynchronous removal. The windows themselves are Terraform variables of AA-CIS-Infra (no admin settings page for infrastructure yet); the rule is root data standard DM-9.7 and the DM-7.1 rows named below.",
+  "promise_days": 35,
+  "ceiling_days": 30,
+  "rds": {
+    "folder": "modules/rds",
+    "resource": "main",
+    "live_instance": "aa-cis-dev-db"
+  },
+  "snapshot_expiry": {
+    "file": "accounts/aa365/rds_snapshot_expiry.tf",
+    "variables": ["rds_snapshot_expiry_retain_days", "rds_backup_copy_max_age_days"],
+    "lambda": "rds_snapshot_expiry",
+    "ceiling_env": "COPY_MAX_AGE_DAYS"
+  },
+  "db_migrate_workflow": ".github/workflows/db-migrate.yml",
+  "buckets": [
+    {"folder": "modules/s3", "resource": "bronze", "live_prefix": "aa-cis-bronze-", "holds": "tenant uploads (raw-inbox/<tenant>/, brand-identity/<tenant>/), retention archives"},
+    {"folder": "modules/s3", "resource": "silver", "live_prefix": "aa-cis-silver-", "holds": "processed tenant content"},
+    {"folder": "modules/s3", "resource": "gold", "live_prefix": "aa-cis-gold-", "holds": "published content, tenant exports and backups, webhook payloads"},
+    {"folder": "modules/s3", "resource": "acp_bronze", "live_prefix": "aa-cis-acp-bronze-", "holds": "content intake"},
+    {"folder": "modules/s3", "resource": "acp_silver", "live_prefix": "aa-cis-acp-silver-", "holds": "validated content"},
+    {"folder": "modules/s3", "resource": "acp_gold", "live_prefix": "aa-cis-acp-gold-", "holds": "published content, exports"},
+    {"folder": "modules/environment", "resource": "booking_supply_media", "live_prefix": "aa-booking-dev-supply-media-", "holds": "Booking supply media"},
+    {"folder": "modules/environment", "resource": "booking_ops_docs", "live_prefix": "aa-booking-dev-ops-docs-", "holds": "Booking operations documents"},
+    {"folder": "modules/environment", "resource": "crm_documents", "live_prefix": "aa-crm-dev-documents-", "holds": "CRM documents and exports"}
+  ],
+  "log_groups": [
+    {"folder": "modules/rds", "resource": "postgresql", "live_name": "/aws/rds/instance/aa-cis-dev-db/postgresql", "holds": "PostgreSQL errors; DETAIL lines written before log_error_verbosity = terse can carry row values"},
+    {"folder": "modules/ecs", "resource": "ecs", "live_name": "/ecs/aa-cis-dev", "holds": "CIS api and worker logs"},
+    {"folder": "modules/environment", "resource": "booking", "live_name": "/ecs/aa-booking-dev", "holds": "Booking api logs"},
+    {"folder": "modules/environment", "resource": "crm_api", "live_name": "/ecs/aa-crm-dev", "holds": "CRM api and web logs"}
+  ],
+  "exempt": [
+    {"store": "/ecs/aa-cis-dev/exec-sessions", "kind": "log_group", "days": 365, "reason": "Security record of privileged access (S241 D-07). Ops rule: exec scripts print counts and ids only, never rows; a session that printed tenant rows is reported as an incident."},
+    {"store": "/aws/events/aa-crm-dev-kms-decrypt", "kind": "log_group", "days": 365, "reason": "CloudTrail KMS Decrypt events of the CRM keys: key ids and callers, no tenant content."},
+    {"store": "aa-crm-dev-audit-", "kind": "bucket", "days": 2557, "reason": "The CRM audit trail (codes and ids, no traveller names), kept by DPA clause 11.2 as the stated exception."},
+    {"store": "aa-cis-dev-cloudtrail-logs-", "kind": "bucket", "days": 400, "reason": "Management events of the account (who called which API), no tenant content."},
+    {"store": "aa-cis-dev-compliance-evidence-", "kind": "bucket", "days": 366, "reason": "Check results (counts and dates), no tenant content."},
+    {"store": "aa-cis-bronze-*/archive/", "kind": "s3_prefix", "folder": "modules/s3", "resource": "bronze", "prefix": "archive/", "days": null, "reason": "DM-7.3 retention archive (archive-before-delete of the TTL kinds; Booking under archive/booking/), no expiry yet (N4). Holds ledger and job rows: AI cost and usage records, job rows, verdict cache rows, no Agency content (DPA 11.2 keeps cost records without the Agency link). The archives whose rows still carry a tenant id (llm_call_log, tenant_api_usage, job, decision_log) are in the tenant erasure scan (AA-CIS-App services/erasure/inventory.py, DSAR runbook section 4). Rule (root DM-9.7): an export of rows that carry tenant content joins that scan in the same PR as the drop, or carries a lifecycle expiry within the ceiling; otherwise such rows are not exported."}
+  ]
+}

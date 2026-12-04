@@ -137,26 +137,27 @@ class ProbeOwner:
 
 BASELINE = (("relation", ("SELECT",)), ("sequence", ("USAGE",)), ("function", ("EXECUTE",)))
 # AA-850: acp_gold_output, acp_silver_s2, acp_silver_s3, acp_silver_s4 left with CIS 299 (dropped, empty).
-CIS_RUNTIME_SCHEMAS = ("acp_contract", "acp_deliver", "acp_shared", "geo", "gold_aa_internal", "learn", "shared",
-                       "silver_aa_internal")
+CIS_RUNTIME_SCHEMAS = ("acp_contract", "acp_deliver", "acp_shared", "compliance", "geo", "gold_aa_internal", "learn",
+                       "shared", "silver_aa_internal")
 DML = ("DELETE", "INSERT", "SELECT", "UPDATE")
 OWNERS = {
     "cis": ProbeOwner(
-        ("acp_contract", "acp_deliver", "acp_shared", "catalog", "geo", "gold_aa_internal", "learn", "retired",
-         "shared", "silver_aa_internal"),
+        ("acp_contract", "acp_deliver", "acp_shared", "catalog", "compliance", "geo", "gold_aa_internal", "learn",
+         "retired", "shared", "silver_aa_internal"),
         "shared", "cis_owner", "245",
         (("cis_app", "aa-cis/dev/rds-cis-app"), ("aa_app_user", "aa-cis/dev/rds-app-user")),
         frozenset({"catalog_owner"}),
         (RuntimePrivileges("cis_app", CIS_RUNTIME_SCHEMAS, BASELINE,
                            (("tables", DML), ("sequences", ("SELECT", "UPDATE", "USAGE")),
                             ("functions", ("EXECUTE",))),
-                           schemas_from=(("learn", "420"),)),),   # AA-1105: CIS 420 creates schema learn
+                           # AA-1105: CIS 420 creates schema learn; AA-1170: CIS 466 creates schema compliance
+                           schemas_from=(("learn", "420"), ("compliance", "466"))),),
         "244"),
     "booking": ProbeOwner(("booking",), "booking", "bk_owner", "bk-014", (("booking", "booking/dev/database-url"),),
                           runtime_privileges=(RuntimePrivileges(
                               "booking", ("booking",), BASELINE,
                               (("tables", DML), ("sequences", ("SELECT", "USAGE")), ("functions", ("EXECUTE",))),
-                              # AA-1046 (bk-045): the archive of the retired customer money rows, owner-only.
+                              # AA-1046 (bk-076): the archive of the retired customer money rows, owner-only.
                               ("booking.retired_b2c_record",)),)),
     "tripplanner": ProbeOwner(("tripplanner",), "tripplanner", "tp_owner", "tp-013",
                               (("tripplanner", "tripplanner/dev/database-url"),),
@@ -208,6 +209,11 @@ CONSUMER_GRANTS = (
     ("cis_app", ("USAGE", "SELECT"), "booking.v_tenant_erasure_report_v1", "bk-057"),  # AA-1093 erasure saga
     ("tripplanner", ("USAGE", "SELECT"), "catalog.v_tenant_tripplanner_v1", "379"), # AA-1038 R5 /{slug} tenants
     ("tripplanner", ("USAGE", "SELECT"), "catalog.v_tenant_tour_v1", "404"),        # AA-1094 a tenant's own tours
+    ("booking", ("USAGE", "SELECT"), "shared.v_staff_booking_grant", "462"),       # AA-1155 custom role transport
+    ("cis_app", ("USAGE", "SELECT"), "booking.v_staff_role_capability", "bk-062"), # AA-1155 roles matrix page
+    ("tripplanner", ("USAGE", "SELECT"), "booking.v_place_addons", "bk-068"),     # AA-1151 supply.place_addons.v1
+    ("cis_app", ("USAGE", "SELECT"), "booking.v_supply_suppliers", "bk-073"),     # AA-1148 supply.supplier.v1
+    ("cis_app", ("USAGE", "SELECT"), "booking.v_tenant_assortment_v1", "bk-079"), # AA-1189 D2 booking.assortment.v1
 )
 CONSUMER_GRANT_KEYS = tuple(sorted({k for *_, k in CONSUMER_GRANTS if k}))
 # DB Migrate mode=set-password (X1 S12) ends with COMMENT ON ROLE <role> IS '<marker> <UTC time> …': a
@@ -313,6 +319,21 @@ CROSS_APP = (
     ("tripplanner", "learn.learner", ("420",)),
     (CRM_APP, "learn.learner", ("420",) + CRM_APP_LOGIN_KEYS),
     ("aa_app_user", "learn.learner", ("420",)),
+    # AA-1170: the compliance readiness register is CIS only (platform data, admin page); every other app role gets
+    # 42501. Expected once CIS 466 (schema compliance) is registered.
+    ("booking", "compliance.control", ("466",)),
+    ("tripplanner", "compliance.control", ("466",)),
+    (CRM_APP, "compliance.control", ("466",) + CRM_APP_LOGIN_KEYS),
+    ("aa_app_user", "compliance.control", ("466",)),
+    # AA-1155 (root ADR 0006a A14): booking reads the staff directory only through shared.v_staff_booking_grant (USAGE
+    # on schema shared from CIS 462); the directory tables themselves stay closed (42501 before and after 462).
+    ("booking", "shared.admin_users", ()),
+    ("booking", "shared.staff_app_grant", ()),
+    ("booking", "shared.staff_role", ("462",)),
+    # The Booking custom role tables are Booking-only; CIS reads the key-only view booking.v_staff_role_capability.
+    (CIS_APP, "booking.staff_role", ("bk-062",) + CIS_APP_LOGIN_KEYS),
+    # AA-1189 D2: the assortment rule table is Booking-only; CIS reads booking.v_tenant_assortment_v1.
+    (CIS_APP, "booking.partner_assortment_rules", ("bk-079",) + CIS_APP_LOGIN_KEYS),
 )
 
 # AA-1105: the keys of the migrations that create a runtime schema later (owners.yaml schemas_from).

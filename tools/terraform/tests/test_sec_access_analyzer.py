@@ -22,6 +22,8 @@ import sec_alert_check as chk  # noqa: E402
 
 ARCHIVE = (AA365 / "security_access_analyzer_archive.tf").read_text(encoding="utf-8")
 BASELINE = (AA365 / "security_baseline.tf").read_text(encoding="utf-8")
+# AA-1185: the AWS Health rule lives with the account defaults; the live check covers it too.
+ACCOUNT_DEFAULTS = (AA365 / "security_account_defaults.tf").read_text(encoding="utf-8")
 TFVARS = (AA365 / "terraform.tfvars").read_text(encoding="utf-8")
 OIDC_REF = "aws_iam_openid_connect_provider.github_actions.arn"
 # AA-1004 P0: modules/environment (the environment stack, instantiated by accounts/aa365) holds app roles too; there
@@ -76,7 +78,8 @@ class ArchiveRuleTest(unittest.TestCase):
     def test_every_oidc_trust_pins_audience_and_subject(self):
         for name, f, block in oidc_roles():
             with self.subTest(role=name, file=f):
-                self.assertIn('"token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"', block)
+                # terraform fmt pads the "=" when a longer key (job_workflow_ref, AA-1173) is in the same map
+                self.assertRegex(block, r'"token\.actions\.githubusercontent\.com:aud"\s+=\s+"sts\.amazonaws\.com"')
                 m = re.search(r'"token\.actions\.githubusercontent\.com:sub"\s*=\s*(\[.*?\]|.+)', block, re.S)
                 sub = m.group(1)
                 seen, todo = set(), set(re.findall(r"local\.([a-z0-9_]+)", sub))
@@ -131,7 +134,9 @@ class IamChangeRuleTest(unittest.TestCase):
             if suffix.startswith("sso-admin-signin-"):
                 continue  # AA-1022 for_each rules of security_sso_signin.tf: test_aa1022_hardening.py
             with self.subTest(rule=rule):
-                self.assertIn(f'name        = "${{local.sec_prefix}}-{suffix}"', BASELINE)
+                # Any alignment terraform fmt picks (AA-1183 rules align on event_pattern).
+                self.assertRegex(BASELINE + ACCOUNT_DEFAULTS,
+                                 rf'\n  name +\= "\$\{{local\.sec_prefix\}}-{re.escape(suffix)}"\n')
 
 
 if __name__ == "__main__":

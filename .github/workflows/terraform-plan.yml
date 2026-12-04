@@ -38,8 +38,26 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: python3 -B tools/terraform/iam_trust_inventory.py static --summary "$GITHUB_STEP_SUMMARY"
 
+      # S301: no CloudWatch log group is ever "Never expire". Fails when an aws_cloudwatch_log_group of accounts/ or
+      # modules/ has no (or a 0 / invalid / unreadable) retention_in_days, or an aws_lambda_function has no explicit
+      # /aws/lambda/<name> group (Lambda would create one with no retention); cross-folder cases are reviewed in
+      # tools/terraform/log_retention_allow.json. Static, stdlib only, before any credential; the live account is read by
+      # the same tool's --live mode in an audit, not here.
+      - name: Log group retention guard (static)
+        working-directory: ${{ github.workspace }}
+        run: python3 -B tools/terraform/log_retention_guard.py --summary "$GITHUB_STEP_SUMMARY"
+
+      # AA-1265: no copy of tenant data outlives the erasure promise (root DPA 11.3, data standard DM-9.7). Fails when
+      # the RDS automated backups, the snapshot expiry windows, the DB Migrate snapshot tag, the older-version expiry of
+      # a listed bucket or the retention of a listed log group goes above the backup ceiling of
+      # tools/terraform/backup_retention_stores.json. Static, stdlib only, before any credential; the same tool's
+      # --live mode reads the account in an audit or after an apply.
+      - name: Backup retention guard (static)
+        working-directory: ${{ github.workspace }}
+        run: python3 -B tools/terraform/backup_retention_guard.py --summary "$GITHUB_STEP_SUMMARY"
+
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: us-west-1
@@ -64,7 +82,6 @@ jobs:
 
       - name: Terraform Plan
         env:
-          TF_VAR_db_password: ${{ secrets.TF_VAR_DB_PASSWORD }}
           # AA-1004 (accounts/aa365/org_access.tf): the management account and organization IDs of the organization
           # admin role's trust. Secrets, so GitHub masks them in this public log; never repo variables.
           TF_VAR_org_management_account_id: ${{ secrets.MGMT_ACCOUNT_ID }}
@@ -73,6 +90,9 @@ jobs:
           TF_VAR_bedrock_acct_payer_id: ${{ secrets.BEDROCK_ACCT_PAYER_ID }}
           # AA-1110 (accounts/aa365/observability.tf): the second alert recipient's inbox, never committed (public repo).
           TF_VAR_alert_email_secondary: ${{ secrets.ALERT_EMAIL_SECONDARY }}
+          # AA-1110 (accounts/aa365/chat_alerts.tf): the Slack workspace and channel of the chat alert channel, never committed.
+          TF_VAR_chat_alerts_slack_team_id: ${{ secrets.CHAT_ALERTS_SLACK_TEAM_ID }}
+          TF_VAR_chat_alerts_slack_channel_id: ${{ secrets.CHAT_ALERTS_SLACK_CHANNEL_ID }}
         run: terraform plan -lock-timeout=20m -out=tfplan
 
       # S271: tagging standard (root docs/architecture/tagging-standard.md, FIN-03). Fails this required check when a
@@ -88,9 +108,38 @@ jobs:
             exit 1
           fi
           J="$RUNNER_TEMP/tfplan.json"
-          trap 'rm -f "$J" tfplan' EXIT
+          trap 'rm -f "$J"' EXIT
           terraform-bin show -json tfplan > "$J"
           python3 -B "$GITHUB_WORKSPACE/tools/terraform/tag_guard.py" "$J" --summary "$GITHUB_STEP_SUMMARY"
+
+      # AA-1374 (S304): IAM counts all inline policies of a role against ONE 10,240-character limit and each customer
+      # managed policy against 6,144 (white space not counted); a plan does not, so an over-size policy failed only at
+      # apply (S303, PutRolePolicy LimitExceeded on the CIS task role). Fails this required check when the inline total
+      # or a customer managed policy of the CIS ECS task / execution roles passes 90 % of its limit, or a role has more
+      # than 10 attached policies; the other ECS task / execution roles get a warning. Prints policy names and sizes
+      # only. Same plan JSON handling as the tag guard; the plan file stays for the next step.
+      - name: IAM role policy size guard
+        if: ${{ !cancelled() }}
+        run: |
+          umask 077
+          J="$RUNNER_TEMP/tfplan-size.json"
+          trap 'rm -f "$J"' EXIT
+          terraform-bin show -json tfplan > "$J"
+          python3 -B "$GITHUB_WORKSPACE/tools/terraform/iam_role_policies.py" size "$J" --summary "$GITHUB_STEP_SUMMARY"
+
+      # AA-1185 (S295 Well-Architected review, free): IAM Access Analyzer ValidatePolicy on every IAM policy document the
+      # plan creates or changes (identity policies, trust policies, bucket / topic / key / secret policies). ERROR and
+      # SECURITY_WARNING fail this required check unless tools/terraform/iam_policy_validate_allow.json lists them with a
+      # reason. Same plan JSON handling as the tag guard (RUNNER_TEMP, never printed, deleted after); the tool prints
+      # addresses and masked finding text only. Runs even when the tag guard failed, and deletes the saved plan last.
+      - name: IAM policy validation
+        if: ${{ !cancelled() }}
+        run: |
+          umask 077
+          J="$RUNNER_TEMP/tfplan-iam.json"
+          trap 'rm -f "$J" tfplan' EXIT
+          terraform-bin show -json tfplan > "$J"
+          python3 -B "$GITHUB_WORKSPACE/tools/terraform/iam_policy_validate.py" "$J" --summary "$GITHUB_STEP_SUMMARY"
 
   # AA-1004: the management account root (accounts/management/README.md §11). Runs only when the PR touches that
   # root, this workflow or the report tool. Not a required check (the ruleset names "Terraform Plan (dev)" only).
@@ -178,7 +227,7 @@ jobs:
 
       - name: Configure AWS credentials (OIDC, management plan role)
         if: steps.wiring.outputs.ok == 'true'
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::${{ secrets.MGMT_ACCOUNT_ID }}:role/aa-terraform-plan
           aws-region: us-west-1

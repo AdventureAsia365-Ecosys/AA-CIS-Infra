@@ -96,9 +96,11 @@ migration in its owner repo, not a script.
 Exit codes of the task: 0 ok · 2 sha256 mismatch · 7 busy · 8 not the master · 10 bad path or shape ·
 13 the script raised or returned non-zero.
 
-**After X1 S22** the task's `DATABASE_URL` becomes `db_migrator`; run-script (like set-password) then
-needs the runner to open its own master connection from `aa-cis/dev/rds` (plan S22 runner change). Until
-that change lands both modes exit 8 under the `db_migrator` login.
+**After X1 S22** the task's `DATABASE_URL` is `db_migrator`'s; run-script (like set-password) opens its own master
+connection in the task: since AA-1182 from the RDS-managed master secret of `aa-cis-dev-db`, with the old DSN secret
+`aa-cis/dev/rds` as the fallback until it is deleted. A script that needs the master credentials itself (a restore
+drill connecting to a PITR copy, `s249_drill_*.py`) reads the managed secret the same way; a PITR copy keeps the master
+password of its restore time.
 
 `x1_connection_snapshot.py` (X1 S15, AA-860, read-only): one snapshot of client sessions per role /
 `application_name` / state, each login role's `rolconnlimit` and `max_connections`, for the `cis_app` limit
@@ -113,13 +115,17 @@ compares them once `db/migrations/cis/245_x1_cis_owner.sql` is copied) and every
 refuse (`SCRIPT refuse …`, a third owner, a SECURITY DEFINER routine, the FORCE set, default ACL rows, rl-002's shape),
 ending with `SCRIPT summary move=<n> refuse=<n> ok=<t|f>`. Compare its `move` lines with the 245 apply's NOTICE lines.
 
-`dm65_consent_capture.py` (DM-6.5, AA-886, read-only): the consent capture check. Per app and source, how many
-customers have `contact_consent` true/false and a `contact_consent_at` (`SCRIPT coverage`), rows whose value and time
-disagree (`SCRIPT integrity`), whether each `tripplanner.customers` row reached the Booking master with the same value,
-time and `source = 'tripplanner_lead'` (`SCRIPT chain`), and the trail of a live test inquiry sent with an
-`aa886-consent-test…@example.com` address through `tripplanner.customers` → `booking.inbox_events` → `booking.customers`
-(`SCRIPT test_inquiry`). Prints ids, booleans, timestamps and counts only; e-mail is a filter, never printed. The query
-text and its run steps live in the root repo, `docs/legal/consent-capture-query.md`; keep the two identical.
+`dm65_consent_capture.py` (DM-6.5, AA-886, read-only): the consent capture check on `tripplanner.customers` and its
+Booking hand-off. How many TripPlanner customers have `contact_consent` true/false and a `contact_consent_at`
+(`SCRIPT coverage`), rows whose value and time disagree (`SCRIPT integrity`), whether each `inquiry.submitted` row in
+`booking.inbox_events` carries the same consent value and time as the TripPlanner record it came from, with
+`source = 'tripplanner'` (`SCRIPT chain`; redacted rows included and counted in `handoffs_redacted`, since DM-6.6
+redaction keeps `customer_id`, `consent` and `consent_at`), and the trail of a live test inquiry sent with an
+`aa886-consent-test…@example.com` address through `tripplanner.customers` → `booking.inbox_events`
+(`SCRIPT test_inquiry`; unredacted rows only, it matches on the e-mail that redaction nulls). Booking keeps no traveller consent of its own since the B2C retirement (AA-1046); its customer
+master was dropped by bk-076 (AA-1061, Dev 2026-11-29) without an archive. Prints ids, booleans, timestamps and counts
+only; e-mail is a filter, never printed. The query text and its run steps live in the root repo,
+`docs/legal/consent-capture-query.md`; keep the two identical.
 
 `session_info.py` is a read-only smoke test (prints `session_user`, database, server version and the
 session settings): use it to check the mode after a change to the runner or the migrator task definition.
@@ -225,8 +231,9 @@ tests.
 `aa973_b2b_seed.py` (AA-973, S248, Dev only; merged `READ_ONLY = True` = DRY RUN): synthetic supply for the
 booking.b2b.v1 live check — two inactive seed staff rows (contract maker / checker), a `SYNTHETIC S248` supplier,
 hotel, room type and activity service, a USD contract (draft by the maker, published by the checker) with one rate per
-item, the commercial row of one catalog tour with no plan yet (first `catalog.v_tour` row by `source_id`), its day-1
-components and two 2-seat departures. Writes as `bk_owner` in one transaction; reads `catalog.v_tour` as `booking`, else
+item, the commercial row of one catalog tour with no plan yet (first `catalog.v_tour` row by `source_id`), its
+components (the room type on every night of the tour and the service on day 1, so the Booking can-operate check of a
+tailor-made B2B quote passes, AA-1196) and two 2-seat departures. Writes as `bk_owner` in one transaction; reads `catalog.v_tour` as `booking`, else
 `tripplanner`. Idempotent (`SCRIPT summary steps=0` on a re-run). Reports whether the synthetic partner (tenant
 `…c972`), an approved `b2b` rule and the B2B settings are in place (`SCRIPT readiness`, `SCRIPT verdict ready=…`) and
 prints the ids the live check needs (`SCRIPT verify …`). Apply = one-line PR `READ_ONLY = False`; cleanup = one-line PR
@@ -258,17 +265,6 @@ prints the expected from price (`SCRIPT expect … rrp=235.00` with the default 
 serves now (`SCRIPT verify what=from_price_now …`), so a later DRY RUN shows the result. Apply = one-line PR
 `READ_ONLY = False`; cleanup = one-line PR `ACTION = "cleanup"` (components removed, contract expired, supply
 inactive; the rule stays, rules are append-only). Notes: `docs/implementation-notes/AA-1029.md`.
-
-`aa682_s1_live_check.py` (AA-682 S1, S252, Dev only; merged `MODE = "dry_run"`): the supplier-bookings live check
-(Booking bk-026; the agent's Dev staff sessions are read-only, so the writes are SQL as `bk_owner`). One transaction: a
-`SYNTHETIC S252 AA-682` supplier (room type + service), a synthetic customer (`…@example.invalid`), a B2C trip case at
-`confirmed` with an approved V1 of two supply items, two supplier bookings generated → requested (the case moves to
-`supplier_confirming` as the system) → confirmed; savepoint checks that the database refuses an illegal edge, a second
-live booking of one item, B2C `pre_departure` and a money status; `SCRIPT verify what=b2c … supply=booked`. With a
-confirmed hold of the AA-973 seed partner whose line is still `on_request`, it also links, requests and confirms a
-supplier booking for it and accepts the line (`line.confirmed` in `booking.outbox`); else `SCRIPT skip what=b2b`.
-`dry_run` rolls everything back after the checks; apply = one-line PR `MODE = "apply"` (commits only when the verdict is
-ok; idempotent per UTC day). Refuses without bk-026. Notes: AA-Booking `docs/implementation-notes/AA-682.md`.
 
 `aa991_freshness_probe.py` (AA-991, S251, read-only): the downstream freshness probe. Inside one read-only snapshot
 it switches to `cis_app` and counts, per layer, the links that did not follow a tour's atoms (`SCRIPT metric name=…
@@ -328,6 +324,12 @@ lines (component ids only) as the undo. Idempotent.
 
 `aa990_reader_checks.py` also prints `pins_chain` / `tp_pins_served_chain`: the same pin checks resolved the
 TripPlanner way (chain over both sources); compare them with the one-hop `pins` / `tp_pins_served` baseline.
+
+`aa838_s291_savepoint_counts.py` (AA-838, S291 script added in S299 for ops calendar line OC-072; read-only,
+`READ_ONLY = True`): two `pg_stat_statements` snapshots 120 s apart, per role the savepoint statement entries split into
+asyncpg counter names and the depth names of the S296 savepoint PRs (`crm_sp_`, `bk_sp_`, `cis_sp_`), the new
+asyncpg-named entries per minute (must be 0 per role) and the eviction rate. Prints `COUNTS ` lines: counters only,
+never statement text or row values; never resets the statistics. Delete it once OC-072 is closed.
 
 `aa838_capacity_probe.py` (AA-838, S255, monthly C8 capacity review; read-only, `READ_ONLY = True`): database size and
 cache hit, size per schema, top tables (heap / index / toast, estimated rows, dead tuples), unused indexes, ledger row
@@ -433,3 +435,16 @@ TripPlanner tenant tables and their visible totals, the linked and unlinked cust
 `SCRIPT BK …` (the free-text census of the agency's Booking rows, the partner's erased name and status, name hits, the
 erasure log), `SCRIPT VERDICT …` for TripPlanner (INCONCLUSIVE when no session row is visible) and Booking, then
 `SCRIPT CRM …` as information only (the CRM erasure stage is not built). Counts, modes and statuses only.
+
+`aa1186_redteam_ai_toggle.py` (AA-1186, S298, Dev only; WRITE, `ACTION = "on"` as merged): switches
+`crm.tenant_settings.ai_enabled` for ONE synthetic CRM agency, the seed key `harbour-lights` (tenant id = the AA-Partner
+seeder's UUIDv5 of the key, `app/seed/catalogue.py`), so the CRM half of the AA-1186 red-team
+(AA-Partner `api/scripts/aa1166_redteam_crm.py`) is not refused `ai_disabled`. Writes as `crm_owner` (`SET LOCAL ROLE`,
+`app.tenant_id` = that id, FORCE RLS) in one transaction. Refuses unless the master may switch to `crm_owner`, exactly
+one `crm.tenant` row has the id and it is `is_synthetic`, not `is_pilot`, untrashed and `active`, and exactly one
+untrashed settings row exists (never inserted here). Already at the target: nothing written (`SCRIPT summary … "writes":
+0`). Else an `UPDATE` guarded on the current value that must report `UPDATE 1`, one `crm.audit_event` row (aa_ops,
+`script:db-migrate-aa1186`, fields `{ai_enabled}`, reason `redteam_ai_on|off`) and a re-read. Budget and every other
+setting stay as they are. Prints the tenant id and booleans only. After the run: a one-line PR `ACTION = "off"` and
+dispatch again. Tests: `db/tests/test_aa1186_redteam_ai_toggle.py` (fake connection) and `…_pg.py` (local PostgreSQL,
+FORCE RLS and the PII guard).

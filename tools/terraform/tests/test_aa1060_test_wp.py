@@ -170,7 +170,9 @@ def test_alb_blocks_sign_in_paths_above_the_forward_rule():
     assert 'type = "fixed-response"' in block and 'status_code  = "403"' in block
     assert "values = [local.test_wp_host]" in block and "values = local.test_wp_blocked_paths" in block
     paths = re.findall(r'"([^"]+)"', EDGE[EDGE.index("test_wp_blocked_paths") :].split("]")[0])
-    assert set(paths) == {"/wp-login.php", "/wp-admin", "/wp-admin/*", "/xmlrpc.php"}
+    # AA-1185 (SA-28): every value is a prefix pattern; an exact "/xmlrpc.php" let "/xmlrpc.php/" reach PHP.
+    assert set(paths) == {"/wp-login.php*", "/wp-admin*", "/xmlrpc.php*"}
+    assert all(p.endswith("*") for p in paths)
     assert len(paths) <= 4, "an ALB rule takes at most 5 condition values (1 host + 4 paths)"
 
     fwd = _code(_resource(RULES, "aws_lb_listener_rule", "test_wp"))
@@ -257,6 +259,81 @@ def test_script_hardening():
     assert 'got="$("${algo}sum" "$dest.part" | cut -d\' \' -f1)"' in SCRIPT
     assert 'fetch "$TEST_WP_SQLITE_PLUGIN_URL" "$plugin_zip" sha256 "$TEST_WP_SQLITE_PLUGIN_SHA256"' in SCRIPT
     assert 'fetch "$TEST_WP_CLI_URL" "$TOOLS_DIR/wp-cli.phar" sha512 "$TEST_WP_CLI_SHA512"' in SCRIPT
+
+
+def test_script_hardening_aa1185():
+    """S295 audit SA-28: no XML-RPC methods or pingback header, no anonymous user list, headers on every answer."""
+    for needle in (
+        "add_filter( 'xmlrpc_methods', '__return_empty_array' );",
+        "unset( $headers['X-Pingback'] );",
+        "'rest_endpoints'",
+        "if ( ! is_user_logged_in() ) {",
+        "unset( $endpoints['/wp/v2/users'], $endpoints['/wp/v2/users/(?P<id>[\\\\d]+)'] );",
+        "isset( $_GET['author'] ) && ! is_user_logged_in()",
+        'rm -f "$WP_DIR/readme.html"',
+        "TraceEnable Off",
+        'Header always set X-Content-Type-Options "nosniff"',
+        'Header always set X-Frame-Options "DENY"',
+        'Header always set Strict-Transport-Security',
+        "a2enmod -q headers",
+    ):
+        assert needle in SCRIPT, needle
+    # /wp/v2/users/me (the CIS connection test, signed in) must stay reachable: nothing removes it.
+    assert "users/me'" not in SCRIPT.split("'rest_endpoints'")[1].split("add_action")[0]
+    # The headers conf is written before apache starts, and mod_headers is enabled in the foreground part.
+    fg = SCRIPT[SCRIPT.index("# ---- 1. Foreground") :]
+    assert fg.index("a2enmod -q headers") < fg.index("exec docker-entrypoint.sh apache2-foreground")
+
+
+_WINDOW_LINE = re.compile(r"^# Test window: opened (\d{4}-\d{2}-\d{2}), closes by (\d{4}-\d{2}-\d{2})\b", re.M)
+# The longest test window the runbook allows (open and close "the same day", one spare day for a slipped close).
+_WINDOW_MAX_DAYS = 2
+
+
+def _switch(tfvars: str, name: str) -> bool:
+    m = re.search(rf"^{name}\s*=\s*(true|false)\s*$", tfvars, re.M)
+    assert m, f"{name} missing from terraform.tfvars"
+    return m.group(1) == "true"
+
+
+def _trivyignore_entries() -> list[str]:
+    ignore = (ROOT / ".trivyignore").read_text(encoding="utf-8")
+    return [ln.strip() for ln in ignore.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+
+
+def test_site_is_off_by_default_outside_test_windows_aa1185():
+    """Tech lead decision Q10 (S295): both switches false in the live tfvars outside a test window. S304: a window
+    (runbook docs/runbooks/test-wp-window.md) turns them on only with a dated "Test window" line above them, at most
+    _WINDOW_MAX_DAYS long, and every .trivyignore entry (the window's image exception) expires by its close date. The
+    closing PR sets both back to false and removes the line and the entries."""
+    from datetime import date
+
+    tfvars = (AA365 / "terraform.tfvars").read_text(encoding="utf-8")
+    enabled, attached = _switch(tfvars, "test_wp_enabled"), _switch(tfvars, "test_wp_service_attached")
+    assert (ROOT / "docs" / "runbooks" / "test-wp-window.md").is_file()
+    windows = _WINDOW_LINE.findall(tfvars)
+    entries = _trivyignore_entries()
+    if not enabled:
+        assert not attached
+        # Off: no window line and no image exception rides on the test site (S296: the libzstd1 entry left with the
+        # root register row once the container stopped).
+        assert not windows, windows
+        assert not [e for e in entries if e.startswith("CVE-2026-124851")], entries
+        return
+    assert len(windows) == 1, "a test window needs exactly one '# Test window: opened <date>, closes by <date>' line"
+    opened, closes = (date.fromisoformat(d) for d in windows[0])
+    assert 0 <= (closes - opened).days <= _WINDOW_MAX_DAYS, windows[0]
+    for entry in entries:
+        m = re.search(r"\bexp:(\d{4}-\d{2}-\d{2})\b", entry)
+        assert m, f".trivyignore entry without an expiry: {entry}"
+        assert date.fromisoformat(m.group(1)) <= closes, f"{entry} outlives the test window (closes by {closes})"
+
+
+def test_window_line_parser_aa1185():
+    """The window line the test above reads: exact wording, ISO dates."""
+    ok = "# Test window: opened 2026-12-04, closes by 2026-12-05 (why)\n"
+    assert _WINDOW_LINE.findall(ok) == [("2026-12-04", "2026-12-05")]
+    assert not _WINDOW_LINE.findall("# test window opened 2026-12-04\n")
 
 
 def test_script_never_puts_the_application_password_in_the_log_or_on_a_curl_command_line():

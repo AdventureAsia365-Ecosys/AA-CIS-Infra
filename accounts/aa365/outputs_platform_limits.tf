@@ -32,6 +32,8 @@ output "platform_limits" {
       tripplanner_web_rate_limit_per_5min        = var.tripplanner_web_rate_limit
       tripplanner_web_model_rate_limit_per_5min  = var.tripplanner_web_model_rate_limit
       tripplanner_web_challenge_immunity_s       = var.tripplanner_web_challenge_immunity_s
+      crm_edge_rate_limit_per_5min_per_viewer    = var.crm_edge_rate_limit
+      crm_edge_rate_count_only                   = var.crm_edge_rate_count_only
       geo_allowed_countries                      = module.waf.geo_allowed_countries
       common_rules_count_only                    = var.waf_common_rules_count_only
       protects_rest_api_stages                   = var.waf_protect_rest_api_stages
@@ -70,10 +72,18 @@ output "platform_limits" {
       rds_cpu_percent_above           = aws_cloudwatch_metric_alarm.rds_cpu_high.threshold
       rds_connections_above           = aws_cloudwatch_metric_alarm.rds_connections_high.threshold
       rds_free_storage_bytes_below    = aws_cloudwatch_metric_alarm.rds_free_storage_low.threshold
+      rds_freeable_memory_bytes_below = aws_cloudwatch_metric_alarm.rds_freeable_memory_low.threshold
       crm_slo_5xx_percent             = var.crm_slo.five_xx_percent
       crm_slo_min_requests_per_window = var.crm_slo.min_requests
       crm_slo_p95_latency_s           = var.crm_slo.p95_latency_s
       crm_slo_breaching_of_periods    = "${var.crm_slo.alarm_breaching} of ${var.crm_slo.alarm_periods}"
+      # AA-1171: the coverage alarms of the S287 inventory and the alert-path watchdog (alert_severity.tf).
+      api_5xx_percent                 = var.api_5xx_rate.five_xx_percent
+      api_5xx_min_requests_per_window = var.api_5xx_rate.min_requests
+      api_5xx_breaching_of_periods    = "${var.api_5xx_rate.alarm_breaching} of ${var.api_5xx_rate.alarm_periods}"
+      alerts_delivery_failed_at_least = var.alerts_delivery_failed_threshold
+      cis_worker_silent_seconds       = var.cis_worker_liveness.period_s * var.cis_worker_liveness.periods
+      booking_worker_silent_seconds   = var.booking_worker_liveness.period_s * var.booking_worker_liveness.periods
     }
   }
 }

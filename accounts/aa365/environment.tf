@@ -74,25 +74,36 @@ module "environment" {
   ecs_cluster_name               = module.ecs.cluster_name
   ecs_exec_session_log_group_arn = module.ecs.exec_session_log_group_arn
   cis_task_role_arn              = module.ecs.task_role_arn
-  vpc_link_id                    = module.alb.vpc_link_id
-  nlb_dns_name                   = module.alb.nlb_dns_name
-  bronze_bucket_arn              = module.s3.bronze_bucket_arn
-  gold_bucket_arn                = module.s3.gold_bucket_arn
-  gold_bucket_name               = module.s3.gold_bucket_name
-  booking_listener_rule_gate     = aws_lb_listener_rule.booking.arn
-  booking_security_group_id      = aws_security_group.booking_api.id
-  ses_from_address               = var.ses_from_address
-  ses_configuration_set_name     = aws_sesv2_configuration_set.stream["transactional"].configuration_set_name
-  m2m_pool_endpoint              = aws_cognito_user_pool.m2m.endpoint
-  m2m_crm_client_id              = aws_cognito_user_pool_client.m2m_crm.id
-  alerts_topic_arn               = aws_sns_topic.alerts.arn
+  # AA-1182: the writers of the TripPlanner Lambda artifacts bucket besides the app deploy role. Built from the role names
+  # (cicd_split.tf, admin_role.tf), not their resources, so the bucket policy does not wait on the CI roles.
+  lambda_artifacts_writer_role_arns = [
+    "arn:aws:iam::${var.account_id}:role/${local.tf_apply_role_name}",
+    "arn:aws:iam::${var.account_id}:role/${var.identity_breakglass_admin_role_name}",
+  ]
+  vpc_link_id                = module.alb.vpc_link_id
+  nlb_dns_name               = module.alb.nlb_dns_name
+  bronze_bucket_arn          = module.s3.bronze_bucket_arn
+  gold_bucket_arn            = module.s3.gold_bucket_arn
+  gold_bucket_name           = module.s3.gold_bucket_name
+  booking_listener_rule_gate = aws_lb_listener_rule.booking.arn
+  booking_security_group_id  = aws_security_group.booking_api.id
+  ses_from_address           = var.ses_from_address
+  ses_configuration_set_name = aws_sesv2_configuration_set.stream["transactional"].configuration_set_name
+  m2m_pool_endpoint          = aws_cognito_user_pool.m2m.endpoint
+  m2m_crm_client_id          = aws_cognito_user_pool_client.m2m_crm.id
+  alerts_topic_arn           = aws_sns_topic.alerts.arn
 
   # Slice 2 (CRM) platform inputs: generic shared objects, the CRM security groups, the CRM edge (crm_edge.tf,
   # crm_agency_edge.tf, crm_client_edge.tf, alb_rules.tf) and the identity pools / clients the CRM tasks read.
   alb_arn_suffix                = module.alb.alb_arn_suffix
   dns_zone_name                 = var.dns_zone_name
+  execute_api_endpoint_disabled = var.api_default_endpoints_disabled && var.custom_domains_enabled # AA-1185
   ecosys_tags                   = local.ecosys_tags
   runbook_suffix                = local.runbook_suffix
+  page_topic_arn                = aws_sns_topic.page.arn      # AA-1171 (D5)
+  alert_tags                    = local.alert_tags            # AA-1171 severity tag sets
+  api_5xx_rate                  = var.api_5xx_rate            # AA-1171: Booking API 5xx rate alarm
+  booking_worker_liveness       = var.booking_worker_liveness # AA-1171: Booking worker liveness alarm
   m2m_crm_client_secret_arn     = aws_secretsmanager_secret.m2m_crm_client.arn
   crm_api_security_group_id     = aws_security_group.crm_api.id
   crm_web_security_group_id     = aws_security_group.crm_web.id
@@ -147,6 +158,7 @@ module "environment" {
   crm_partner_signin_enabled   = var.crm_partner_signin_enabled
   crm_web_client_hosts         = var.crm_web_client_hosts
   crm_web_sentry_enabled       = var.crm_web_sentry_enabled
+  crm_web_mapbox_enabled       = var.crm_web_mapbox_enabled
   crm_audit_compliance_enabled = var.crm_audit_compliance_enabled
   crm_ingest_subdomain         = var.crm_ingest_subdomain
   crm_mail_oauth_enabled       = var.crm_mail_oauth_enabled

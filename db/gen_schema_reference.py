@@ -98,8 +98,20 @@ PII_ALLOWLIST = {
                            "the notification id)",
     "booking.v_supply_hotels.name": "a hotel (business) name (bk-023 contract view of hotels.name)",
     "booking.v_supply_hotels.address": "a hotel (business) address (bk-023 contract view of hotels.address)",
+    "booking.staff_role.label": "a custom staff role name (bk-062), not a person",
+    "booking.v_staff_role_capability.label": "a custom staff role name (bk-062 view of staff_role.label), not a person",
+    "booking.supplier_profile_option.label_en": "the English name of a supplier profile choice (bk-067)",
+    "booking.supplier_profile_option.label_vi": "the Vietnamese name of a supplier profile choice (bk-067)",
     "booking.v_supply_services.working_title": "internal working title of a supplier service (bk-023 contract view "
                                                "of services.title), no customer data",
+    "booking.v_supply_suppliers.company_name": "a supplier company name (bk-073 contract view of "
+                                               "suppliers.company_name); no contact person",
+    "booking.supplier_contract_seasons.name": "a season name of a supplier contract (bk-069, e.g. Low, Peak), "
+                                              "supply data, no customer data",
+    "booking.rate_sheet_imports.file_name": "the uploaded rate-sheet file name of a DMC contract import (bk-069), "
+                                            "supply data, no customer data",
+    "booking.v_place_addons.title": "AA's name of an add-on service (bk-070 contract view of services.title), no "
+                                    "customer data",
     "tripplanner.narration_cache.itinerary_hash": "hash of a catalog itinerary (cache key), no identity",
     "tripplanner.job.payload": "job payloads carry flags and counts only (DM-6.3; tp-021, the retention kind's "
                                "trigger / dry_run / max_rows)",

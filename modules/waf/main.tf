@@ -1,8 +1,8 @@
 # =============================================================================
 # AA-59 — WAF Module
 # Rules: AWSManagedRulesCommonRuleSet + the TripPlanner web rules + VpcLinkInternalAllow + CloudFrontOriginAllow +
-# RateLimit + GeoBlock (+ StaffWebRateLimit). AA-1092: RateLimit scopes out our own egress, GeoBlock the API hosts. Order: local.rule_priorities (S235 order; CloudFrontOriginAllow inserted
-# by AA-931; the three TripPlanner web rules by AA-1038, S272)
+# RateLimit + GeoBlock (+ StaffWebRateLimit) (+ CloudFrontViewerRateLimit, AA-1165). AA-1092: RateLimit scopes out our own egress, GeoBlock the API hosts. Order: local.rule_priorities (S235 order; CloudFrontOriginAllow inserted
+# by AA-931; the three TripPlanner web rules by AA-1038, S272; CloudFrontViewerRateLimit by AA-1165, S287)
 # Imported from existing manually-created WAF: aa-cis-dev-waf
 # Country list matches AWS state at import time; priority order changed in S235 (see below).
 # =============================================================================
@@ -35,6 +35,13 @@ locals {
   rate_exempt_on   = length(var.rate_limit_exempt_cidrs) > 0
   geo_exempt_regex = length(var.geo_exempt_hosts) > 0 ? "^(${join("|", [for h in var.geo_exempt_hosts : replace(lower(h), ".", "\\.")])})(:443)?$" : null
 
+  # AA-1165: the per-viewer rate rule of the CloudFront path (CRM partner, agency and client hosts). It scopes out the
+  # TripPlanner traffic (already limited by rules 2-4) and our own NAT egress whenever either exists; with neither, the
+  # scope is the origin secret alone (an AND needs two statements).
+  cfv              = var.cloudfront_viewer_rate
+  cfv_on           = var.cloudfront_viewer_rate != null && nonsensitive(var.origin_verify_header != null)
+  cfv_scoped_apart = local.tp_on || local.rate_exempt_on
+
   tp_planner_path_regex = "/plan/|/plan$"
   tp_protected_path_regex = local.tp_on ? join("|", [
     for p in local.tp.protected_paths : replace(p, "/([.^$*+?()\\[\\]{}|\\\\])/", "\\$1")
@@ -45,29 +52,97 @@ locals {
   #   2-4 TripPlanner web (AA-1038): after the content rules, BEFORE both allow rules. CloudFrontOriginAllow would end
   #       the evaluation for every CloudFront request, and VpcLinkInternalAllow would if VPC-origin traffic were ever
   #       NATed to a VPC address (AA-931 notes: the spike allowed for both cases).
-  #   5-9 the S235 / AA-931 / AA-911 rules in their old relative order (were 2-6 before AA-1038).
+  #   5   CloudFrontViewerRateLimit (AA-1165): per viewer on the CloudFront path, before both allow rules for the same
+  #       reason as 2-4 (CloudFrontOriginAllow ends the evaluation of every CloudFront request).
+  #   6-10 the S235 / AA-931 / AA-911 rules in their old relative order (were 2-6 before AA-1038, 5-9 before AA-1165).
   # AA-1111 (S284, ZAP baseline triage): every block this ACL answers itself (403 / 429) carries the security headers
   # the apps send, so a refused request is not a response without HSTS, nosniff or a CSP (ZAP counted the WAF 403s of
   # the staff hosts and the API stages as the apps' own). Same HSTS value as the apps (two years, sub-domains, no
   # preload); the body is empty or the JSON rate_limited body, so the CSP refuses everything. Free (custom responses
-  # carry no WAF fee).
+  # carry no WAF fee). AA-1222: the HTML 429 of CloudFrontViewerRateLimit takes the same names with a CSP that allows
+  # its one inline style by hash (local.cfv_page_response_headers).
+  # AA-1111 (S294, ZAP re-run): the managed CommonRuleSet blocks answer the same response (local.common_rule_set_rules
+  # below), so a request without a User-Agent (NoUserAgent_HEADER, ZAP's first requests) no longer gets the ALB's bare
+  # 403. Four headers, not the apps' six: AWS WAF allows 100 custom response headers per web ACL (default quota) and
+  # this ACL answers up to 25 custom responses (19 managed sub-rules + 6 rules), var.custom_response_header_quota.
+  # The CSP's frame-ancestors 'none' does the job of X-Frame-Options (every current browser, and ZAP's anti-clickjacking
+  # rule accepts it); Referrer-Policy is moot on a text/plain body with no link. Permissions-Policy = the apps' value.
   security_response_headers = {
     "Strict-Transport-Security" = "max-age=63072000; includeSubDomains"
     "X-Content-Type-Options"    = "nosniff"
-    "X-Frame-Options"           = "DENY"
-    "Content-Security-Policy"   = "frame-ancestors 'none'; default-src 'none'"
+    "Content-Security-Policy"   = "default-src 'none'; frame-ancestors 'none'"
+    "Permissions-Policy"        = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
   }
+
+  # AA-1111 (S294): the sub-rules of AWSManagedRulesCommonRuleSet as AWS documents them (developer guide, "Baseline rule
+  # groups", Core rule set) and as describe-managed-rule-group lists them for the default version (Version_1.23, read
+  # 25/11/2026): 22 rules, all with the action Block. Each one gets a rule_action_override: COUNT for the
+  # names in var.managed_rule_count_overrides (as before), else BLOCK with the custom response, which is the rule's
+  # own action with our answer, so no match and no count/block decision changes. A name in
+  # var.managed_rule_count_overrides that AWS adds later is appended (COUNT). A sub-rule AWS adds later and that is not
+  # listed here still blocks, with the plain ALB 403 (tools/terraform/tests/test_aa1111_security_headers.py pins the
+  # list; refresh it from aws wafv2 describe-managed-rule-group when AWS publishes a new version).
+  common_rule_set_rules = [
+    "NoUserAgent_HEADER",
+    "UserAgent_BadBots_HEADER",
+    "SizeRestrictions_QUERYSTRING",
+    "SizeRestrictions_Cookie_HEADER",
+    "SizeRestrictions_BODY",
+    "SizeRestrictions_URIPATH",
+    "EC2MetaDataSSRF_BODY",
+    "EC2MetaDataSSRF_COOKIE",
+    "EC2MetaDataSSRF_URIPATH",
+    "EC2MetaDataSSRF_QUERYARGUMENTS",
+    "GenericLFI_QUERYARGUMENTS",
+    "GenericLFI_URIPATH",
+    "GenericLFI_BODY",
+    "RestrictedExtensions_URIPATH",
+    "RestrictedExtensions_QUERYARGUMENTS",
+    "GenericRFI_QUERYARGUMENTS",
+    "GenericRFI_BODY",
+    "GenericRFI_URIPATH",
+    "CrossSiteScripting_COOKIE",
+    "CrossSiteScripting_QUERYARGUMENTS",
+    "CrossSiteScripting_BODY",
+    "CrossSiteScripting_URIPATH",
+  ]
+  common_rule_set_overrides = distinct(concat(local.common_rule_set_rules, var.managed_rule_count_overrides))
+  common_rule_set_blocks    = [for r in local.common_rule_set_overrides : r if !contains(var.managed_rule_count_overrides, r)]
+
+  # AA-1222 (S300 UI audit P0-12): CloudFrontViewerRateLimit answers a short HTML page instead of the bare JSON line,
+  # so a person whose office network meets the limit reads what happened and when it clears (the page reloads itself
+  # after a minute). One response for every request the rule refuses: the BFF and the client pages read the status
+  # (429) and never the WAF body (they parse it with .catch), and a second, JSON-only response would put the ACL over
+  # the 100-header quota (25 responses x 4 headers today). The style is inline and allowed by its hash only; the same
+  # four header names as security_response_headers, so the header count does not change.
+  cfv_page_style = trimspace(file("${path.module}/rate_limited_page.css"))
+  cfv_page_html  = templatefile("${path.module}/rate_limited_page.html.tftpl", { style = local.cfv_page_style })
+  cfv_page_response_headers = merge(local.security_response_headers, {
+    "Content-Security-Policy" = "default-src 'none'; style-src 'sha256-${base64sha256(local.cfv_page_style)}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  })
+
+  # Every custom response this ACL can answer, for the quota precondition on the web ACL: the managed blocks, the two
+  # TripPlanner 429s, CloudFrontViewerRateLimit when it blocks, RateLimit1000, GeoBlockNonAllowed, StaffWebRateLimit.
+  custom_response_count = (
+    length(local.common_rule_set_blocks)
+    + (local.tp_on ? 2 : 0)
+    + (local.cfv_on && !try(local.cfv.count_only, true) ? 1 : 0)
+    + 2
+    + (local.staff_host_regex != null ? 1 : 0)
+  )
+  custom_response_header_count = local.custom_response_count * length(local.security_response_headers)
 
   rule_priorities = {
     common_rule_set         = 1
     tp_rate_per_ip          = 2
     tp_rate_model_paths     = 3
     tp_challenge_planner    = 4
-    vpc_link_internal_allow = 5
-    cloudfront_origin_allow = 6
-    rate_limit              = 7
-    geo_block               = 8
-    staff_web_rate_limit    = 9
+    cloudfront_viewer_rate  = 5
+    vpc_link_internal_allow = 6
+    cloudfront_origin_allow = 7
+    rate_limit              = 8
+    geo_block               = 9
+    staff_web_rate_limit    = 10
   }
 }
 
@@ -115,6 +190,14 @@ resource "aws_wafv2_web_acl" "main" {
     allow {}
   }
 
+  # AA-1111 (S294): the body of every 403 this ACL answers (the managed CommonRuleSet blocks, RateLimit1000,
+  # GeoBlockNonAllowed, StaffWebRateLimit). Static text, no product or version, served as text/plain.
+  custom_response_body {
+    key          = "blocked"
+    content      = "Request blocked.\n"
+    content_type = "TEXT_PLAIN"
+  }
+
   # AA-1038: the JSON body of the TripPlanner rate rules' 429 (only while those rules exist).
   dynamic "custom_response_body" {
     for_each = local.tp_on ? [1] : []
@@ -125,6 +208,16 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
+  # AA-1222: the HTML page of the CloudFrontViewerRateLimit 429 (was the JSON body above, AA-1165).
+  dynamic "custom_response_body" {
+    for_each = local.cfv_on ? [1] : []
+    content {
+      key          = "rate_limited_page"
+      content      = local.cfv_page_html
+      content_type = "TEXT_HTML"
+    }
+  }
+
   # S235 Phase 0 (AA-678) — rule order. Rules are evaluated by priority and the first terminating
   # action wins, so ORDER IS THE FIX (numbers: local.rule_priorities):
   #
@@ -132,11 +225,12 @@ resource "aws_wafv2_web_acl" "main" {
   #   2 TripPlannerRateLimitPerIp       (AA-1038, only with var.tripplanner_web) TripPlanner host via CloudFront
   #   3 TripPlannerRateLimitModelPaths  (AA-1038) the protected paths of the TripPlanner host (model calls + send)
   #   4 TripPlannerChallengePlanner     (AA-1038) Challenge on the planner documents and the protected paths
-  #   5 VpcLinkInternalAllow            (ALB only) VPC-link traffic stops here (was 2 before AA-1038)
-  #   6 CloudFrontOriginAllow           (ALB only, AA-931) CloudFront VPC-origin traffic stops here (was 3)
-  #   7 RateLimit1000                   per source IP (was 4)
-  #   8 GeoBlockNonAllowed              per source IP (was 5)
-  #   9 StaffWebRateLimit               (AA-911, only with var.staff_web_hosts) per client IP on the staff hosts (was 6)
+  #   5 CloudFrontViewerRateLimit       (AA-1165, only with var.cloudfront_viewer_rate) per viewer on the CloudFront path
+  #   6 VpcLinkInternalAllow            (ALB only) VPC-link traffic stops here (was 2 before AA-1038, 5 before AA-1165)
+  #   7 CloudFrontOriginAllow           (ALB only, AA-931) CloudFront VPC-origin traffic stops here (was 3, then 6)
+  #   8 RateLimit1000                   per source IP (was 4, then 7)
+  #   9 GeoBlockNonAllowed              per source IP (was 5, then 8)
+  #  10 StaffWebRateLimit               (AA-911, only with var.staff_web_hosts) per client IP on the staff hosts (was 6, then 9)
   #
   # Before S235 the VPC allow rule was priority 0, so every request that came through API Gateway
   # (it reaches the ALB from the NLB's private IPs, i.e. inside the VPC CIDR) skipped ALL rules.
@@ -178,14 +272,36 @@ resource "aws_wafv2_web_acl" "main" {
         # content save whose first 8 KB holds a relative "../" link (HTML href/src or markdown), on CIS
         # admin + tenant edits and Booking notes/terms, so it is in COUNT too. Review the WAF log
         # (label awswaf:managed:aws:core-rule-set:*) and tighten.
+        # AA-1111 (S294): every other sub-rule is overridden to its own action, BLOCK, with the custom response, so a
+        # managed block answers with the security headers instead of the ALB's bare 403 (local.common_rule_set_rules).
+        # With var.common_rules_count_only the group-level COUNT above still wins over every override.
         dynamic "rule_action_override" {
-          for_each = var.managed_rule_count_overrides
+          for_each = local.common_rule_set_overrides
 
           content {
             name = rule_action_override.value
 
             action_to_use {
-              count {}
+              dynamic "count" {
+                for_each = contains(var.managed_rule_count_overrides, rule_action_override.value) ? [1] : []
+                content {}
+              }
+              dynamic "block" {
+                for_each = contains(var.managed_rule_count_overrides, rule_action_override.value) ? [] : [1]
+                content {
+                  custom_response {
+                    response_code            = 403
+                    custom_response_body_key = "blocked"
+                    dynamic "response_header" {
+                      for_each = local.security_response_headers
+                      content {
+                        name  = response_header.key
+                        value = response_header.value
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -595,7 +711,173 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # Rule 5 — Allow internal VPC Link traffic (proxied requests + NLB health checks) past the
+  # Rule 5 — AA-1165 (S286 decision D10): per-viewer rate limit on the CloudFront path (the CRM partner, agency and
+  # client hosts; the Academy host rides on the agency distribution). Background: Linear AA-1165. Scope: the exact origin secret (came through our CloudFront) AND NOT TripPlanner (rules 2-4 limit it already: the
+  # site header, or the TripPlanner Host before AA-1090) AND NOT our NAT egress on the viewer header (the CRM web's
+  # server-side calls go to the API through the partner host, so every agency user's BFF call arrives with that one
+  # viewer address; counted together they would block the whole CRM). Key: var.cloudfront_viewer_rate.viewer_ip_header,
+  # written by the CRM distributions' viewer-request functions from the viewer's own address over any value the viewer
+  # sent (accounts/aa365 crm_edge.tf), like the TripPlanner key. Fallback MATCH: a request without a valid value is
+  # counted under the fallback, never skipped. count_only = true runs it in COUNT (observe window, AA-1165 scope).
+  # Cost: one rule, 1 USD a month; the requests are inspected by this ACL already (no new request fee).
+  dynamic "rule" {
+    for_each = local.cfv_on ? [1] : []
+
+    content {
+      name     = "CloudFrontViewerRateLimit"
+      priority = local.rule_priorities.cloudfront_viewer_rate
+
+      action {
+        dynamic "count" {
+          for_each = local.cfv.count_only ? [1] : []
+          content {}
+        }
+        dynamic "block" {
+          for_each = local.cfv.count_only ? [] : [1]
+          content {
+            custom_response {
+              response_code            = 429
+              custom_response_body_key = "rate_limited_page"
+              dynamic "response_header" {
+                for_each = local.cfv_page_response_headers
+                content {
+                  name  = response_header.key
+                  value = response_header.value
+                }
+              }
+            }
+          }
+        }
+      }
+
+      statement {
+        rate_based_statement {
+          limit              = local.cfv.limit
+          aggregate_key_type = "FORWARDED_IP"
+
+          forwarded_ip_config {
+            header_name       = local.cfv.viewer_ip_header
+            fallback_behavior = "MATCH"
+          }
+
+          # Origin secret alone (nothing to scope apart).
+          dynamic "scope_down_statement" {
+            for_each = local.cfv_scoped_apart ? [] : [1]
+            content {
+              byte_match_statement {
+                search_string         = var.origin_verify_header.value
+                positional_constraint = "EXACTLY"
+                field_to_match {
+                  single_header {
+                    name = lower(var.origin_verify_header.name)
+                  }
+                }
+                text_transformation {
+                  priority = 0
+                  type     = "NONE"
+                }
+              }
+            }
+          }
+
+          # Origin secret AND NOT TripPlanner AND NOT our egress (each NOT only when it exists; 2 logical levels).
+          dynamic "scope_down_statement" {
+            for_each = local.cfv_scoped_apart ? [1] : []
+            content {
+              and_statement {
+                statement {
+                  byte_match_statement {
+                    search_string         = var.origin_verify_header.value
+                    positional_constraint = "EXACTLY"
+                    field_to_match {
+                      single_header {
+                        name = lower(var.origin_verify_header.name)
+                      }
+                    }
+                    text_transformation {
+                      priority = 0
+                      type     = "NONE"
+                    }
+                  }
+                }
+                dynamic "statement" {
+                  # Not the TripPlanner distributions (AA-1090 R8 site header: every alias of the planner).
+                  for_each = local.tp_site_on ? [1] : []
+                  content {
+                    not_statement {
+                      statement {
+                        byte_match_statement {
+                          search_string         = var.tripplanner_site_header.value
+                          positional_constraint = "EXACTLY"
+                          field_to_match {
+                            single_header {
+                              name = lower(var.tripplanner_site_header.name)
+                            }
+                          }
+                          text_transformation {
+                            priority = 0
+                            type     = "NONE"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                dynamic "statement" {
+                  # Not the TripPlanner host (before the site header existed).
+                  for_each = local.tp_on && !local.tp_site_on ? [1] : []
+                  content {
+                    not_statement {
+                      statement {
+                        regex_match_statement {
+                          regex_string = local.tp_host_regex
+                          field_to_match {
+                            single_header {
+                              name = "host"
+                            }
+                          }
+                          text_transformation {
+                            priority = 0
+                            type     = "LOWERCASE"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                dynamic "statement" {
+                  # Not our own NAT egress, read from the same viewer header as the key (the source IP is CloudFront's).
+                  for_each = local.rate_exempt_on ? [1] : []
+                  content {
+                    not_statement {
+                      statement {
+                        ip_set_reference_statement {
+                          arn = aws_wafv2_ip_set.internal_egress[0].arn
+                          ip_set_forwarded_ip_config {
+                            header_name       = local.cfv.viewer_ip_header
+                            fallback_behavior = "NO_MATCH"
+                            position          = "FIRST"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "CloudFrontViewerRateLimit"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
+
+  # Rule 6 — Allow internal VPC Link traffic (proxied requests + NLB health checks) past the
   # IP-based rules below. Optional, count-gated via var.vpc_allow_cidr (AA-272).
   dynamic "rule" {
     for_each = var.vpc_allow_cidr != null ? [1] : []
@@ -622,7 +904,7 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # Rule 6 — AA-931 (CRM-03): allow CloudFront VPC-origin traffic past the IP-based rules below.
+  # Rule 7 — AA-931 (CRM-03): allow CloudFront VPC-origin traffic past the IP-based rules below.
   # An NLB with an `alb` target group preserves the source IP, so these requests reach the ALB from
   # CloudFront's origin-facing addresses: the geo rule would judge the EDGE's country (a viewer
   # outside the allowed list could be blocked) and the rate rule would count a whole edge as one
@@ -667,8 +949,8 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # Rule 7 — Rate limit (per real client IP on the REST API stages, and on the ALB :443 for any host that is not a
-  # staff host). AA-911: the staff hosts (browsers on the ALB :443 directly) are scoped out and counted by rule 9 with
+  # Rule 8 — Rate limit (per real client IP on the REST API stages, and on the ALB :443 for any host that is not a
+  # staff host). AA-911: the staff hosts (browsers on the ALB :443 directly) are scoped out and counted by rule 10 with
   # their own limit: a Next.js page with its static chunks, RSC navigations and prefetches is many requests.
   rule {
     name     = "RateLimit1000"
@@ -677,7 +959,8 @@ resource "aws_wafv2_web_acl" "main" {
     action {
       block {
         custom_response {
-          response_code = 403
+          response_code            = 403
+          custom_response_body_key = "blocked"
           dynamic "response_header" {
             for_each = local.security_response_headers
             content {
@@ -775,7 +1058,7 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # Rule 8 — Geo Block (allow major markets only)
+  # Rule 9 — Geo Block (allow major markets only)
   # Country list matches AWS state at import — do not change without checking console
   rule {
     name     = "GeoBlockNonAllowed"
@@ -784,7 +1067,8 @@ resource "aws_wafv2_web_acl" "main" {
     action {
       block {
         custom_response {
-          response_code = 403
+          response_code            = 403
+          custom_response_body_key = "blocked"
           dynamic "response_header" {
             for_each = local.security_response_headers
             content {
@@ -852,7 +1136,7 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # Rule 9 — AA-911: rate limit of the staff hosts (CIS admin, Booking admin on the ALB :443), per real client IP.
+  # Rule 10 — AA-911: rate limit of the staff hosts (CIS admin, Booking admin on the ALB :443), per real client IP.
   # After the geo rule, which applies to the staff hosts as to everyone.
   dynamic "rule" {
     for_each = local.staff_host_regex != null ? [1] : []
@@ -864,7 +1148,8 @@ resource "aws_wafv2_web_acl" "main" {
       action {
         block {
           custom_response {
-            response_code = 403
+            response_code            = 403
+            custom_response_body_key = "blocked"
             dynamic "response_header" {
               for_each = local.security_response_headers
               content {
@@ -918,6 +1203,15 @@ resource "aws_wafv2_web_acl" "main" {
     Module = "waf"
     Issue  = "AA-59"
   })
+
+  lifecycle {
+    # AA-1111 (S294): fail the plan, not the apply, when the custom responses would carry more headers than AWS allows
+    # per web ACL (UpdateWebACL refuses the whole change with WAFLimitsExceededException).
+    precondition {
+      condition     = local.custom_response_header_count <= var.custom_response_header_quota
+      error_message = "The web ACL's custom responses carry ${local.custom_response_header_count} headers, over var.custom_response_header_quota (${var.custom_response_header_quota}). Raise the AWS WAF quota first (Service Quotas, free), then the variable."
+    }
+  }
 }
 
 # Associate WAF with ALB

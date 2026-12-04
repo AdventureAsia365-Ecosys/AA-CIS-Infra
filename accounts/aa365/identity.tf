@@ -149,9 +149,13 @@ locals {
     "cis-finance"          = { precedence = 18, description = "CIS finance (shared.admin_role = finance)" }
     # AA-1035: cis-reviewer (rank 20, an alias of cis-content for one release after CIS 363) is retired: CIS 375
     # moved its last member, the A10 E2E account, to content, and the CIS API maps no role to it.
-    "cis-tenant_qa"       = { precedence = 24, description = "CIS tenant content QA (shared.admin_role = tenant_qa)" }
-    "cis-support"         = { precedence = 26, description = "CIS support (shared.admin_role = support)" }
-    "cis-content"         = { precedence = 30, description = "CIS content (shared.admin_role = content)" }
+    "cis-tenant_qa" = { precedence = 24, description = "CIS tenant content QA (shared.admin_role = tenant_qa)" }
+    "cis-support"   = { precedence = 26, description = "CIS support (shared.admin_role = support)" }
+    "cis-content"   = { precedence = 30, description = "CIS content (shared.admin_role = content)" }
+    # AA-1155 (root ADR 0006a A14): custom staff roles. The group only says "this person holds a custom role"; WHICH one
+    # is data in the CIS directory (shared.admin_users.custom_role -> shared.staff_role). Alone it grants nothing: the
+    # apps resolve the role from the directory and refuse (fail closed) when they cannot read it.
+    "cis-custom"          = { precedence = 32, description = "CIS custom role (the role is data in shared.admin_users.custom_role)" }
     "booking-admin"       = { precedence = 40, description = "Booking staff admin" }
     "booking-sales"       = { precedence = 50, description = "Booking sales" }
     "booking-contracting" = { precedence = 60, description = "Booking contracting" }
@@ -160,6 +164,10 @@ locals {
     # AA-1035 / root ADR 0019 d3 + d9: Booking finance (invoices and payments), granted by the CIS Staff page through
     # shared.staff_app_grant role 'finance' (CIS 363); Booking reads it from cognito:groups.
     "booking-finance" = { precedence = 75, description = "Booking finance (invoices and payments)" }
+    # AA-1155 (root ADR 0006a A14): a Booking custom role. Which one is the CIS Staff page grant (shared.staff_app_grant
+    # role = a booking.staff_role code), read by Booking through the contract view shared.v_staff_booking_grant (CIS
+    # 462). Alone it grants nothing: Booking refuses the holder when the view or booking.staff_role cannot be read.
+    "booking-custom" = { precedence = 77, description = "Booking custom role (the role is data in booking.staff_role)" }
     # AA-939 / root ADR 0006b decision 6: AA-Partner staff groups. crm-platform-admin writes on the L1 console
     # (/crm/ops/v1), crm-ops and crm-support use /crm/staff/v1 (support also needs an active owner grant, CRM-13b).
     "crm-platform-admin" = { precedence = 80, description = "AA-Partner L1 platform console writes (/crm/ops/v1)" }
@@ -176,13 +184,16 @@ locals {
   # ADR 0006 decisions 2 and 7. Lifetimes: access/id in minutes, refresh in hours. WORKFORCE has
   # no social IdP (staff sign in with an email code), so its clients offer COGNITO only.
   id_workforce_clients = {
+    # AA-1366 (root ADR 0006d): self_service = the client may hand out the aws.cognito.signin.user.admin scope, which
+    # the staff app requests ONLY on the step-up sign-in of its Security page (change password, enrol / replace / remove
+    # an authenticator app with the person's own token). The everyday session keeps openid email profile.
     "cis-admin" = {
       secret = true, access_minutes = 15, refresh_hours = 12
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = true
     }
     "booking-staff" = {
       secret = true, access_minutes = 15, refresh_hours = 12
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = true
     }
     # AA-911 decision D-1 (S246) added the Preview-only cis-admin-preview / booking-staff-preview here; they were
     # removed with the Vercel Preview hosts at the Vercel retirement (S272, root ADR 0006a A13). Removing keys deletes
@@ -190,13 +201,13 @@ locals {
     # untouched (for_each by key).
     "breakglass" = {
       secret = true, access_minutes = 15, refresh_hours = 1
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = false
     }
     # AA-939 / root ADR 0006b decision 6: the WORKFORCE client of the AA-Partner staff routes (/crm/staff/v1). Its
     # managed login style is created with it (aws_cognito_managed_login_branding.workforce covers the whole map).
     "crm-staff" = {
       secret = true, access_minutes = 15, refresh_hours = 12
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = false
     }
     # AA-1105 / root ADR 0022 (amends ADR 0006b decision 6): the AA Academy host on the CRM web (academy.<zone>). Accepted
     # only by the CIS route class /learn/v1 (api/core/learn_identity.py); never a CIS staff issuer, never crm-staff.
@@ -204,7 +215,7 @@ locals {
     # admin of ADR 0006a A10b) can sign in; CIS decides who is a learner. Managed login style: the whole-map branding.
     "academy-web" = {
       secret = true, access_minutes = 15, refresh_hours = 12
-      idps   = ["COGNITO"], writes = ["name"]
+      idps   = ["COGNITO"], writes = ["name"], self_service = false
     }
   }
   id_external_clients = {
@@ -437,7 +448,13 @@ resource "aws_cognito_user_pool" "workforce" {
     }
   }
 
-  # TOTP is for break-glass only; no SMS configuration (removing SMS later forces a new pool).
+  # TOTP (an authenticator app) is the only second factor: break-glass, and since AA-1111 S2 (root ADR 0006c, tech
+  # lead S283 "admin MFA = TOTP") every administrator (CIS cis-admin / owner, Booking booking-admin, CRM crm-ops /
+  # crm-platform-admin), enrolled with tools/identity/workforce_bootstrap.py staff-totp-enroll
+  # (docs/runbooks/staff-admin-mfa.md). OPTIONAL stays: staff without TOTP keep the e-mail code; the APIs refuse an
+  # administrator session without the code once each app's switch is on (the token's amr claim). Never ON (it would
+  # force every staff member, desk roles and the Dev E2E accounts included, onto TOTP) and never SMS (paid, and
+  # removing SMS later forces a new pool): the postcondition below keeps both.
   mfa_configuration = "OPTIONAL"
   software_token_mfa_configuration {
     enabled = true
@@ -488,6 +505,16 @@ resource "aws_cognito_user_pool" "workforce" {
     precondition {
       condition     = !local.id_ses_enabled || var.identity_ses_from_address != ""
       error_message = "identity_ses_enabled = true needs identity_ses_from_address (inside the AA-811 identity's domain)."
+    }
+    # AA-1111 S2 (root ADR 0006c): administrators sign in with password + TOTP; the e-mail code stays for everyone else.
+    postcondition {
+      condition = (
+        self.mfa_configuration == "OPTIONAL"
+        && length(self.software_token_mfa_configuration) == 1
+        && self.software_token_mfa_configuration[0].enabled
+        && length(self.sms_configuration) == 0
+      )
+      error_message = "AA-1111: the WORKFORCE pool keeps MFA OPTIONAL with TOTP on and no SMS (root ADR 0006c)."
     }
   }
 }
@@ -637,9 +664,15 @@ resource "aws_cognito_identity_provider" "external_facebook" {
 }
 
 # =============================================================================
-# App clients (ADR 0006 decisions 2 and 7). Authorization code + PKCE; scopes openid email profile
-# only (never aws.cognito.signin.user.admin); ALLOW_USER_AUTH only, refresh-token rotation on
-# (ALLOW_REFRESH_TOKEN_AUTH is incompatible with rotation: refresh via /oauth2/token).
+# App clients (ADR 0006 decisions 2 and 7). Authorization code + PKCE; scopes openid email profile; ALLOW_USER_AUTH
+# only, refresh-token rotation on (ALLOW_REFRESH_TOKEN_AUTH is incompatible with rotation: refresh via /oauth2/token).
+# AA-1366 (root ADR 0006d, amends decision 7 for two WORKFORCE clients): cis-admin and booking-staff may also hand out
+# aws.cognito.signin.user.admin (self_service = true). The staff apps request it only on the Security page's step-up
+# sign-in (prompt=login, plus a server check of auth_time) and keep those tokens sealed (AES-256-GCM, server-only key)
+# in path-scoped cookies of their server; the everyday session, every
+# other WORKFORCE client and every EXTERNAL client stay without it. The scope lets the person's own token call
+# ChangePassword / AssociateSoftwareToken / VerifySoftwareToken / SetUserMFAPreference / GetUser; the CIS task role keeps
+# its explicit Deny on the admin equivalents (identity_iam.tf).
 # =============================================================================
 resource "aws_cognito_user_pool_client" "workforce" {
   for_each     = local.id_workforce_clients
@@ -649,7 +682,7 @@ resource "aws_cognito_user_pool_client" "workforce" {
   generate_secret                      = each.value.secret
   allowed_oauth_flows                  = ["code"]
   allowed_oauth_flows_user_pool_client = true
-  allowed_oauth_scopes                 = ["openid", "email", "profile"]
+  allowed_oauth_scopes                 = each.value.self_service ? ["openid", "email", "profile", "aws.cognito.signin.user.admin"] : ["openid", "email", "profile"]
   explicit_auth_flows                  = ["ALLOW_USER_AUTH"]
   supported_identity_providers         = each.value.idps
   callback_urls                        = var.identity_client_urls[each.key].callback_urls
@@ -674,6 +707,14 @@ resource "aws_cognito_user_pool_client" "workforce" {
 
   read_attributes  = distinct(concat(["email", "email_verified", "name"], each.value.writes))
   write_attributes = each.value.writes
+
+  lifecycle {
+    # AA-1366: only the two staff apps with a Security page hold the self-service scope (root ADR 0006d).
+    precondition {
+      condition     = !each.value.self_service || contains(["cis-admin", "booking-staff"], each.key)
+      error_message = "AA-1366: only cis-admin and booking-staff may hand out aws.cognito.signin.user.admin (root ADR 0006d)."
+    }
+  }
 }
 
 resource "aws_cognito_user_pool_client" "external" {
@@ -1352,8 +1393,8 @@ resource "aws_cloudwatch_metric_alarm" "identity_trigger_unexpected" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  tags                = local.id_tags
+  alarm_actions       = local.alert_actions.page
+  tags                = merge(local.id_tags, local.alert_tags.page_locked, { Component = "auth" }) # AA-1171: page, identity: sign-in path broken
 }
 
 resource "aws_cloudwatch_metric_alarm" "identity_trigger_errors" {
@@ -1369,8 +1410,8 @@ resource "aws_cloudwatch_metric_alarm" "identity_trigger_errors" {
   threshold           = 20
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  tags                = local.id_tags
+  alarm_actions       = local.alert_actions.page
+  tags                = merge(local.id_tags, local.alert_tags.page_locked, { Component = "auth" }) # AA-1171: page, identity: sign-in path broken
 }
 
 resource "aws_cloudwatch_log_metric_filter" "identity_breakglass" {
@@ -1397,8 +1438,8 @@ resource "aws_cloudwatch_metric_alarm" "identity_breakglass" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  tags                = local.id_tags
+  alarm_actions       = local.alert_actions.page
+  tags                = merge(local.id_tags, local.alert_tags.page_locked, { Component = "security" }) # AA-1171: page, identity: break-glass token issued
 }
 
 # =============================================================================

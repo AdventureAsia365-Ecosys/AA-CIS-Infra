@@ -13,9 +13,9 @@ applies reviewed app migrations to the shared RDS.
 
 | Root | Account | What | Applied by |
 |---|---|---|---|
-| `accounts/aa365/` | acc2 `005097885195`, us-west-1 | **Live stack**: CIS (ECS api + worker, RDS, ALB, API GW, WAF, S3, ops-probe Lambda, alarms) and TripPlanner (2 Lambdas, HTTP API, artifacts, OIDC role) | CI workflow `Terraform Apply Dev` |
+| `accounts/aa365/` | acc2, us-west-1 | **Live stack**: CIS (ECS api + worker, RDS, ALB, API GW, WAF, S3, ops-probe Lambda, alarms) and TripPlanner (2 Lambdas, HTTP API, artifacts, OIDC role) | CI workflow `Terraform Apply Dev` |
 | `accounts/acc3-bedrock/` | acc3 (ID and profile: root account map) | Bedrock invoker role (kept behind acc1 while AWS refuses models there), Bedrock Batch, Cost Explorer reader | a human, locally (acc3 profile; ID from an untracked `terraform.tfvars`, see `versions.tf`, AA-1111) |
-| `accounts/acc1-bedrock/` | acc1 (ID and profile: root account map; never in this repo) | Bedrock invoker role (AA-1095: serves the gateway's chat models while acc3 is blocked) and a billing-only spend alert: budget `aa1-llm-monthly-total` + anomaly monitor `aa1-spend`, e-mail only, never a stop (AA-1096) | a human, locally (acc1 SSO profile; ID from an untracked `terraform.tfvars`, see `versions.tf`) |
+| `accounts/acc1-bedrock/` | acc1 (ID and profile: root account map; never in this repo) | Bedrock invoker role (AA-1095: serves the gateway's chat models while acc3 is blocked) and a billing-only spend alert: budget `aa1-llm-monthly-total` + anomaly monitor `aa1-spend`, e-mail only, never a stop (AA-1096), and the read-only cost role `AA1-CostExplorer-Reader` (Cost Explorer + invoices, AA-1197) | a human, locally (acc1 SSO profile; ID from an untracked `terraform.tfvars`, see `versions.tf`) |
 
 ```
 accounts/aa365/   main.tf, cicd.tf, environment.tf (module "environment": the Booking, CRM and TripPlanner stacks), observability.tf, observability_ecosys.tf, dfs_balance.tf, … (+ lambda_src/)
@@ -85,10 +85,12 @@ Details: [`db/README.md`](db/README.md).
 ## CI secrets and variables
 
 Names only. GitHub secrets: `AWS_ROLE_ARN` (OIDC role assumed by CI), `AWS_REGION`,
-`TF_STATE_BUCKET`, `TF_VAR_DB_PASSWORD`, `AA_CI_BOT_PRIVATE_KEY` with the variable `AA_CI_BOT_APP_ID` (GitHub
-App `aa-ecosys-ci-bot`, root ADR 0011: DB Schema Dump and Docs Gen mint a short-lived token on
-AdventureAsia365-Ecosys/AA-Ecosys only, Contents + Pull requests write, in jobs that run on `main` only; the Migration
-Copy Guard retention-rows job mints a Contents-read token). Terraform inputs for `accounts/aa365` are in
+`TF_STATE_BUCKET` (no `TF_VAR_DB_PASSWORD` since AA-1182: RDS manages the master password). Environment `ci-bot`
+(deployment branches: `main` only, no reviewers; AA-1183): `AA_CI_BOT_PRIVATE_KEY`, with the repo variable
+`AA_CI_BOT_APP_ID` (GitHub App `aa-ecosys-ci-bot`, root ADR 0011): the publish jobs of DB Schema Dump and Docs Gen mint
+a short-lived token on AdventureAsia365-Ecosys/AA-Ecosys only, Contents + Pull requests write, and Migration Sync one
+on this repo; those jobs hold no AWS credential (`tools/security/tests/test_aa1183_ci_bot_environment.py`). Reads of
+the public root repo use the job's own token. Terraform inputs for `accounts/aa365` are in
 `variables.tf` / `tripplanner_variables.tf` / `booking_variables.tf` and `terraform.tfvars` (no secret values in git —
 secrets are referenced by ARN).
 

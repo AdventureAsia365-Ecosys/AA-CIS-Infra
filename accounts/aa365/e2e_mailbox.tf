@@ -55,6 +55,10 @@
 #     included whatever its identity policy says (and that policy is scoped to inbound/*, which does not match
 #     inbound-admin/...). The statement has no count: harmless while the prefix is empty, and it protects the prefix
 #     name on every environment. The 1-day lifecycle (filter {}) covers the prefix too.
+#   - A10h (AA-1176, S288, root ADR 0006a A10h): the Dev-only E2E owner e2e-owner@ (booking-admin + cis-admin, an
+#     administrator with the CIS owner marker, not read-only) is a recipient of e2e-cognito-admin ONLY. Its code is an
+#     administrator sign-in; the MFA admin role being the only reader of inbound-admin/ is what lets CIS, AA-Booking and
+#     AA-Partner exempt it from their administrator MFA switches on Dev. Never add it to e2e-cognito.
 #
 # CI: the apply role needs ses:*ReceiptRule* (cicd_split.tf, Sid SESReceiptRuleManage). That is a
 # bootstrap grant: local MFA targeted apply of aws_iam_role_policy.tf_apply first, then Terraform
@@ -124,6 +128,19 @@ locals {
     # E2E_BOOKING_PRICING_CHECKER_TEST_STAFF_EMAIL.
     "e2e-booking-pricing-checker@${local.e2e_mail_domain}",
   ]
+  # AA-1155 (root ADR 0006a A10f / A10g): the Dev-only CIS content_lead (second person of two-person publishing) and
+  # the custom-role maker (cis-custom + booking-custom); must equal workforce.py
+  # E2E_CIS_CONTENT_LEAD_TEST_STAFF_EMAIL / E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_EMAIL. Same rule and prefix as A10b (MFA
+  # admin reads only), never on e2e-cognito: both sessions write (synthetic records only), so no CI role reads the codes.
+  e2e_mail_custom_role_recipients = [
+    "e2e-cis-content-lead@${local.e2e_mail_domain}",
+    "e2e-custom-maker@${local.e2e_mail_domain}",
+  ]
+  # AA-1176 (S288, root ADR 0006a A10h): the Dev-only E2E owner (booking-admin + cis-admin, owner marker in the CIS
+  # directory, NOT read-only); must equal workforce.py E2E_OWNER_TEST_STAFF_EMAIL. Same rule and prefix as A10b (MFA
+  # admin reads only), never on e2e-cognito: reading this code is the second factor of an administrator session, so no
+  # CI role may ever read it.
+  e2e_mail_owner_recipient = "e2e-owner@${local.e2e_mail_domain}"
 }
 
 # ── 1. DNS: MX for the sub-domain ────────────────────────────────────────────
@@ -319,7 +336,8 @@ resource "aws_ses_receipt_rule_set" "e2e" {
 
 # One active set per region (there was none, 19/10/2026). Destroying this resource deactivates
 # receiving for the whole region. AA-945: the set also holds the AA-Partner forward-in rule aa-crm-dev-ingest
-# (crm_mail.tf, recipients crm-in.<zone>, placed after e2e-cognito).
+# (crm_mail.tf, recipients crm-in.<zone>, placed after e2e-cognito). AA-1185 (S304): and the DMARC report rule
+# dmarc-reports (dmarc_reports.tf, recipient rua@dmarc.<zone>, appended last).
 resource "aws_ses_active_receipt_rule_set" "e2e" {
   rule_set_name = aws_ses_receipt_rule_set.e2e.rule_set_name
 }
@@ -353,7 +371,7 @@ resource "aws_ses_receipt_rule" "e2e_cognito_admin" {
   name          = local.e2e_mail_admin_rule
   rule_set_name = aws_ses_receipt_rule_set.e2e.rule_set_name
   after         = aws_ses_receipt_rule.crm_ingest.name
-  recipients    = concat([local.e2e_mail_admin_recipient, local.e2e_mail_crm_staff_recipient, local.e2e_mail_cis_cs_recipient], local.e2e_mail_booking_writer_recipients)
+  recipients    = concat([local.e2e_mail_admin_recipient, local.e2e_mail_crm_staff_recipient, local.e2e_mail_cis_cs_recipient], local.e2e_mail_booking_writer_recipients, local.e2e_mail_custom_role_recipients, [local.e2e_mail_owner_recipient])
   enabled       = true
   scan_enabled  = true
   tls_policy    = "Require"

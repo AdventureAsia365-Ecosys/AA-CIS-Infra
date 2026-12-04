@@ -18,6 +18,11 @@
 #   - at most max_deletes_per_run deletions per run, oldest first; the rest wait for the next run.
 # DB Migrate (.github/workflows/db-migrate.yml) tags its pre-destructive snapshot
 # aa:retain-until = today + 30 days, so those follow the tag, not the age.
+# AA-1265 (backup ceiling, root data standard DM-9.7): a retain-until tag counts at most up to the snapshot's creation
+# day + var.rds_backup_copy_max_age_days for every snapshot created on or after var.rds_backup_copy_age_since (it may
+# hold tenant data, and erased data must leave every copy within the erasure promise of the DPA, clause 11.3). A
+# longer archive of some rows is an S3 export of those rows (DM-7.3), never a longer snapshot. A keep- name or
+# aa:retain=keep stays an explicit hold (never deleted, IAM deny below) that keeps the copy-age alarm red.
 #
 # Outside the VPC on purpose (like the identity triggers): the function only calls the RDS and SNS
 # control-plane APIs, so it needs neither the NAT path nor a security group.
@@ -56,9 +61,9 @@ variable "rds_snapshot_expiry_retain_days" {
   default     = 30
 
   validation {
-    # db-migrate.yml asks to keep a pre-destructive snapshot >= 14 days.
-    condition     = var.rds_snapshot_expiry_retain_days >= 14
-    error_message = "rds_snapshot_expiry_retain_days must be at least 14."
+    # db-migrate.yml asks to keep a pre-destructive snapshot >= 14 days; AA-1265: never past the backup ceiling.
+    condition     = var.rds_snapshot_expiry_retain_days >= 14 && var.rds_snapshot_expiry_retain_days <= 30
+    error_message = "rds_snapshot_expiry_retain_days must be between 14 and 30 (the erasure promise, root DM-9.7)."
   }
 }
 
@@ -100,9 +105,16 @@ variable "rds_backup_copy_age_since" {
 }
 
 variable "rds_backup_copy_max_age_days" {
-  description = "AA-942 — alarm when an instance still holds a backup copy (manual snapshot or automated retention) older than this"
+  description = "AA-942 / AA-1265 — backup ceiling: alarm when an instance still holds a backup copy (manual snapshot or automated retention) older than this, and the most days a retain-until tag can keep a snapshot past its creation"
   type        = number
   default     = 30
+
+  validation {
+    # AA-1265: the DPA (clause 11.3) promises erased data leaves every backup copy within 35 days; 30 days of copy
+    # plus the daily run leaves the margin. 14 = the automated backup retention, which the ceiling must not undercut.
+    condition     = var.rds_backup_copy_max_age_days >= 14 && var.rds_backup_copy_max_age_days <= 30
+    error_message = "rds_backup_copy_max_age_days must be between 14 and 30 (the erasure promise, root DM-9.7)."
+  }
 }
 
 locals {
@@ -250,6 +262,7 @@ resource "aws_lambda_function" "rds_snapshot_expiry" {
       ENV_NAME            = var.environment
       METRICS_NAMESPACE   = "AA/RDS"
       COPY_AGE_SINCE      = var.rds_backup_copy_age_since
+      COPY_MAX_AGE_DAYS   = tostring(var.rds_backup_copy_max_age_days) # AA-1265: backup ceiling for retain-until tags
     }
   }
 
@@ -284,8 +297,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_snapshot_expiry_errors" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  tags                = local.rds_snapshot_expiry_tags
+  alarm_actions       = local.alert_actions.ticket
+  tags                = merge(local.rds_snapshot_expiry_tags, local.alert_tags.ticket) # AA-1171: ticket, backup housekeeping Lambda errors
 }
 
 # AA-942 (CRM-14, V1): an instance holds a backup copy older than the promise (30 days): a kept manual snapshot made
@@ -303,9 +316,9 @@ resource "aws_cloudwatch_metric_alarm" "rds_backup_copy_age" {
   evaluation_periods  = 2
   datapoints_to_alarm = 2
   treat_missing_data  = "breaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
-  tags                = merge(local.rds_snapshot_expiry_tags, { Issue = "AA-942" })
+  alarm_actions       = local.alert_actions.ticket
+  ok_actions          = local.alert_actions.ticket
+  tags                = merge(local.rds_snapshot_expiry_tags, { Issue = "AA-942" }, local.alert_tags.ticket) # AA-1171: ticket, backup copy older than its window; the instance is up
 
   metric_query {
     id          = "worst"

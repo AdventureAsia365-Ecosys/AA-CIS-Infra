@@ -37,7 +37,7 @@ def snap(ident, *, age=None, created=None, tags=None, instance="aa-cis-dev-db", 
         "SnapshotType": stype,
         "Status": status,
         "InstanceCreateTime": instance_created,
-        "DBSnapshotArn": f"arn:aws:rds:us-west-1:005097885195:snapshot:{ident}",
+        "DBSnapshotArn": f"arn:aws:rds:us-west-1:111122223333:snapshot:{ident}",
         "TagList": [{"Key": k, "Value": v} for k, v in (tags or {}).items()],
     }
 
@@ -259,7 +259,7 @@ ENV = {
     "RETAIN_DAYS": "30",
     "MAX_DELETES_PER_RUN": "3",
     "INSTANCE_ALLOWLIST": "aa-cis-dev-db",
-    "ALERT_TOPIC_ARN": "arn:aws:sns:us-west-1:005097885195:aa-cis-dev-acp-alerts",
+    "ALERT_TOPIC_ARN": "arn:aws:sns:us-west-1:111122223333:aa-cis-dev-acp-alerts",
     "ENV_NAME": "dev",
 }
 
@@ -355,6 +355,85 @@ class RunTest(unittest.TestCase):
         h.run(rds, sns, env=env, now=NOW)
         self.assertEqual(rds.deleted, [])
         self.assertEqual(sns.published, [])
+
+
+class BackupCeilingTest(unittest.TestCase):
+    """AA-1265: a retain-until tag counts at most up to creation day + COPY_MAX_AGE_DAYS for snapshots made on or
+    after COPY_AGE_SINCE (they may hold tenant data; the erasure promise caps every copy)."""
+
+    SINCE = datetime(2026, 8, 1, tzinfo=timezone.utc)
+
+    def _decide(self, s, since=SINCE, max_age=30):
+        return h.decide_one(s, now=NOW, retain_days=30, allowlist=ALLOW, live_instances=LIVE,
+                            max_age_days=max_age, since=since)
+
+    def test_long_tag_expires_past_the_ceiling(self):
+        # A pre-drop snapshot tagged +180 days, now 37 days old: the ceiling (created + 30) is in the past.
+        d = self._decide(snap("db-migrate-demo", age=37, tags={"aa:retain-until": "2027-04-01"}))
+        self.assertEqual(d.decision, h.EXPIRE)
+        self.assertIn("30-day backup ceiling", d.reason)
+
+    def test_long_tag_kept_until_the_ceiling_day(self):
+        d = self._decide(snap("db-migrate-demo", age=29.5, tags={"aa:retain-until": "2027-04-01"}))
+        self.assertEqual(d.decision, h.KEEP)
+        self.assertIn("capped at", d.reason)
+
+    def test_tag_within_the_ceiling_unchanged(self):
+        # DB Migrate tags +30 days: on its last day it is still kept, the day after it expires.
+        created = NOW - timedelta(days=30)
+        until = (created.date() + timedelta(days=30)).isoformat()
+        d = self._decide(snap("db-migrate-x", created=created, tags={"aa:retain-until": until}))
+        self.assertEqual(d.decision, h.KEEP)
+        self.assertIn("not reached", d.reason)
+        self.assertNotIn("capped", d.reason)
+
+    def test_snapshot_before_since_is_not_capped(self):
+        d = self._decide(snap("pre-tenant", age=400, tags={"aa:retain-until": "2027-04-01"}))
+        self.assertEqual(d.decision, h.KEEP)
+        self.assertNotIn("capped", d.reason)
+
+    def test_no_ceiling_without_max_age(self):
+        d = self._decide(snap("db-migrate-demo", age=37, tags={"aa:retain-until": "2027-04-01"}), max_age=None)
+        self.assertEqual(d.decision, h.KEEP)
+
+    def test_explicit_holds_are_not_capped(self):
+        for s in (snap("keep-legal-hold", age=60, tags={"aa:retain-until": "2027-04-01"}),
+                  snap("held", age=60, tags={"aa:retain": "keep", "aa:retain-until": "2027-04-01"})):
+            with self.subTest(ident=s["DBSnapshotIdentifier"]):
+                self.assertEqual(self._decide(s).decision, h.KEEP)
+
+    def test_capped_snapshot_of_a_gone_instance_stays_kept(self):
+        d = h.decide_one(snap("db-migrate-demo", age=37, tags={"aa:retain-until": "2027-04-01"}), now=NOW,
+                         retain_days=30, allowlist=ALLOW, live_instances={}, max_age_days=30, since=self.SINCE)
+        self.assertEqual(d.decision, h.KEEP)
+        self.assertTrue(d.orphan)
+
+    def test_ceiling_day(self):
+        created = datetime(2026, 10, 28, 11, 35, tzinfo=timezone.utc)
+        self.assertEqual(h.ceiling_day(created, max_age_days=30, since=self.SINCE).isoformat(), "2026-11-27")
+        self.assertIsNone(h.ceiling_day(created, max_age_days=None, since=self.SINCE))
+        self.assertIsNone(h.ceiling_day(created, max_age_days=30, since=datetime(2026, 11, 1, tzinfo=timezone.utc)))
+
+    def test_run_reads_the_ceiling_from_env(self):
+        snaps = [snap("db-migrate-demo", age=37, tags={"aa:retain-until": "2027-04-01"})]
+        env = dict(ENV, DRY_RUN="false", METRICS_NAMESPACE="AA/RDS", COPY_AGE_SINCE="2026-08-01",
+                   COPY_MAX_AGE_DAYS="30")
+        rds, sns, cw = FakeRds(snaps), FakeSns(), FakeCloudWatch()
+        summary = h.run(rds, sns, env=env, now=NOW, cloudwatch=cw)
+        self.assertEqual(rds.deleted, ["db-migrate-demo"])
+        self.assertEqual(summary["copy_age_days"], {"aa-cis-dev-db": 0.0})
+        self.assertIn("backup ceiling", sns.published[0]["Message"])
+        # Without the variable the same tag keeps the copy (the alarm reports it).
+        rds, sns, cw = FakeRds(snaps), FakeSns(), FakeCloudWatch()
+        summary = h.run(rds, sns, env={k: v for k, v in env.items() if k != "COPY_MAX_AGE_DAYS"}, now=NOW,
+                        cloudwatch=cw)
+        self.assertEqual(rds.deleted, [])
+        self.assertEqual(summary["copy_age_days"], {"aa-cis-dev-db": 37.0})
+
+    def test_bad_ceiling_raises(self):
+        for bad in ("0", "thirty"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                h.run(FakeRds([]), FakeSns(), env=dict(ENV, COPY_MAX_AGE_DAYS=bad), now=NOW)
 
 
 class FakeCloudWatch:

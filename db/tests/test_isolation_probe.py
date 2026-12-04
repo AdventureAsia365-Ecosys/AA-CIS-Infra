@@ -110,6 +110,8 @@ def today_facts():
                             "cross": {"booking.trip_cases": denied("booking"), "tripplanner.sessions": denied("tp")}},
             "booking": {"secret": "booking/dev/database-url", "secret_user": "booking", "current_user": "booking",
                         "cross": {"tripplanner.sessions": denied("tp"), "shared.tenants": denied("shared"),
+                                  # AA-1155: the directory tables stay closed to booking before and after CIS 462
+                                  "shared.admin_users": denied("shared"), "shared.staff_app_grant": denied("shared"),
                                   # tp-009's grant, live until tp-027 (AA-1046) revokes it
                                   "tripplanner.v_inquiry_outbox": {"readable": True, "sqlstate": None}}},
             "tripplanner": {"secret": "tripplanner/dev/database-url", "secret_user": "tripplanner",
@@ -370,7 +372,7 @@ class BuildCellsTest(unittest.TestCase):
         self.assertEqual(st["runtime_grants.booking"], "FAIL")
 
     def test_owner_only_relation_is_exempt_from_the_runtime_baseline(self):
-        # AA-1046 (bk-045): booking.retired_b2c_record is owner-only (REVOKE ALL ... FROM booking). The baseline SQL
+        # AA-1046 (bk-076): booking.retired_b2c_record is owner-only (REVOKE ALL ... FROM booking). The baseline SQL
         # leaves the owner-only relations ($6) out of its relation branch, and only them.
         relation = re.search(r"SELECT 'relation'.*?UNION ALL", p.RUNTIME_MISSING_SQL, re.S).group(0)
         self.assertIn("AND NOT (s.nspname || '.' || c.relname) = ANY($6::text[])", relation)
@@ -390,11 +392,11 @@ class BuildCellsTest(unittest.TestCase):
         f["ownership"]["booking"] = {"offenders": []}
         f["default_acl"]["booking"]["booking"]["rows"] = defacl("booking", "bk_owner", BK_DEFACL)
         rel = "booking.retired_b2c_record"
-        # before bk-045: the archive is absent, nothing is held
+        # before bk-076: the archive is absent, nothing is held
         f["owner_only"] = {"booking": {"booking": {"relations": [{"name": rel, "present": False, "held": None}]}}}
         st, _ = statuses(f)
         self.assertEqual((st["owner_only.booking"], st["runtime_grants.booking"]), ("pass", "pass"))
-        # after bk-045 as written: present, nothing held; runtime_grants does not ask SELECT on it (exempt in SQL)
+        # after bk-076 as written: present, nothing held; runtime_grants does not ask SELECT on it (exempt in SQL)
         f["owner_only"]["booking"]["booking"]["relations"] = [{"name": rel, "present": True, "held": None}]
         st, _ = statuses(f)
         self.assertEqual((st["owner_only.booking"], st["runtime_grants.booking"]), ("pass", "pass"))
@@ -431,14 +433,15 @@ class BuildCellsTest(unittest.TestCase):
                           "FOR ROLE bk_owner IN SCHEMA booking ON FUNCTIONS: booking lacks EXECUTE"])
         cis = p.OWNERS["cis"]
         found = p.default_acl_findings([], cis.runtime_privileges[0], cis, "aa_cis_admin")
-        self.assertEqual(len(found), 8 * 3)          # 8 schemas (no catalog, not the four CIS 299 dropped) x 3 kinds
-        # AA-1105: learn is expected only once CIS 420 (which creates it) is registered (owners.yaml schemas_from).
+        self.assertEqual(len(found), 9 * 3)          # 9 schemas (no catalog, not the four CIS 299 dropped) x 3 kinds
+        # AA-1105: learn is expected only once CIS 420 (which creates it) is registered (owners.yaml schemas_from);
+        # AA-1170: compliance once CIS 466 is.
         rp = cis.runtime_privileges[0]
-        self.assertEqual(p.pending_schemas(rp, {}), frozenset({"learn"}))
-        self.assertEqual(p.pending_schemas(rp, {"420": True}), frozenset())
+        self.assertEqual(p.pending_schemas(rp, {}), frozenset({"learn", "compliance"}))
+        self.assertEqual(p.pending_schemas(rp, {"420": True, "466": True}), frozenset())
         found = p.default_acl_findings([], rp, cis, "cis_owner", p.pending_schemas(rp, {}))
         self.assertEqual(len(found), 7 * 3)
-        self.assertFalse(any("IN SCHEMA learn" in f for f in found))
+        self.assertFalse(any("IN SCHEMA learn" in f or "IN SCHEMA compliance" in f for f in found))
 
     def test_cis_app_grants_keyed_on_244(self):
         f = today_facts()
@@ -470,8 +473,13 @@ class BuildCellsTest(unittest.TestCase):
         # tp-030: AA-1093, the TripPlanner tenant erasure report the CIS offboarding saga reads.
         # bk-057: AA-1093 the Booking erasure report the CIS tenant_erasure_saga reads.
         # tp-034: AA-1126 TripPlanner's AI notice events the CIS worker relays into its bells.
-        self.assertEqual(p.CONSUMER_GRANT_KEYS, ("379", "404", "bk-017", "bk-023", "bk-025", "bk-039", "bk-040", "bk-042",
-                                                 "bk-057", "tp-015", "tp-020", "tp-022", "tp-030", "tp-034"))
+        # 462 / bk-062: AA-1155, the custom staff role transport view and the Booking roles view.
+        # bk-068: AA-1151, the place add-ons TripPlanner reads (supply.place_addons.v1).
+        # bk-073: AA-1148, the supplier identity the CIS content workspace reads (supply.supplier.v1).
+        # bk-079: AA-1189 D2, the per-agency assortment the CIS Content studio reads (booking.assortment.v1).
+        self.assertEqual(p.CONSUMER_GRANT_KEYS, ("379", "404", "462", "bk-017", "bk-023", "bk-025", "bk-039", "bk-040",
+                                                 "bk-042", "bk-057", "bk-062", "bk-068", "bk-073", "bk-079", "tp-015",
+                                                 "tp-020", "tp-022", "tp-030", "tp-034"))
         for k in p.CONSUMER_GRANT_KEYS:
             self.assertIn(k, p.VERSION_KEYS)
             self.assertIn(k, p.KEY_TEXT)
@@ -532,7 +540,7 @@ class BuildCellsTest(unittest.TestCase):
     def test_inquiry_key_view_grants_are_their_own_cells(self):
         # AA-1003 R2: the TP-03 key view waits for tp-022 (contract file, applied by hand); registering tp-022 with
         # its view granted passes its cell. AA-1046: booking.v_ops_inquiry_inbox (bk-035) has no cell any more: Booking
-        # bk-045 drops the view with the B2C half, so its grant to cis_app goes with it.
+        # bk-076 drops the view with the B2C half, so its grant to cis_app goes with it.
         objs = {c[2]: c[3] for c in p.CONSUMER_GRANTS if c[3] in ("bk-035", "tp-022")}
         self.assertEqual(objs, {"tripplanner.v_ops_inquiry_keys": "tp-022"})
         self.assertNotIn("booking.v_ops_inquiry_inbox", {c[2] for c in p.CONSUMER_GRANTS})
@@ -546,7 +554,7 @@ class BuildCellsTest(unittest.TestCase):
         self.assertNotIn("consumer.contract_grants.bk-035", st)
 
     def test_cross_app_cells_name_no_dropped_b2c_table(self):
-        # AA-1046: Booking bk-045 drops booking.customers; a cross-app read of a missing table raises 42P01, not
+        # AA-1046: Booking bk-076 drops booking.customers; a cross-app read of a missing table raises 42P01, not
         # 42501, so the cells read booking.trip_cases (kept; granted to role booking only).
         targets = {t for _r, t, _w in p.CROSS_APP}
         self.assertNotIn("booking.customers", targets)
@@ -665,6 +673,46 @@ class BuildCellsTest(unittest.TestCase):
                 c["missing"] = []
         st, _ = statuses(f)
         self.assertEqual(st["consumer.contract_grants.bk-057"], "pass")
+
+    def test_custom_role_grants_are_their_own_cells(self):
+        # AA-1155: booking reads shared.v_staff_booking_grant (CIS 462) and cis_app reads
+        # booking.v_staff_role_capability (bk-062); each cell waits for its contract file, then passes.
+        objs = {c[2]: (c[0], c[3]) for c in p.CONSUMER_GRANTS if c[3] in ("462", "bk-062")}
+        self.assertEqual(objs, {"shared.v_staff_booking_grant": ("booking", "462"),
+                                "booking.v_staff_role_capability": ("cis_app", "bk-062")})
+        for key in ("462", "bk-062"):
+            f = today_facts()
+            st, _ = statuses(f)
+            self.assertEqual(st[f"consumer.contract_grants.{key}"], "pending")
+            f["catalog"]["registered"] = [key]
+            for c in f["consumer"]["grants"]:
+                if c["from"] == key:
+                    c["missing"] = []
+            st, _ = statuses(f)
+            self.assertEqual(st[f"consumer.contract_grants.{key}"], "pass")
+
+    def test_place_addons_reader_grant_is_its_own_cell(self):
+        # AA-1151: TripPlanner reads booking.v_place_addons (supply.place_addons.v1); the grant comes with the contract
+        # file bk-068, so its cell waits for that apply and passes once bk-068 is registered.
+        objs = {c[2]: (c[0], c[3]) for c in p.CONSUMER_GRANTS if c[3] == "bk-068"}
+        self.assertEqual(objs, {"booking.v_place_addons": ("tripplanner", "bk-068")})
+        f = today_facts()
+        st, _ = statuses(f)
+        self.assertEqual(st["consumer.contract_grants.bk-068"], "pending")
+        f["catalog"]["registered"] = ["bk-068"]
+        for c in f["consumer"]["grants"]:
+            if c["from"] == "bk-068":
+                c["missing"] = []
+        st, _ = statuses(f)
+        self.assertEqual(st["consumer.contract_grants.bk-068"], "pass")
+
+    def test_custom_role_base_tables_stay_cross_app_closed(self):
+        # AA-1155: the view is the only door; booking never reads the directory tables, cis_app never the Booking ones.
+        rows = {(r, t): w for r, t, w in p.CROSS_APP}
+        self.assertEqual(rows[("booking", "shared.admin_users")], ())
+        self.assertEqual(rows[("booking", "shared.staff_app_grant")], ())
+        self.assertEqual(rows[("booking", "shared.staff_role")], ("462",))
+        self.assertEqual(rows[(p.CIS_APP, "booking.staff_role")], ("bk-062",) + p.CIS_APP_LOGIN_KEYS)
 
     def test_cis_app_login_waits_for_set_password(self):
         f = today_facts()
@@ -825,13 +873,40 @@ class LearnSchemaCellsTest(unittest.TestCase):
         self.assertIn("learn", cis.schemas)
         rp = cis.runtime_privileges[0]
         self.assertIn("learn", rp.schemas)
-        self.assertEqual(dict(rp.schemas_from), {"learn": "420"})
+        self.assertEqual(dict(rp.schemas_from), {"learn": "420", "compliance": "466"})
 
     def test_before_420_the_learn_cells_wait(self):
         st, keys = statuses(today_facts())
         self.assertFalse(keys["420"])
         for role in ("booking", "tripplanner", "crm_app", "aa_app_user"):
             self.assertIn(st[f"cross.{role}.learn.learner"], ("pending", "ready"), role)
+
+
+class ComplianceSchemaCellsTest(unittest.TestCase):
+    """AA-1170 (S287): schema compliance is CIS only; every other app role gets 42501, from CIS 466 on."""
+
+    def test_cross_app_rows_wait_for_466(self):
+        rows = {(role, target): when for role, target, when in p.CROSS_APP if target.startswith("compliance.")}
+        self.assertEqual({r for r, _ in rows}, {"booking", "tripplanner", "crm_app", "aa_app_user"})
+        for (role, _), when in rows.items():
+            self.assertIn("466", when, role)
+        self.assertIn("466", p.VERSION_KEYS)
+        self.assertIn("466", p.KEY_TEXT)
+
+    def test_compliance_is_a_cis_runtime_schema_expected_from_466(self):
+        cis = p.OWNERS["cis"]
+        self.assertIn("compliance", cis.schemas)
+        rp = cis.runtime_privileges[0]
+        self.assertIn("compliance", rp.schemas)
+        self.assertEqual(dict(rp.schemas_from)["compliance"], "466")
+        self.assertEqual(p.pending_schemas(rp, {"420": True}), frozenset({"compliance"}))
+        self.assertEqual(p.pending_schemas(rp, {"420": True, "466": True}), frozenset())
+
+    def test_before_466_the_compliance_cells_wait(self):
+        st, keys = statuses(today_facts())
+        self.assertFalse(keys["466"])
+        for role in ("booking", "tripplanner", "crm_app", "aa_app_user"):
+            self.assertIn(st[f"cross.{role}.compliance.control"], ("pending", "ready"), role)
 
 
 class CrmOwnerCellsTest(unittest.TestCase):
@@ -848,9 +923,10 @@ class CrmOwnerCellsTest(unittest.TestCase):
     def test_after_the_train_every_crm_cell_passes(self):
         st, keys = statuses(crm_live_facts())
         # cis_app / CIS runtime -> crm.job also wait for their own X1 keys, which today_facts() leaves false.
-        # AA-1105: crm_app -> learn.learner waits for CIS 420 (schema learn), which crm_live_facts() leaves out.
+        # AA-1105: crm_app -> learn.learner waits for CIS 420 (schema learn), which crm_live_facts() leaves out;
+        # AA-1170: crm_app -> compliance.control waits for CIS 466 the same way.
         crm = {k: v for k, v in st.items() if "crm" in k and not k.startswith(("cross.cis_app.", "cross.cis_runtime."))
-               and k != "cross.crm_app.learn.learner"}
+               and k not in ("cross.crm_app.learn.learner", "cross.crm_app.compliance.control")}
         self.assertTrue(keys["crm_transferred"] and keys["crm_app_password_set"])
         self.assertEqual({k: v for k, v in crm.items() if v != "pass"}, {})
         for cid in ("role.crm_app.noinherit", "nologin.crm_eraser", "registry.crm_owner", "login.crm_app",

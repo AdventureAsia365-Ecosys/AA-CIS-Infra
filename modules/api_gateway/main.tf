@@ -11,7 +11,10 @@ resource "aws_api_gateway_rest_api" "this" {
   endpoint_configuration {
     types = ["REGIONAL"]
   }
-  tags = var.tags
+  # AA-1185: the default execute-api endpoint answers 403 once the stage is updated (deployment trigger below);
+  # clients use the custom domains (aws_api_gateway_domain_name.api_cis below and the api-cis. host).
+  disable_execute_api_endpoint = var.disable_execute_api_endpoint
+  tags                         = var.tags
 }
 
 # AA-1111 (S284, ZAP baseline triage): the answers API Gateway gives itself (missing route 403 "Missing Authentication
@@ -34,6 +37,18 @@ resource "aws_api_gateway_gateway_response" "security_headers" {
   response_type       = each.key
   response_parameters = local.gateway_security_headers
   response_templates  = local.gateway_default_message
+}
+
+# S294 (AA-1111): a request the WAF blocks at the stage gets the WAF's own 403, which already carries the security
+# headers (modules/waf local.security_response_headers). Without this entry WAF_FILTERED falls under DEFAULT_4XX and
+# the gateway adds HSTS and nosniff a second time (ZAP: "Strict-Transport-Security Multiple Header Entries").
+# S295 (AA-1111): status_code is set to the WAF_FILTERED default (403). Left out, AWS still stores 403 and every plan
+# showed "status_code 403 -> null" plus a redeployment of the stage (a diff that never converged).
+resource "aws_api_gateway_gateway_response" "security_headers_waf_filtered" {
+  rest_api_id        = aws_api_gateway_rest_api.this.id
+  response_type      = "WAF_FILTERED"
+  status_code        = "403"
+  response_templates = local.gateway_default_message
 }
 
 # AA-750: the tenant-key TOKEN authorizer (X-API-Key) was removed with its Lambda. No method had
@@ -656,12 +671,19 @@ resource "aws_api_gateway_deployment" "this" {
     aws_api_gateway_integration.redoc,
     aws_api_gateway_integration.docs_oauth2_redirect,
     aws_api_gateway_integration.v1,
-    aws_api_gateway_gateway_response.security_headers, # AA-1111
+    aws_api_gateway_gateway_response.security_headers,              # AA-1111
+    aws_api_gateway_gateway_response.security_headers_waf_filtered, # S294 (AA-1111)
   ]
   triggers = {
     redeployment = sha1(join(",", [
+      # AA-1185: switching the default endpoint off (or back on) takes effect only when the stage is updated
+      # (API Gateway docs, "Disable the default endpoint for REST APIs"): a new deployment does that.
+      tostring(aws_api_gateway_rest_api.this.disable_execute_api_endpoint),
       # AA-1111: the gateway responses' headers and bodies (a change must redeploy the stage, AA-432 trap).
       jsonencode({ for k, r in aws_api_gateway_gateway_response.security_headers : k => [r.response_parameters, r.response_templates] }),
+      # S295: hash only the attributes set in config. response_parameters is unset here: planned as null when the
+      # response is created and read back as {} afterwards, so hashing it changed the hash once more after the apply.
+      jsonencode([aws_api_gateway_gateway_response.security_headers_waf_filtered.status_code, aws_api_gateway_gateway_response.security_headers_waf_filtered.response_templates]), # S294
       aws_api_gateway_integration.root.uri,
       aws_api_gateway_integration.health.uri,
       aws_api_gateway_integration.health_ready.uri, # AA-884: new resource must redeploy the stage
@@ -717,6 +739,9 @@ resource "aws_api_gateway_stage" "dev" {
 
 # AA-876 — stage-wide method defaults (`*/*`): throttling for every method, plus the AA-272 execution logging
 # when var.enable_execution_logging is on (requires the account's aws_api_gateway_account.cloudwatch_role_arn).
+# Detailed (per resource-method) metrics follow var.enable_detailed_metrics, default off (S300): they were tied to
+# the logging flag and cost ~9.6 USD a month in November 2026, growing with every route (S299 cost history 4.5).
+# The API-level metrics (ApiName + Stage) that the CIS ops pages read are free and stay on either way.
 # The default applies to each method separately (its own token bucket), shared by all callers of that method.
 # Was `diagnostic_logging` (count = 0/1, logging only); the moved block keeps the existing object.
 resource "aws_api_gateway_method_settings" "stage_defaults" {
@@ -729,7 +754,7 @@ resource "aws_api_gateway_method_settings" "stage_defaults" {
     throttling_burst_limit = var.stage_throttle_burst_limit
     logging_level          = var.enable_execution_logging ? "INFO" : "OFF"
     data_trace_enabled     = false
-    metrics_enabled        = var.enable_execution_logging
+    metrics_enabled        = var.enable_detailed_metrics
   }
 }
 
@@ -779,7 +804,7 @@ resource "aws_api_gateway_method_settings" "content_throttle" {
     throttling_burst_limit = coalesce(var.content_throttle_burst_limit, var.content_throttle_rate_limit * 2)
     logging_level          = var.enable_execution_logging ? "INFO" : "OFF"
     data_trace_enabled     = false
-    metrics_enabled        = var.enable_execution_logging
+    metrics_enabled        = var.enable_detailed_metrics
   }
 
   depends_on = [aws_api_gateway_method_settings.login_throttle]

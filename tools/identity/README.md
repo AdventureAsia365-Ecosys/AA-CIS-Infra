@@ -9,7 +9,7 @@ PY=/home/nghiep/projects/AA-Ecosys/apps/AA-CIS-App/.venv/bin/python
 T=/home/nghiep/projects/AA-Ecosys/infra/AA-CIS-Infra/tools/identity/workforce_bootstrap.py
 ```
 
-The tool first checks that the credentials are for account 005097885195 (`--expect-account`).
+The tool first checks that the credentials are for acc2 (`--expect-account`; the ID is in the private account map).
 It reuses the AWS CLI assume-role cache, so one MFA prompt covers both the tool and `aws`.
 
 | Command | What it does | Plan step |
@@ -19,8 +19,44 @@ It reuses the AWS CLI assume-role cache, so one MFA prompt covers both the tool 
 | `$PY $T breakglass-init` | Creates the break-glass user (`admin@adventure.asia`, decision D1) or rotates it, adds it to cis-admin and booking-admin, sets a random permanent password, signs in on `aa-workforce-dev-breakglass`, enrols and verifies TOTP, and stores `{username, password, totp_seed, created_at}` in `aa-identity/dev/breakglass`. First it checks that the secret exists (DescribeSecret, metadata only), so a missing secret fails before the user is touched. A `finally` block then revokes the refresh token, signs the user out everywhere and **disables** the user. | A2 |
 | `$PY $T breakglass-verify` | Reads the secret, enables the user, waits for a fresh TOTP window, signs in with password + TOTP, prints the access-token claim summary, then revokes, signs out and **disables** the user (`finally`). | A2 |
 | `$PY $T breakglass-otp-probe` | Root ADR 0006a A4 check (AA-816): does Cognito offer `EMAIL_OTP` (an e-mail code) as a first factor to the TOTP-enrolled break-glass user? Enables the user if it is disabled, then for each of `aa-workforce-dev-breakglass` and `aa-workforce-dev-cis-admin` calls InitiateAuth `USER_AUTH` with **USERNAME + SECRET_HASH only** (client secret read with DescribeUserPoolClient, kept in memory): once with no preference, then with `PREFERRED_CHALLENGE=EMAIL_OTP` unless EMAIL_OTP was already listed. It never sends a password, never answers a challenge, never creates a Secrets Manager client (so no I1 secret alert) and so never gets a token (no token alarm). A `finally` block puts the user back: global sign-out + **disable** if it was disabled at the start; a user that was already enabled is left enabled (with a warning). stdout is one JSON document (`verdict`, per client `no_preference` / `prefer_email_otp` with `challenge`, `available_challenges`, `error`), progress goes to stderr. Exit **0** = EMAIL_OTP not offered on any client, **1** = offered (the finding; Cognito then sends one code e-mail to the mailbox) or inconclusive, **2** = cleanup incomplete (run the printed `admin-disable-user`). Never run it while a break-glass sign-in test is running. | A4 |
+| `$PY $T staff-totp-enroll --email someone@adventure.asia [--client cis-admin\|booking-staff\|crm-staff] [--rotate]` | AA-1111 S2 (root ADR 0006c). **Run it yourself in your own terminal, never through an agent.** Refuses the break-glass address, unknown or disabled users and an already enrolled user without `--rotate`, before any change. Asks the person for a new password twice (hidden; at least 16 characters), sets it permanent, signs in on the staff client, prints the TOTP setup key and an `otpauth://` URI **once** on stderr (the reveal channel, never through the redactor), asks for the 6-digit code from the app (3 tries), verifies it and makes TOTP the preferred MFA. A `finally` block revokes the refresh token and signs the user out everywhere; the user is **never disabled**. Reads the staff client's secret with DescribeUserPoolClient, or, once the client has rotated secrets, from its Secrets Manager key (client_secret_rotate.py location; S303: the cis-admin client is rotated). Runbook: `docs/runbooks/staff-admin-mfa.md`. | AA-1111 |
+| `$PY $T staff-totp-check --email someone@adventure.asia` | AA-1111 S2: asks the password and the current code, signs in, prints the safe access-token claims including `amr` / `acr`, exit **0** only when `amr` holds `otp` (the claim CIS, Booking and the CRM check before their MFA switches go on), **1** otherwise; then revokes and signs out (never disables). | AA-1111 |
 | `$PY $T authorize-url` | Spike: prints the managed-login authorize URL for `cis-admin` with `http://localhost:3000/api/auth/callback/cognito`, PKCE S256. The verifier and state go to `.tmp-session/identity-spike/pkce-pending.json` (mode 0600). | A3 |
 | `$PY $T exchange-code` | Spike: paste the callback URL from the browser (prompted, so it stays out of shell history). The tool checks the state and the redirect URI, exchanges the code with the client secret (read with DescribeUserPoolClient, kept in memory), prints the non-secret claims of the access and ID tokens, then revokes the refresh token. The pending file is deleted. | A3 |
+
+## Pilot day: `e2e_identity_fence.py` (AA-1054)
+
+`e2e_identity_fence.py` lists the Dev-only E2E staff users of the WORKFORCE pool (root ADR 0006a A10 ... A10h: every
+`E2E_*_EMAIL` constant of `accounts/aa365/lambda_src/identity_triggers/workforce.py`, read with `ast`, plus any other
+pool user of the E2E mailbox domain as `unmapped`) with their exception code, a masked label, `in_pool`, `enabled` and
+the Cognito status. It never prints an e-mail address or a Cognito username. It reads the pool with ListUsers only.
+
+| Command | What it does |
+|---|---|
+| `$PY tools/identity/e2e_identity_fence.py` | DRY RUN (the default): the listing, nothing changed. Exit 0. |
+| `$PY tools/identity/e2e_identity_fence.py --json` | The same listing as one JSON document on stdout. |
+| `$PY tools/identity/e2e_identity_fence.py --apply` | **Pilot day only** (tech lead decision S295 sec-Q11): AdminDisableUser + AdminUserGlobalSignOut for every enabled E2E user, then the listing again (read-back). Exit 0 only when every E2E user in the pool reads `enabled: false`; 1 when one stays enabled. Never deletes a user, never touches another address. |
+
+A new `E2E_*_EMAIL` constant in the trigger without a code in `CODES` stops the tool before any AWS call (exit 2) and
+fails `tools/identity/tests/test_e2e_identity_fence.py`. The order of the pilot day (the CIS pilot fence setting first,
+then this tool) is in the root runbook `docs/ops/runbooks/pilot-agency-onboarding.md`, section "Pilot day". Undo, only
+if the pilot is called off: `aws cognito-idp admin-enable-user` per user, by hand.
+
+## IAM users without MFA: `iam_user_mfa_check.py` (AA-1111, S295 audit SA-85)
+
+Read only. Lists the IAM users of one account with `console_login`, `mfa_devices`, `active_access_keys` and a
+verdict (`FLAG` = console password and no MFA device), then one line for the root user from GetAccountSummary (root
+access keys present = `FLAG`; root MFA off = `review`, expected only for a member account under centralized root
+access). User names are masked (`user-<6 hex>`) unless `--show-names`; the output never holds an account ID, an ARN or
+an access key id. The account must be `--expect-account` (default acc2; `''` turns the guard off for another profile).
+
+| Command | What it does |
+|---|---|
+| `$PY tools/identity/iam_user_mfa_check.py` | acc2 (profile `aa365-admin`): the table + the root line. Exit 0 no flag, 1 a flag, 2 usage / account / AWS error. |
+| `$PY tools/identity/iam_user_mfa_check.py --json` | The same as one JSON document (`users`, `root`, `flagged`). |
+| `$PY tools/identity/iam_user_mfa_check.py --profile aa-mgmt --expect-account ''` | Another account (here the management account after `aws sso login --sso-session aa-mgmt-sso`). |
+
+What to do with a flag: `docs/runbooks/iam-user-mfa.md`.
 
 ## What to expect
 
@@ -36,7 +72,7 @@ It reuses the AWS CLI assume-role cache, so one MFA prompt covers both the tool 
   (`breakglass-otp-probe`: exit 2), prints `cleanup INCOMPLETE` with the `admin-disable-user` command to
   run by hand, and does not print `done`/`OK`, even when the main work succeeded.
 - `breakglass-otp-probe` raises neither break-glass alert. After it, confirm the user is disabled:
-  `aws cognito-idp admin-get-user --user-pool-id us-west-1_bCcFvbSOS --username admin@adventure.asia --profile aa365-admin --region us-west-1 --query Enabled`
+  `aws cognito-idp admin-get-user --user-pool-id "$(terraform -chdir=accounts/aa365 output -raw identity_workforce_pool_id)" --username admin@adventure.asia --profile aa365-admin --region us-west-1 --query Enabled`
   (AdminGetUser counts as one MAU; the tool itself uses ListUsers).
 - If `breakglass-init` fails after the new password is set but before the secret is written, it warns
   `break-glass credentials NOT stored`: the previous password is already invalid, so re-run `breakglass-init`.
@@ -72,9 +108,12 @@ partner pool and the other commands the external pool (AA-1134: the EXTERNAL `ci
 | `$PY tools/identity/crm_dev_identity.py web-secret [--apply] [--rotate-session]` | Writes `crm/dev/web` (the `crm_web.tf` secret shell) = `{cognito_client_secret, session_secret}`: the client secret read from the partner pool's `partner-web` client (the default since AA-1134; `--pool external` is refused, the `cis-portal` client is retired), the session secret random and kept on re-runs unless `--rotate-session` (signs every CRM web user out). Run it before the first web task starts. |
 | `$PY tools/identity/crm_dev_identity.py academy-web-secret [--apply] [--rotate-academy-session]` | AA-1105: adds the AA Academy host's two keys to `crm/dev/web`: `academy_cognito_client_secret` (read from the WORKFORCE client `aa-workforce-dev-academy-web`) and `academy_session_secret` (random, kept on re-runs unless `--rotate-academy-session`, never equal to the agency or staff console key). Every other key stays as it is. Run it after the Terraform apply that creates the client and before the next web deploy. |
 | `$PY tools/identity/crm_dev_identity.py web-sentry-dsn [--sentry-dsn DSN] [--apply]` | AA-1111: sets the key `sentry_dsn` of `crm/dev/web`, the server-side DSN of Sentry project `aa-partner-web` (the task maps it as `SENTRY_DSN` once `crm_web_sentry_enabled = true`). `--sentry-dsn` must be an `https://` DSN, or `''` (Sentry off). Without `--sentry-dsn` it only reports `"sentry": "on"`/`"off"`. The value is never printed; every other key stays as it is. Run it BEFORE the apply that turns the flag on. |
+| `$PY tools/identity/crm_dev_identity.py web-mapbox-token --mapbox-token - [--apply]` | AA-948: sets the key `mapbox_public_token` of `crm/dev/web`, the URL-restricted public Mapbox token (`pk.`) of the AA-Partner proposal builder map (the task maps it as `MAPBOX_PUBLIC_TOKEN` once `crm_web_mapbox_enabled = true`). `-` reads the token from stdin, so it stays out of the shell history; a secret `sk.` token is refused; `''` removes the map. Without `--mapbox-token` it only reports `"map": "on"`/`"off"`. The value is never printed; every other key stays as it is. Run it BEFORE the apply that turns the flag on. |
 | `$PY tools/identity/crm_dev_identity.py staff-web-secret [--apply] [--rotate-staff-session]` | AA-1019: adds the AA staff console's two keys to `crm/dev/web`: `staff_cognito_client_secret` (read from the WORKFORCE client `aa-workforce-dev-crm-staff`) and `staff_session_secret` (random, kept on re-runs unless `--rotate-staff-session`, never equal to the agency `session_secret`). The agency keys stay as they are (and `web-secret` now keeps the staff keys). Run it BEFORE the AA-1019 Terraform apply (the `aa-workforce-dev-crm-staff` client already exists; the apply only changes its URLs). Either order works, because the running service ignores task definition changes, but the runbook below uses this one: the task maps both keys and does not start without them. |
 | `$PY tools/identity/crm_dev_identity.py e2e-staff [--apply]` | AA-1019 (root ADR 0006a A10c), Dev only: the AA-Partner staff E2E user `e2e-crm-staff@e2e-mail.lumiguides.it.com` in the WORKFORCE pool, groups exactly `crm-ops` + `crm-support`: AdminCreateUser with `MessageAction=SUPPRESS` and `email_verified=true`, no password, then AdminAddUserToGroup for the missing groups; refuses a user that holds any other group. Needs the AA-1019 trigger (Dev flag on) applied first, or the pre sign-up trigger refuses the address. Sign-in is the e-mail code: it lands in the e2e mailbox prefix `inbound-admin/` (rule `e2e-cognito-admin`), which only the MFA admin role reads. The CRM API lets this identity reach synthetic agencies only. |
 | `$PY tools/identity/crm_dev_identity.py e2e-booking-writers [--apply]` | AA-1087 (root ADR 0006a A10e), Dev only: the write-capable AA-Booking E2E users in the WORKFORCE pool, each in exactly one group: `e2e-booking-staff@` (`booking-sales`), `e2e-booking-maker@` and `e2e-booking-checker@` (`booking-finance`), and since AA-1091 (A10e-2) the pricing checker `e2e-booking-pricing-checker@` (`booking-contracting`), all `@e2e-mail.lumiguides.it.com`. Same steps and refusals as `e2e-staff` (SUPPRESS, `email_verified=true`, no password, refuses a user in any other group). Needs the AA-1087 trigger (Dev flag on) applied first. Codes land in `inbound-admin/` (MFA admin role only). AA-Booking holds each user to its own writes on synthetic agencies only. |
+| `$PY tools/identity/crm_dev_identity.py e2e-custom-maker [--apply]` | AA-1155 (root ADR 0006a A10g), Dev only: the custom-role maker `e2e-custom-maker@e2e-mail.lumiguides.it.com` in the WORKFORCE pool, groups exactly `cis-custom` + `booking-custom`. Same steps and refusals as `e2e-staff`. The two groups grant nothing alone: CIS and Booking read which custom role it holds from its CIS directory row (CIS 462; the CIS Staff page links the row to this user). Needs the AA-1155 trigger (Dev flag on) applied first. Codes land in `inbound-admin/` (MFA admin role only). Proof after Terraform Apply: sign in once and decode the access token; `cognito:groups` is `["booking-custom", "cis-custom"]`. |
+| `$PY tools/identity/crm_dev_identity.py e2e-owner [--apply]` | AA-1176 (root ADR 0006a A10h), Dev only: the E2E owner `e2e-owner@e2e-mail.lumiguides.it.com` in the WORKFORCE pool, groups exactly `booking-admin` + `cis-admin` (an administrator like the tech lead, no CRM group, never the business owner). Same steps and refusals as `e2e-staff`. Its CIS directory row, Booking admin grant and owner marker come from the master run-script `db/scripts/aa1176_e2e_owner_row.py` (DB Migrate `mode=run-script`, CIS 473 applied first), not from this tool. Needs the AA-1176 trigger entry applied first. Codes land in `inbound-admin/` (MFA admin role only). Removal: a CIS owner disables it on Platform › Staff; full removal with the A10 family. |
 
 ### Runbook: an invitee lost the one-time password (AA-939)
 
@@ -177,8 +216,9 @@ and `booking/<env>/admin-web` {`booking_staff_client_secret`}. DRY RUN unless `-
 app; other keys of a secret are kept; a re-run with nothing to change writes nothing.
 
 Order: Terraform apply (creates the shells) -> this tool `--apply` -> the first deploy of each app -> scale each
-app's service (`aa-cis-<env>-admin`, `aa-booking-<env>-admin`) to 1. After a client-secret rotation: run it again,
-then force a new deployment of that app's service.
+app's service (`aa-cis-<env>-admin`, `aa-booking-<env>-admin`) to 1. A client-secret rotation is
+`client_secret_rotate.py` (below), which stores the new value itself; this tool then keeps the stored value (Describe
+returns no secret for a rotated client) and never writes `None`.
 
 ```bash
 python3 tools/identity/staff_web_secret.py            # dry run: which keys would change
@@ -186,6 +226,38 @@ python3 tools/identity/staff_web_secret.py --apply
 ```
 
 Tests: `tools/identity/tests/test_staff_web_secret.py` (fakes, no AWS).
+
+## client_secret_rotate.py — Cognito client secret rotation (AA-1182, key ceremony group 4)
+
+Cognito returns a new client secret value **once**, in the `AddUserPoolClientSecret` response. Once a client has
+rotated secrets, `DescribeUserPoolClient` returns no `ClientSecret` (the CLI prints `None` with `--output text`), so
+"add, then read it back with Describe" loses the value (S296 incident on the CRM M2M client). This tool takes the
+value from the add response, merges it into the client's Secrets Manager key in the same step (memory only, never
+printed), reads it back and compares SHA-256 hashes. If the write or the check fails twice, it first moves the Secrets
+Manager secret back to the version that was AWSCURRENT before the add (a put may have landed even though the read-back
+failed), then deletes the secret it just added (the apps keep the old one) and exits 1. When that move is not safe
+(no earlier version, a version it did not write is current, or the move fails) it KEEPS the new Cognito secret and
+prints the manual steps instead, so the stored value never points at a deleted secret.
+
+Clients (`CLIENTS` in the tool): `crm-m2m`, `partner-web`, `cis-admin`, `breakglass`, `booking-staff`, `crm-staff`,
+`academy-web`, each with its secret, key and the ECS service(s) that read it at task start.
+
+```bash
+python3 tools/identity/client_secret_rotate.py status                                   # ids + dates, never values
+python3 tools/identity/client_secret_rotate.py add --client crm-m2m                     # dry run
+python3 tools/identity/client_secret_rotate.py add --client crm-m2m --apply             # prints the new id + restart command
+python3 tools/identity/client_secret_rotate.py retire --client crm-m2m --keep <new id> --apply
+```
+
+Order per client (two-secret overlap): `add --apply` -> force a new deployment of the printed service(s) and wait
+for it -> check sign-in (staff / agency) or an M2M call (CRM jobs that call Booking / CIS) -> `retire --keep <new id>
+--apply`. `retire` is refused unless the kept id is the newest secret and the Secrets Manager secret changed after it
+was created. `add` is refused while the client already has two secrets. `workforce_bootstrap.py`,
+`staff_web_secret.py` and `crm_dev_identity.py` read the stored copy when Describe returns no secret. To avoid a
+second MFA prompt from boto3, export the CLI credentials and pass `--profile ''` (root `.kiro/steering` pattern).
+
+Tests: `tools/identity/tests/test_client_secret_rotate.py` (fakes plus a botocore Stubber run against the Cognito
+model, no AWS).
 
 ## tripplanner_web_secret.py — TripPlanner frontend on ECS (AA-1038, root ADR 0019 d23)
 
@@ -197,7 +269,8 @@ writes nothing.
 
 Order: Terraform apply (creates the shell) -> this tool `--apply` -> the first AA-TripPlanner-Web Deploy Web Dev ->
 scale `aa-tripplanner-<env>-web` to 1. After a rotation of the CIS purge key: run it again, then force a new
-deployment of the service.
+deployment of the service. `--rotate-session` (AA-1182, key ceremony) replaces the session key, which signs every
+traveller out; then force a new deployment.
 
 ```bash
 python3 tools/identity/tripplanner_web_secret.py                       # dry run: which keys would change

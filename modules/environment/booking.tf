@@ -43,8 +43,8 @@
 #   (api-cis.lumiguides.it.com, api-cis-aa365.lumiguides.it.com) use an EMPTY base path mapping,
 #   which API Gateway does not allow to coexist with a second mapping on the same domain. Booking
 #   gets its own domain api-booking.lumiguides.it.com in custom_domains.tf (AA-818), gated by
-#   var.custom_domains_enabled until the Route 53 NS switch; until then Dev uses this API's default
-#   execute-api endpoint.
+#   var.custom_domains_enabled. AA-1185: the default execute-api endpoint is off while that domain
+#   exists (var.execute_api_endpoint_disabled); every caller uses the custom domain.
 #
 # EXPOSURE: the CIS ALB is internet-facing, but since S235 Phase 0 its security group admits :80
 # only from the VPC CIDR (the VPC-link NLB), so /booking/* is reachable only through this REST API.
@@ -249,8 +249,10 @@ resource "aws_iam_role_policy" "booking_ecs_execution" {
 # aws_iam_role_policy.booking_ecs_task_ops_docs, vouchers / evidence / bills, AA-682; the bucket policy denies every
 # other principal the objects), and
 # s3:PutObject on archive/booking/* of the CIS bronze bucket (aws_iam_role_policy.booking_ecs_task_retention_archive
-# below: the bk_retention_job archive of failed / cancelled jobs before delete, AA-825). No Bedrock, no other S3, no
-# CIS secrets: add them only when a feature needs them.
+# below: the bk_retention_job archive of failed / cancelled jobs before delete, AA-825), and kms:GenerateDataKey /
+# Decrypt on the supplier bank account key under its encryption context (booking_supplier_bank.tf
+# aws_iam_role_policy.booking_ecs_task_supplier_bank, AA-1158 part 2). No Bedrock, no other S3, no CIS secrets: add
+# them only when a feature needs them.
 # -----------------------------------------------------------------------------
 resource "aws_iam_role" "booking_ecs_task" {
   name                 = "${local.bk_name_prefix}-ecs-task-role"
@@ -342,6 +344,7 @@ resource "aws_iam_role_policy" "booking_ecs_task_retention_archive" {
 # override unless ENVIRONMENT is dev / test / local AND this is "true" (fail closed, no default), so only dev sets it.
 # AA-993 G4: JOB_TEST_KINDS ("1" on dev only) registers the test job kind bk_noop_sleep for the worker-drain proof;
 # it stays on dev after the proof, like the CIS one (harmless: exempt, never deploy-blocking; reused by later proofs).
+# AA-1158 part 2: SUPPLIER_BANK_KMS_KEY_ID (booking_supplier_bank.tf), the alias of the supplier bank account key.
 #
 # A change here registers a new revision that the service ignores (ignore_changes below); the next
 # AA-Booking deploy copies the family's LATEST revision (deploy-dev.yml, AA-811) and carries it to the task.
@@ -383,8 +386,16 @@ resource "aws_ecs_task_definition" "booking" {
       { name = "JOB_TEST_KINDS", value = var.environment == "dev" ? "1" : "0" },
       # S263 (AA-1025): the in-app job checks (app/jobs/ops_checks.py) publish their alerts to this topic.
       { name = "ALERTS_TOPIC_ARN", value = var.alerts_topic_arn },
+      # AA-1171: the CIS admin app client of the WORKFORCE pool. Booking accepts its access token on one read route
+      # only, GET /booking/ops/checks (the job check registry the CIS alerts catalogue reads with the staff member's own
+      # token); every staff route keeps accepting the booking-staff client alone. Not a secret (a client id).
+      { name = "COGNITO_CIS_ADMIN_CLIENT_ID", value = var.cognito_workforce_cis_admin_client_id },
       # AA-1093 (S279): the bk_tenant_erase kill switch (booking_variables.tf); "false" unless an approved erasure runs.
       { name = "TENANT_ERASE_APPLY_ENABLED", value = var.booking_tenant_erase_apply_enabled },
+      # AA-1158 part 2: the alias of the supplier bank account key (booking_supplier_bank.tf); the app wraps each bank
+      # account's data key with it (GenerateDataKey / Decrypt under the {purpose, supplier_id} context). A name, not a
+      # secret; empty would make bank account entry and reads answer 503.
+      { name = "SUPPLIER_BANK_KMS_KEY_ID", value = aws_kms_alias.booking_supplier_bank.name },
       ], var.booking_sentry_enabled ? [
       { name = "SENTRY_REQUIRED", value = "true" },
     ] : [])
@@ -522,7 +533,10 @@ resource "aws_api_gateway_rest_api" "booking" {
   endpoint_configuration {
     types = ["REGIONAL"]
   }
-  tags = local.bk_tags
+  # AA-1185: the default execute-api endpoint answers 403 once the stage is updated (deployment trigger below);
+  # clients use api-booking.<zone> (accounts/aa365 custom_domains.tf).
+  disable_execute_api_endpoint = var.execute_api_endpoint_disabled
+  tags                         = local.bk_tags
 }
 
 resource "aws_api_gateway_resource" "booking" {
@@ -603,6 +617,18 @@ resource "aws_api_gateway_gateway_response" "booking_security_headers" {
   response_templates  = local.bk_gateway_default_message
 }
 
+# S294 (AA-1111): a request the WAF blocks at the stage gets the WAF's own 403, which already carries the security
+# headers (modules/waf local.security_response_headers). Without this entry WAF_FILTERED falls under DEFAULT_4XX and
+# the gateway adds HSTS and nosniff a second time (ZAP: "Strict-Transport-Security Multiple Header Entries").
+# S295 (AA-1111): status_code is set to the WAF_FILTERED default (403); left out, every plan showed
+# "status_code 403 -> null" plus a redeployment of the stage (see modules/api_gateway/main.tf).
+resource "aws_api_gateway_gateway_response" "booking_security_headers_waf_filtered" {
+  rest_api_id        = aws_api_gateway_rest_api.booking.id
+  response_type      = "WAF_FILTERED"
+  status_code        = "403"
+  response_templates = local.bk_gateway_default_message
+}
+
 resource "aws_api_gateway_deployment" "booking" {
   rest_api_id = aws_api_gateway_rest_api.booking.id
 
@@ -610,6 +636,8 @@ resource "aws_api_gateway_deployment" "booking" {
   # change forces a new deployment (the CIS AA-432/AA-465 trap).
   triggers = {
     redeployment = sha1(jsonencode([
+      # AA-1185: the default endpoint setting takes effect only when the stage is updated (a new deployment).
+      aws_api_gateway_rest_api.booking.disable_execute_api_endpoint,
       aws_api_gateway_resource.booking.id,
       aws_api_gateway_resource.booking_proxy.id,
       aws_api_gateway_method.booking_any.id,
@@ -624,13 +652,16 @@ resource "aws_api_gateway_deployment" "booking" {
       aws_api_gateway_integration.booking_proxy_any.timeout_milliseconds,
       # AA-1111: the gateway responses' headers and bodies.
       { for k, r in aws_api_gateway_gateway_response.booking_security_headers : k => [r.response_parameters, r.response_templates] },
+      # S295: only attributes set in config (response_parameters is unset: null when planned, {} once read back).
+      [aws_api_gateway_gateway_response.booking_security_headers_waf_filtered.status_code, aws_api_gateway_gateway_response.booking_security_headers_waf_filtered.response_templates], # S294
     ]))
   }
 
   depends_on = [
     aws_api_gateway_integration.booking_any,
     aws_api_gateway_integration.booking_proxy_any,
-    aws_api_gateway_gateway_response.booking_security_headers, # AA-1111
+    aws_api_gateway_gateway_response.booking_security_headers,              # AA-1111
+    aws_api_gateway_gateway_response.booking_security_headers_waf_filtered, # S294 (AA-1111)
   ]
 
   lifecycle {
@@ -825,8 +856,8 @@ output "booking_task_definition_family" {
 }
 
 output "booking_api_base_url" {
-  description = "Dev base URL; health = <this>/booking/health and <this>/booking/health/ready."
-  value       = aws_api_gateway_stage.booking.invoke_url
+  description = "Dev base URL; health = <this>/booking/health and <this>/booking/health/ready. AA-1185: the custom domain while the default execute-api endpoint is off (it answers 403 then)."
+  value       = var.execute_api_endpoint_disabled ? "https://api-booking.${var.dns_zone_name}" : aws_api_gateway_stage.booking.invoke_url
 }
 
 output "booking_database_url_secret_arn" {

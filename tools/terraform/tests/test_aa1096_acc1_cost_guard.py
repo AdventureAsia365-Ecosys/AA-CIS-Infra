@@ -4,8 +4,8 @@ acc1 serves the gateway's Bedrock chat models (AA-1095) and may hold nothing els
 S279 exception: a free AWS Budget and a Cost Anomaly Detection monitor that only send e-mails, never a stop.
 
 What they hold:
-  - accounts/acc1-bedrock holds exactly the invoker role, its inline policy and the three billing resources; no
-    budget action, no SNS topic, no IAM for an action.
+  - accounts/acc1-bedrock holds exactly the invoker role, its inline policy, the three billing resources and (AA-1197)
+    the read-only cost role with its policy; no budget action, no SNS topic, no IAM for an action.
   - the budget counts acc1's own usage only (LinkedAccount = var.account_id: acc1 is the payer of acc3's
     organization), gross of credits, monthly COST; its amount and percentages are variables (50/80/100 % ACTUAL,
     100 % FORECASTED by default).
@@ -53,7 +53,7 @@ def _code(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
 
 
-def test_the_acc1_root_holds_the_invoker_role_and_three_billing_resources_only():
+def test_the_acc1_root_holds_the_invoker_role_three_billing_resources_and_the_cost_reader_only():
     found = set()
     for path in glob.glob(os.path.join(ACC1, "*.tf")):
         found |= set(RESOURCE.findall(_read(path)))
@@ -63,6 +63,9 @@ def test_the_acc1_root_holds_the_invoker_role_and_three_billing_resources_only()
         ("aws_budgets_budget", "acc1_monthly"),
         ("aws_ce_anomaly_monitor", "acc1_spend"),
         ("aws_ce_anomaly_subscription", "acc1_daily"),
+        # AA-1197 (S299, root ADR 0001a Note S299): the read-only cost role (test_aa1197_cost_reader_roles.py).
+        ("aws_iam_role", "cost_explorer_reader"),
+        ("aws_iam_role_policy", "cost_explorer_reader_policy"),
     }
 
 

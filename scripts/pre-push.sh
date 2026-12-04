@@ -14,6 +14,11 @@
 #   scripts/pre-push.sh --self-test   run the selection logic on fixture diffs (plus scratch git repos for the diff)
 #   scripts/pre-push.sh --base REF    diff base (default origin/main; the script never fetches)
 #
+# Lean guard (AA-1161): every mode but --ci also runs tools/repo/lean_guard.py on <base>...HEAD (change-guard.yml job
+# `lean`): a raster image > 500 KiB, > 10 MiB of images, a dist/**/*.zip (the Lambda zips are built by archive_file),
+# an ELF / Mach-O / PE binary or a file > 5 MiB that .lean-allow does not list blocks the push; a missing base is a note.
+# The same check runs tools/repo/gitleaksignore_guard.py (S290): a change that drops a pinned .gitleaksignore line fails.
+#
 # Installed as the pre-push hook by scripts/install-hooks.sh (.githooks/pre-push calls this file).
 # Bypass for one push: git push --no-verify
 #
@@ -74,7 +79,7 @@ MAIN_TOP=$(dirname "$COMMON_DIR")
 # Order here is the run order. tf-validate expands to one check per touched root (tf-validate:<root>).
 # ---------------------------------------------------------------------------------------------------------------
 CHECKS=(tf-fmt tf-validate alb-rule-order connection-budget contract-copy docs-gen docs-lint identity-triggers
-        managed-login-branding migration-guard ops-probe rds-snapshot-expiry secrets-register tf-plan-guard
+        image-scan managed-login-branding migration-guard ops-probe rds-snapshot-expiry secrets-register tf-plan-guard
         hook-self-test)
 
 patterns_for() {
@@ -98,6 +103,9 @@ patterns_for() {
       printf '%s\n' 'accounts/aa365/lambda_src/identity_triggers/**' 'accounts/aa365/lambda_src/identity_triggers_tests/**' \
         'accounts/aa365/identity.tf' 'accounts/aa365/identity_variables.tf' 'accounts/aa365/e2e_mailbox.tf' \
         'tools/identity/**' '.github/workflows/identity-triggers-test.yml' ;;
+    image-scan) # image-scan-test.yml
+      printf '%s\n' 'tools/security/**' 'tools/docs/aws_mask.py' '.github/workflows/image-scan.yml' \
+        '.github/workflows/image-scan-test.yml' ;;
     managed-login-branding) # managed-login-branding.yml
       printf '%s\n' 'accounts/aa365/**' 'tools/terraform/managed_login_branding.py' \
         'tools/terraform/tests/test_managed_login_branding.py' '.github/workflows/managed-login-branding.yml' ;;
@@ -276,7 +284,9 @@ self_test() {
   expect "crm migration copy" "db/migrations/crm/030_x.sql" "migration-guard"
   expect "plan guard tool" "tools/terraform/plan_guard.py" "alb-rule-order tf-plan-guard"
   expect "docs tool" "tools/docs/check_docs_text.py" "docs-gen docs-lint"
-  expect "aws_mask (shared by db)" "tools/docs/aws_mask.py" "docs-gen docs-lint migration-guard tf-plan-guard"
+  expect "aws_mask (shared by db)" "tools/docs/aws_mask.py" "docs-gen docs-lint image-scan migration-guard tf-plan-guard"
+  expect "image scan tool (AA-1164)" "tools/security/image_scan.toml" "image-scan"
+  expect "image scan workflow (AA-1164)" ".github/workflows/image-scan.yml" "image-scan"
   expect "secrets tool" "tools/secrets/register_check.py" "secrets-register"
   expect "contracts" "tools/contracts/contract_copies.json" "contract-copy"
   expect "identity tool" "tools/identity/workforce_bootstrap.py" "identity-triggers"
@@ -395,6 +405,8 @@ fi
 DIRTY=$(git -c core.quotePath=false diff --name-only HEAD | head -1)
 
 mapfile -t SELECTED < <(printf '%s\n' "$CHANGED" | select_checks "$MODE")
+# AA-1161: the lean guard reads the commits, not the diff selection, so it runs on every local push (CI: job `lean`).
+[ "$CI_MODE" = 1 ] || SELECTED+=(lean-guard)
 
 if [ "$LIST_ONLY" = 1 ]; then
   printf 'mode: %s, base: %s, changed files: %s\n' "$MODE" "$BASE" "$(printf '%s' "$CHANGED" | grep -c . || true)"
@@ -497,6 +509,12 @@ run_check() {
   local c=$1 files root tfdata cache scoped reg
   case "$c" in
     tf-fmt)
+      # S301: the static log group retention guard of terraform-plan.yml (stdlib, whole repo, < 1 s) on any .tf change.
+      step "$c" "log group retention (terraform-plan.yml)" "" "$PYQ -B tools/terraform/log_retention_guard.py" \
+        "set retention_in_days (30 app / 365 audit) or add the Lambda's /aws/lambda/<name> group; see tools/terraform/log_retention_guard.py"
+      # AA-1265: the static backup retention guard of terraform-plan.yml (stdlib, whole repo, < 1 s).
+      step "$c" "backup retention (terraform-plan.yml)" "" "$PYQ -B tools/terraform/backup_retention_guard.py" \
+        "keep every tenant-data copy within the backup ceiling (tools/terraform/backup_retention_stores.json, root DM-9.7)"
       if [ -n "$TF_PINNED" ] && command -v terraform >/dev/null 2>&1; then
         local have; have=$(terraform version 2>/dev/null | sed -n '1s/^Terraform v//p')
         [ "$have" = "$TF_PINNED" ] || echo "  note  terraform $have locally, CI pins $TF_PINNED (terraform-plan.yml): fmt rules can differ"
@@ -544,7 +562,7 @@ run_check() {
       step "$c" "front-matter" py:jsonschema,py:yaml "$PYQ tools/docs/check_frontmatter.py"
       step "$c" "ADR index" "" "$PYQ tools/docs/check_adr_index.py docs/adr"
       step "$c" "single-line AWS CLI" "" "$PYQ tools/docs/check_docs_text.py aws-multiline --all"
-      step "$c" "resource IDs" "" "$PYQ tools/docs/check_docs_text.py resource-ids --all --mode warn --block vpc,apigw"
+      step "$c" "resource IDs" "" "$PYQ tools/docs/check_docs_text.py resource-ids --mode warn --block vpc,apigw,arn,account,user-pool,mail $(git ls-files '*.md' ':!:.claude/**' | tr '\n' ' ')"
       step "$c" "internal links (lychee, offline)" bin:lychee "lychee --config tools/docs/lychee.toml './**/*.md'" ;;
     identity-triggers)
       step "$c" "trigger tests" py:pytest "cd accounts/aa365 && $PYQ -m pytest -p no:cacheprovider -q lambda_src/identity_triggers_tests"
@@ -574,10 +592,20 @@ run_check() {
       step "$c" "unittest" "" "cd accounts/aa365 && $PYQ -B -m unittest discover -s lambda_src/rds_snapshot_expiry_tests -v" ;;
     secrets-register)
       step "$c" "pytest" py:pytest,py:yaml "$PYQ -m pytest -p no:cacheprovider -q tools/secrets/tests" ;;
+    image-scan)
+      step "$c" "pytest" py:pytest "$PYQ -m pytest -p no:cacheprovider -q tools/security/tests" ;;
     tf-plan-guard)
       step "$c" "pytest" py:pytest,py:yaml "$PYQ -m pytest -p no:cacheprovider -q tools/terraform/tests"
       step "$c" "guarded fixture is refused" "" \
         "set +e; $PYQ -B tools/terraform/plan_guard.py tools/terraform/tests/fixtures/plan_guarded.json; rc=\$?; set -e; [ \"\$rc\" -eq 1 ] || { echo \"expected exit 1 (refused), got \$rc\" >&2; exit 1; }" ;;
+    lean-guard)
+      step "$c" "lean_guard.py (change-guard.yml lean)" "" \
+        "$PYQ -B tools/repo/lean_guard.py --base $(printf '%q' "$BASE") --allow-missing-base" \
+        "compress images with AA-Ecosys tools/docs/compress_images.py; build artifacts and binaries stay out of git; a justified big file goes in .lean-allow with a reason"
+      # S290: a pinned .gitleaksignore fingerprint is never dropped (old commits stay on refs/pull/*/head).
+      step "$c" "gitleaksignore_guard.py (change-guard.yml lean)" "" \
+        "$PYQ -B tools/repo/gitleaksignore_guard.py --base $(printf '%q' "$BASE") --allow-missing-base" \
+        "after a history rewrite ADD the pins of the new SHAs and keep the old ones; retire a pin only with '# retired <fingerprint> <reason>'" ;;
     hook-self-test)
       step "$c" "--self-test" "" "bash scripts/pre-push.sh --self-test"
       # S273 (AA-1024): hook, this script and the git-init test drop git's repo-local variables (sentinel clone)

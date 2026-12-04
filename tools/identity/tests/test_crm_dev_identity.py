@@ -614,3 +614,155 @@ def test_the_web_task_maps_the_sentry_key_only_behind_its_flag():
     assert f':{tool.SENTRY_DSN_KEY}::" }}' in branch and '{ name = "SENTRY_DSN"' in branch
     assert 'variable "crm_web_sentry_enabled"' in tf and re.search(
         r'variable "crm_web_sentry_enabled" \{[^}]*default\s*=\s*false', tf)
+
+
+# ── AA-1155: the Dev-only custom-role maker (root ADR 0006a A10g) ─────────────────────────────────────────────────────
+CUSTOM_MAKER = "e2e-custom-maker@e2e-mail.lumiguides.it.com"
+
+
+def test_e2e_custom_maker_is_created_with_suppress_and_both_groups(capsys):
+    idp = PerUserWorkforceIdp()
+    assert run(["e2e-custom-maker"], idp) == 0
+    dry = lines(capsys)
+    assert [(r["email"], r["action"], r["groups"]) for r in dry] == [
+        (CUSTOM_MAKER, "would_create", ["cis-custom", "booking-custom"])]
+    assert idp.created == [] and idp.added == []
+    assert run(["e2e-custom-maker", "--apply"], idp) == 0
+    assert [r["action"] for r in lines(capsys)] == ["created"]
+    (created,) = idp.created
+    assert created["MessageAction"] == "SUPPRESS" and "TemporaryPassword" not in created
+    assert {u: sorted(g) for u, g in idp.by_user.items()} == {CUSTOM_MAKER: ["booking-custom", "cis-custom"]}
+    assert run(["e2e-custom-maker", "--apply"], idp) == 0
+    again = lines(capsys)
+    assert [r["action"] for r in again] == ["exists"] and again[0]["groups_added"] == []
+
+
+def test_e2e_custom_maker_matches_the_trigger_and_the_mailbox():
+    workforce = (REPO / "accounts" / "aa365" / "lambda_src" / "identity_triggers" / "workforce.py").read_text()
+    mailbox = (REPO / "accounts" / "aa365" / "e2e_mailbox.tf").read_text()
+    local, groups, _ = tool.E2E_CUSTOM_MAKER
+    assert f'E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_EMAIL = "{local}@e2e-mail.lumiguides.it.com"' in workforce
+    assert f'E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_GROUPS = ("{groups[0]}", "{groups[1]}")' in workforce
+    assert f'"{local}@${{local.e2e_mail_domain}}"' in mailbox
+
+
+def test_e2e_custom_maker_refuses_other_groups_and_other_environments(capsys):
+    idp = PerUserWorkforceIdp({CUSTOM_MAKER: "sub-8"}, groups={CUSTOM_MAKER: {"booking-custom", "booking-admin"}})
+    assert run(["e2e-custom-maker", "--apply"], idp) == 1
+    assert "booking-admin" in capsys.readouterr().err and idp.added == []
+    assert run(["--env", "stg", "e2e-custom-maker", "--apply"], PerUserWorkforceIdp()) == 1
+    assert "Dev only" in capsys.readouterr().err
+
+
+# ── AA-1176: the Dev-only E2E owner (root ADR 0006a A10h) ────────────────────────────────────────────────────────────
+OWNER = "e2e-owner@e2e-mail.lumiguides.it.com"
+
+
+def test_e2e_owner_is_created_with_suppress_and_both_groups(capsys):
+    idp = PerUserWorkforceIdp()
+    assert run(["e2e-owner"], idp) == 0
+    dry = lines(capsys)
+    assert [(r["email"], r["action"], r["groups"]) for r in dry] == [
+        (OWNER, "would_create", ["booking-admin", "cis-admin"])]
+    assert idp.created == [] and idp.added == []
+    assert run(["e2e-owner", "--apply"], idp) == 0
+    assert [r["action"] for r in lines(capsys)] == ["created"]
+    (created,) = idp.created
+    assert created["MessageAction"] == "SUPPRESS" and "TemporaryPassword" not in created
+    assert {a["Name"]: a["Value"] for a in created["UserAttributes"]} == {
+        "email": OWNER, "email_verified": "true", "name": "E2E owner"}
+    assert {u: sorted(g) for u, g in idp.by_user.items()} == {OWNER: ["booking-admin", "cis-admin"]}
+    assert run(["e2e-owner", "--apply"], idp) == 0
+    again = lines(capsys)
+    assert [r["action"] for r in again] == ["exists"] and again[0]["groups_added"] == []
+
+
+def test_e2e_owner_matches_the_trigger_and_the_mailbox():
+    workforce = (REPO / "accounts" / "aa365" / "lambda_src" / "identity_triggers" / "workforce.py").read_text()
+    mailbox = (REPO / "accounts" / "aa365" / "e2e_mailbox.tf").read_text()
+    local, groups, _ = tool.E2E_OWNER
+    assert groups == ("booking-admin", "cis-admin") and "crm-platform-admin" not in groups
+    assert f'E2E_OWNER_TEST_STAFF_EMAIL = "{local}@e2e-mail.lumiguides.it.com"' in workforce
+    assert f'E2E_OWNER_TEST_STAFF_GROUPS = ("{groups[0]}", "{groups[1]}")' in workforce
+    assert f'e2e_mail_owner_recipient = "{local}@${{local.e2e_mail_domain}}"' in mailbox
+
+
+@pytest.mark.parametrize("extra", ["crm-platform-admin", "cis-content", "booking-finance"])
+def test_e2e_owner_refuses_other_groups(extra, capsys):
+    idp = PerUserWorkforceIdp({OWNER: "sub-9"}, groups={OWNER: {"cis-admin", extra}})
+    assert run(["e2e-owner", "--apply"], idp) == 1
+    assert extra in capsys.readouterr().err and idp.added == []
+
+
+@pytest.mark.parametrize("env", ["stg", "prod", "Dev", "dev "])
+def test_e2e_owner_is_dev_only(env, capsys):
+    idp = PerUserWorkforceIdp()
+    assert run(["--env", env, "e2e-owner", "--apply"], idp) == 1
+    assert "Dev only" in capsys.readouterr().err and idp.created == []
+
+
+# AA-948: the builder map's public Mapbox token key. Invented values only (never a real token shape of 60+ chars).
+MAP_TOKEN = "pk.example-public.fake-part"
+
+
+def test_web_mapbox_token_adds_the_key_keeps_every_other_and_never_prints_it(capsys):
+    other = {"cognito_client_secret": "agency-cs", "session_secret": "a" * 40, "sentry_dsn": WEB_DSN}
+    sm = FakeSm({"crm/dev/web": json.dumps(other)})
+    assert run(["web-mapbox-token"], sm=sm) == 0
+    assert lines(capsys)[0] == {"secret": "crm/dev/web", "changed": [], "map": "off", "action": "unchanged"}
+    assert run(["web-mapbox-token", "--mapbox-token", MAP_TOKEN], sm=sm) == 0
+    dry = lines(capsys)[0]
+    assert dry["action"] == "would_write" and dry["changed"] == ["mapbox_public_token"] and dry["map"] == "on"
+    assert sm.writes == []
+    assert run(["web-mapbox-token", "--mapbox-token", MAP_TOKEN, "--apply"], sm=sm) == 0
+    out = capsys.readouterr().out
+    assert MAP_TOKEN not in out and json.loads(out)["action"] == "written"
+    assert json.loads(sm.values["crm/dev/web"]) == {**other, "mapbox_public_token": MAP_TOKEN}
+    assert run(["web-mapbox-token", "--mapbox-token", MAP_TOKEN, "--apply"], sm=sm) == 0
+    assert lines(capsys)[0]["action"] == "unchanged" and len(sm.writes) == 1
+
+
+def test_web_mapbox_token_reads_stdin_and_refuses_a_secret_token(capsys, monkeypatch):
+    import io
+
+    sm = FakeSm({"crm/dev/web": json.dumps({"session_secret": "a" * 40})})
+    monkeypatch.setattr("sys.stdin", io.StringIO(MAP_TOKEN + "\n"))
+    assert run(["web-mapbox-token", "--mapbox-token", "-", "--apply"], sm=sm) == 0
+    assert json.loads(sm.values["crm/dev/web"])["mapbox_public_token"] == MAP_TOKEN
+    capsys.readouterr()
+    assert run(["web-mapbox-token", "--mapbox-token", "sk.example-secret.fake-part", "--apply"], sm=sm) == 1
+    assert "never a secret sk. token" in capsys.readouterr().err
+    assert run(["web-mapbox-token", "--mapbox-token", "", "--apply"], sm=sm) == 0
+    assert lines(capsys)[0]["map"] == "off"
+
+
+class RotatedIdp(FakeWorkforceIdp):
+    """AA-1182 (lesson S296): after a rotation DescribeUserPoolClient returns no ClientSecret at all."""
+
+    def describe_user_pool_client(self, **kw):
+        super().describe_user_pool_client(**kw)
+        return {"UserPoolClient": {"ClientName": "rotated"}}
+
+
+def test_rotated_clients_keep_the_stored_copy_and_session_rotation_still_works(capsys):
+    stored = {"cognito_client_secret": "-".join(["rotated", "partner", "value"]), "session_secret": "a" * 40,
+              "staff_cognito_client_secret": "-".join(["rotated", "staff", "value"]), "staff_session_secret": "b" * 40}
+    sm = FakeSm({"crm/dev/web": json.dumps(stored)})
+    idp = RotatedIdp()
+    assert run(["web-secret", "--apply"], idp, sm) == 0
+    assert lines(capsys)[0]["action"] == "unchanged" and sm.writes == []
+    assert run(["web-secret", "--apply", "--rotate-session"], idp, sm) == 0
+    capsys.readouterr()
+    value = json.loads(sm.values["crm/dev/web"])
+    assert value["cognito_client_secret"] == stored["cognito_client_secret"]  # never None, never lost
+    assert value["session_secret"] != stored["session_secret"]
+    assert run(["staff-web-secret", "--apply"], idp, sm) == 0
+    assert lines(capsys)[0]["action"] == "unchanged"
+
+
+def test_rotated_client_without_a_stored_copy_is_refused(capsys):
+    sm = FakeSm({"crm/dev/web": json.dumps({"session_secret": "a" * 40})})
+    assert run(["web-secret", "--apply"], RotatedIdp(), sm) == 1
+    err = capsys.readouterr().err
+    assert "returns no secret" in err and "client_secret_rotate.py add" in err
+    assert sm.writes == []

@@ -158,9 +158,13 @@ def test_policy_and_env_only_when_the_agency_distribution_is_set():
     # a plan-time boolean: a count must never wait on the new distribution's ARN (unknown until it exists)
     assert "tp_custom_domain_on = var.tripplanner_custom_domains_enabled" in ECS
     assert "tripplanner_custom_domains_enabled            = local.tp_web_edge_on == 1" in MAIN
-    pol = _code(_resource(ECS, "aws_iam_role_policy", "ecs_task_tripplanner_custom_domain"))
+    # AA-1374: a customer managed policy attached to the task role (it was inline until S304)
+    pol = _code(_resource(ECS, "aws_iam_policy", "ecs_task_tripplanner_custom_domain"))
     assert "count = local.tp_custom_domain_on ? 1 : 0" in pol
-    assert "policies/tripplanner_custom_domain.json.tftpl" in pol and "role = aws_iam_role.ecs_task.id" in pol
+    assert "policies/tripplanner_custom_domain.json.tftpl" in pol
+    att = _code(_resource(ECS, "aws_iam_role_policy_attachment", "ecs_task_tripplanner_custom_domain"))
+    assert "count = local.tp_custom_domain_on ? 1 : 0" in att and "role       = aws_iam_role.ecs_task.name" in att
+    assert "policy_arn = aws_iam_policy.ecs_task_tripplanner_custom_domain[0].arn" in att
     assert "protected_cert_arns = jsonencode(var.tripplanner_custom_domain_protected_cert_arns)" in pol
     assert "tag_keys            = jsonencode(local.tp_custom_domain_tag_keys)" in pol
     assert 'TP_AGENCY_DISTRIBUTION_ID' in ECS and 'TP_WEB_BASE_CERT_ARN' not in ECS
@@ -234,9 +238,11 @@ def test_alias_rule_forwards_on_the_site_header_and_the_origin_secret():
 # --- 4. the WAF and the wiring ---------------------------------------------------------------------------------------
 
 def test_waf_rules_match_the_site_header_when_set():
-    assert WAF.count("for_each = local.tp_site_on ? [1] : []") == 3
+    # Three TripPlanner rules, plus the NOT TripPlanner of AA-1165 CloudFrontViewerRateLimit (site header shape only;
+    # its Host fallback is "local.tp_on && !local.tp_site_on").
+    assert WAF.count("for_each = local.tp_site_on ? [1] : []") == 4
     assert WAF.count("for_each = local.tp_site_on ? [] : [1]") == 3
-    assert WAF.count("search_string         = var.tripplanner_site_header.value") == 3
+    assert WAF.count("search_string         = var.tripplanner_site_header.value") == 4
     assert "tp_site_on = local.tp_on && nonsensitive(var.tripplanner_site_header != null)" in WAF
     var = WAF_VARS[WAF_VARS.index('variable "tripplanner_site_header"'):]
     assert "sensitive = true" in var[: var.index("\n}\n")]

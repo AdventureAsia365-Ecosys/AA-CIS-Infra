@@ -413,6 +413,8 @@ resource "aws_iam_role_policy" "crm_ecs_task" {
 # crm_tp_lead_pull calls <this>/trip/m2m/v1/tenants/{agency}/leads with the same M2M_CLIENT and scope
 # tripplanner.leads/deliver (identity_m2m.tf). The CRM refuses to start on a value that is not a lower-case https
 # origin without a path, hence lower() and no trailing slash. Empty would mean not_configured (leads wait at TripPlanner).
+# AA-1185 (S295 audit SA-55): the custom domain api-tripplanner.<zone> (accounts/aa365 custom_domains.tf, the same host
+# the TripPlanner web calls), no longer the default execute-api endpoint, so that endpoint can be switched off later.
 # AA-947 (CRM-19 B2B client): BOOKING_API_URL (var.crm_booking_api_url) with the same M2M_CLIENT (the CRM client holds
 # every booking.b2b scope and cis.catalog/read already, identity_m2m.tf: no Cognito, IAM or secret change).
 # AA-945 (CRM-17 mail, crm_mail.tf local.crm_mail_env / crm_mail_secrets): CRM_INGEST_BUCKET (the ingest bucket the
@@ -478,7 +480,7 @@ resource "aws_ecs_task_definition" "crm_api" {
       # AA-956: the Booking staff admin origin, the S-02 link to flag an incident on a departure (Fix B3).
       { name = "BOOKING_ADMIN_URL", value = var.crm_booking_admin_url },
       # AA-1038: the TripPlanner lead pull (crm_tp_lead_pull); the same M2M_CLIENT secret.
-      { name = "TRIPPLANNER_API_URL", value = lower(trimsuffix(aws_apigatewayv2_api.tripplanner.api_endpoint, "/")) },
+      { name = "TRIPPLANNER_API_URL", value = "https://api-tripplanner.${var.dns_zone_name}" },
       # AA-946: the portal code echo, Dev only (synthetic agencies, no mailbox); the API refuses it elsewhere.
       { name = "PORTAL_OTP_DEV_ECHO", value = var.environment == "dev" ? "true" : "false" },
       # S263 (AA-1025): the in-app ops checks publish their alerts here (task role PublishOpsAlerts).
@@ -774,10 +776,10 @@ resource "aws_cloudwatch_metric_alarm" "crm_no_healthy_task" {
   comparison_operator = "LessThanThreshold"
   threshold           = 1
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [var.alerts_topic_arn]
-  ok_actions          = [var.alerts_topic_arn]
+  alarm_actions       = local.alert_actions.ticket
+  ok_actions          = local.alert_actions.ticket
 
-  tags = merge(var.ecosys_tags, { App = "crm" })
+  tags = merge(var.ecosys_tags, { App = "crm" }, var.alert_tags.ticket, { Component = "api" }) # AA-1171: ticket, service down on Dev (no real users yet)
 }
 
 # -----------------------------------------------------------------------------

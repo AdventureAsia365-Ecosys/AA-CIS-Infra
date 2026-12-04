@@ -41,8 +41,8 @@
 # ANY of its target groups: the Booking admin would restart with it. The site itself is checked live
 # (https://test-wp.<zone>/wp-json/ 200, the live steps of the PR).
 #
-# Security: no browser sign-in (the ALB answers 403 on /wp-login.php, /wp-admin and /xmlrpc.php, and the mu-plugin
-# refuses login_init), DISALLOW_FILE_MODS (no plugin or theme install, no update), both users get random passwords
+# Security: no browser sign-in (the ALB answers 403 on /wp-login.php*, /wp-admin* and /xmlrpc.php*, and the mu-plugin
+# refuses login_init; AA-1185 adds: no XML-RPC method, no anonymous user list or ?author= lookup, security headers), DISALLOW_FILE_MODS (no plugin or theme install, no update), both users get random passwords
 # nobody knows at every start, the publishing user is an editor (posts only), noindex (blog_public 0 + X-Robots-Tag).
 # The secret is unset before apache starts, so PHP never sees it.
 #
@@ -79,9 +79,27 @@ locals {
   # Static file in both document roots (start.sh): the target group health never depends on WordPress itself.
   test_wp_health_path = "/license.txt"
 
-  # wordpress:7.1.4-php8.4-apache, multi-arch index digest (linux/arm64/v8 included), read 09/11/2026 from
+  # wordpress:7.1.5-php8.4-apache, multi-arch index digest (linux/arm64/v8 included), read 25/11/2026 from
   # public.ecr.aws/docker/library/wordpress. A digest, never a tag: the official images are rebuilt under the same tag.
-  test_wp_image = "public.ecr.aws/docker/library/wordpress@sha256:543d2b75f287c76f387cd17dcf2ca5e69745a1c30b754e32414a5e1ef5b8da87"
+  # AA-1164: the 7.1.4 digest of 09/11 moved to the 7.1.5 digest of 21/11 (fixable apache2, zlib1g, linux-libc-dev);
+  # S292: that 21/11 digest went red in the nightly Image Scan from 22/11 (88 gate rows: krb5, glibc and
+  # linux-libc-dev, fixed in Debian 13 point updates). The official image was rebuilt under the same tag; this digest
+  # had no fixable finding at any severity on 25/11 (Trivy 0.70.0, linux/arm64). The new image reaches the running
+  # task at the next Booking admin deploy (the deploy copies the family's latest revision).
+  # S294: the same digest went red on 25/11 on CVE-2026-124851 (libzstd1, fixed in Debian 1.5.7+dfsg-1+deb13u1 after
+  # this image was built on 24/11; no rebuilt digest of the tag upstream yet). It was accepted until 02/12 in the root
+  # exception register and .trivyignore; both entries were removed on 27/11 (S296) once the sidecar stopped running.
+  # AA-1185 (S296, 27/11): still no rebuilt digest upstream (7.1.5-php8.4-apache, php8.5-apache and latest were all
+  # built on 24/11). The site is now off outside E2E test windows (tech lead decision Q10, terraform.tfvars), so no
+  # WordPress image runs and both exception entries are gone. A test window first moves this pin to a digest the
+  # Image Scan passes (runbook docs/runbooks/test-wp-window.md step 1).
+  # S304 (04/12, test window for the live AI-mark publish check): the tag's index digest moved (7aa67f56...), but its
+  # linux/arm64 and linux/amd64 image manifests are the same as before (arm64 0263eb6f..., built 24/11); every apache
+  # tag (7.1.5-php8.4/8.5/8.3-apache, latest) was still built on 24/11. Trivy 0.70.0 (linux/arm64) on the new digest:
+  # one fixable finding at the gate severity, CVE-2026-124851 (libzstd1), so the window carries a dated exception
+  # (root register row + .trivyignore, expiring 05/12) that the closing PR removes. The pin follows the newest index
+  # digest of the tag, as the runbook asks.
+  test_wp_image = "public.ecr.aws/docker/library/wordpress@sha256:7aa67f566e296026d1c318fd052d8d32dca54382cf834a8083c147a5ecc53f23"
 
   # Fetched by start.sh at every start, checksums verified before use (sha256 of the release zip on wordpress.org;
   # sha512 published next to the wp-cli phar on GitHub).

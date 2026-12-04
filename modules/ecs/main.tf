@@ -3,8 +3,33 @@
 # Cluster + IAM + ECR + Task Definition + Service + Auto Scaling
 # ============================================================
 
+data "aws_caller_identity" "current" {}
+
 locals {
   name_prefix = "${var.project}-${var.environment}"
+
+  # AA-1182: what the task role's Secrets Manager and Bedrock grants name (ecs_task_data_access). The account comes
+  # from the caller identity, so no new account ID is written here.
+  task_account_id = data.aws_caller_identity.current.account_id
+  cis_runtime_secret_arns = concat(
+    [for n in var.runtime_secret_names : "arn:aws:secretsmanager:${var.aws_region}:${local.task_account_id}:secret:${var.project}/${var.environment}/${n}-??????"],
+    [
+      # The LLM gateway's vendor keys (AA-CIS-App shared/llm_client/connections.py SECRET_NAME_RE aa-llm/<env>/<name>).
+      "arn:aws:secretsmanager:${var.aws_region}:${local.task_account_id}:secret:aa-llm/${var.environment}/*",
+      # Tenant channel credentials (api/routers/v1_integrations.py, v1_publish.py; written by the statements below).
+      "arn:aws:secretsmanager:${var.aws_region}:${local.task_account_id}:secret:acp/cms/*",
+      "arn:aws:secretsmanager:${var.aws_region}:${local.task_account_id}:secret:acp/social/*",
+    ],
+  )
+  # A cross-region profile (us. / global.) authorizes InvokeModel on the foundation model in the member region that
+  # serves the call, and a global profile also on the region-less foundation-model ARN: "*" in the region matches
+  # both (same list-every-form rule as modules/environment tripplanner.tf tp_embed_model_arns).
+  cis_bedrock_invoke_arns = flatten([
+    for p in var.bedrock_invoke_providers : [
+      "arn:aws:bedrock:*::foundation-model/${p}.*",
+      "arn:aws:bedrock:*:${local.task_account_id}:inference-profile/*.${p}.*",
+    ]
+  ])
 
   # AA-993 G1: the test-only job kind noop_sleep (AA-CIS-App services/jobs/noop_sleep_job.py, deploy-gate exempt) for
   # the worker-drain live proof. Registered only when JOB_TEST_KINDS=1; Dev only, on api AND worker (the verify's
@@ -24,6 +49,8 @@ locals {
     { name = "SES_CONFIGURATION_SET", value = var.ses_configuration_set },
     { name = "ALERTS_TOPIC_ARN", value = var.alerts_topic_arn },
     { name = "ALERT_BOOTSTRAP_EMAIL", value = var.alert_bootstrap_email },
+    # AA-1171 (D5): the page-severity topic; the same admin page manages its e-mail subscriptions ("Page alerts only").
+    { name = "PAGE_TOPIC_ARN", value = var.page_topic_arn },
   ]
 
   # AA-902: the Bedrock / Cost Explorer satellite account ID (shared/llm_client/bedrock_satellite.py
@@ -32,6 +59,9 @@ locals {
   bedrock_satellite_env = [
     { name = "BEDROCK_ACCT_PRIMARY", value = var.bedrock_acct_primary },
     { name = "BEDROCK_ACCT_PAYER", value = var.bedrock_acct_payer },
+    # AA-1171 (D7): the AA management account, so Platform > Alerts > Catalogue names its budgets by account ID
+    # (static rows; no cross-account read). Empty = "ID not configured".
+    { name = "AWS_MGMT_ACCOUNT_ID", value = var.mgmt_account_id },
   ]
 
   # AA-847 lines: the place_shape job's kill switch (AA-CIS-App services/jobs/place_shape_job.py; the job runs on the
@@ -289,23 +319,39 @@ resource "aws_iam_role_policy" "ecs_task_exec_logging" {
   })
 }
 
-resource "aws_iam_role_policy" "ecs_task_policy" {
-  name = "${local.name_prefix}-ecs-task-policy"
-  role = aws_iam_role.ecs_task.id
+# ── AA-1374 (S304): the larger grants of the CIS task role are customer managed policies ──────────────────────────────
+# Every inline policy of a role shares ONE 10,240-character limit (whitespace not counted), and the eleven inline
+# policies of this role reached 10,015 in S303 (Infra #1125 failed PutRolePolicy with LimitExceeded; #1126 folded the
+# grant into an existing statement). The four largest moved, statement for statement, into customer managed policies of
+# the same name (6,144 characters EACH, attached to the role): ecs_task_policy, ecs_task_tripplanner_custom_domain and
+# ecs_task_infra_status_readonly here, cis_ecs_task_alert_recipients in accounts/aa365/alert_recipients.tf. The policy
+# bodies are unchanged, so the role's effective permissions are too (an explicit Deny in a managed policy wins exactly
+# as it did inline). Proof: tools/terraform/iam_role_policies.py plan-diff / compare (normalized action x resource x
+# condition atoms before vs after). Size guard: the same tool's `size` step in terraform-plan.yml fails the required
+# Terraform Plan (dev) check when the inline total or a managed policy of the CIS task / execution roles passes 90 % of
+# its limit. A new CIS task-role grant goes into one of these managed policies (or a new one), never a new inline one
+# (tools/terraform/tests/test_aa1182_tfstate_protection.py pins the seven inline policies that remain).
+#
+# BOOTSTRAP OBJECTS, like ecs_task_data_access below: the CI apply role has no iam:CreatePolicy / CreatePolicyVersion,
+# so creating these policies, and every later change to their text, is a local apply with the MFA admin profile
+# (aa365-admin) from an up-to-date main checkout of accounts/aa365. First rollout in two steps, so the role is never
+# without a grant: (1) a targeted apply of the four aws_iam_policy + four attachments (the old inline policies stay,
+# the grants are doubled for a moment); (2) a full plan that shows only the four inline policy deletes, then its apply.
+# docs/implementation-notes/AA-1374.md has the exact commands. Cost: 0 USD (IAM).
+resource "aws_iam_policy" "ecs_task_policy" {
+  name        = "${local.name_prefix}-ecs-task-policy"
+  description = "CIS ECS task role: tenant channel secret writes, named bronze prefix reads and denies, other-owner secret denies. Local MFA apply only."
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat([
-      {
-        Effect = "Allow"
-        Action = [
-          "s3:GetObject", "s3:PutObject", "s3:ListBucket",
-          "secretsmanager:GetSecretValue",
-          "sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage",
-          "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents",
-          "bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"
-        ]
-        Resource = "*"
-      },
+      # AA-1182 (S296, least privilege for the task role; background in Linear): the first statement of this policy
+      # used to grant S3, Secrets Manager reads, SQS, CloudWatch Logs writes and Bedrock invoke on "*". The named grants
+      # that replace it live in the customer managed policy ecs_task_data_access below, not here: all inline policies
+      # of a role share one 10,240-character limit, and this role's eleven inline policies already render to about
+      # 9.8k without that statement. SQS and CloudWatch Logs writes are gone (no ECS code path uses them; the awslogs
+      # driver writes with the execution role, ECS Exec session logs have their own policy, ecs_task_exec_logging).
+      # The explicit Denies below stay as they are and still win over the managed policy's Allows (S18/S19 master /
+      # migrator DSNs, other owners' prefixes).
       # S263 (AA-1025): the AA-380 PutMetricData grant on namespace "acp" is gone; its only emitter
       # (AA-CIS-App services/acp_produce/metrics.py) had no caller and was deleted.
       # AA-459 — the first runtime-WRITE Secrets Manager use in this codebase (every prior
@@ -466,6 +512,104 @@ resource "aws_iam_role_policy" "ecs_task_policy" {
         }
     ])
   })
+
+  tags = merge(var.tags, { Component = "security" }) # S271 tagging standard (FIN-03)
+
+  # AA-1182: narrow only after the named grants are attached. If the managed policy cannot be created (CI apply before
+  # the bootstrap apply: the apply role has no iam:CreatePolicy), the attachment fails and this policy keeps its old
+  # body, so the CIS tasks never run without their S3, Secrets Manager and Bedrock grants.
+  depends_on = [aws_iam_role_policy_attachment.ecs_task_data_access]
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_policy" {
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.ecs_task_policy.arn
+}
+
+# ── AA-1182 (S296, S295 security audit SA-05 + SA-66): the CIS task role's data grants, named ─────────────────────────
+# What the CIS code calls instead of the old S3 / GetSecretValue / Bedrock invoke on "*" (inventory with the code path
+# per grant: docs/implementation-notes/AA-1182.md):
+#   - S3: the bronze bucket (photos, uploads, docs/learn/ERD reads, retention archive, eval fixtures, batch inputs) and,
+#     in the gold bucket, only the tenant backup prefix exports/tenants/ (AA-CIS-App services/tenant_backup/store.py,
+#     catalogue.object_prefix); the gold bucket's published-tour and webhook objects are out of reach. ListBucket on
+#     gold has no s3:prefix condition on purpose: S3 answers a GET/HEAD of a missing key with 404 only when the caller
+#     may list the bucket, and that check carries no prefix, so a condition would turn the restore drill's
+#     "object_missing" answer into AccessDenied. A listing returns key names only;
+#   - the Booking supply-media read (AA-CIS-App services/supply_content/photos.py; the Booking bucket policy grants the
+#     same read and denies every CIS write, booking_media.tf);
+#   - Secrets: the names in var.runtime_secret_names, the LLM gateway's aa-llm/<env>/* and the tenant channel
+#     credentials acp/cms/* + acp/social/* (written by ecs_task_policy);
+#   - Bedrock: the providers in var.bedrock_invoke_providers on this account.
+# The compliance evidence read lives in accounts/aa365/compliance_evidence.tf.
+#
+# Why a customer managed policy (6,144 characters of its own) and not inline statements: the eleven inline policies of
+# this role shared one 10,240-character limit and rendered to about 9.8k without these grants (offline render
+# 27/11/2026, lane notes); these grants (about 2.3k) would fail PutRolePolicy with LimitExceeded at apply, which a plan
+# does not check. Guards: tools/terraform/tests/test_aa1182_tfstate_protection.py (no new inline policy on this role,
+# policy size budget) and, since AA-1374, the plan-time size gate tools/terraform/iam_role_policies.py size.
+#
+# BOOTSTRAP OBJECT: the CI apply role has no iam:CreatePolicy / CreatePolicyVersion (cicd_crm.tf, cicd_sec.tf), so the
+# policy is created, and later changed, by a local apply with the MFA admin profile (aa365-admin) from an up-to-date
+# main checkout of accounts/aa365, BEFORE the CI apply of the change:
+#   terraform plan / apply -target=module.ecs.aws_iam_policy.ecs_task_data_access
+# The CI apply then attaches it (the task role carries the workload boundary, so AttachRolePolicy is allowed) and only
+# after that narrows ecs_task_policy (depends_on above). Cost: 0 USD (IAM).
+locals {
+  cis_gold_backup_prefix = "exports/tenants/"
+}
+
+data "aws_iam_policy_document" "ecs_task_data_access" {
+  statement {
+    sid       = "CisBronzeObjectReadWrite"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["arn:aws:s3:::${var.bronze_bucket_name}/*"]
+  }
+
+  statement {
+    sid       = "CisGoldTenantBackupReadWrite"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["arn:aws:s3:::${var.gold_bucket_name}/${local.cis_gold_backup_prefix}*"]
+  }
+
+  statement {
+    sid       = "CisBucketList"
+    actions   = ["s3:ListBucket"]
+    resources = ["arn:aws:s3:::${var.bronze_bucket_name}", "arn:aws:s3:::${var.gold_bucket_name}"]
+  }
+
+  statement {
+    sid       = "ReadCisRuntimeSecrets"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = local.cis_runtime_secret_arns
+  }
+
+  statement {
+    sid       = "BedrockInvokeOwnAccountModels"
+    actions   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+    resources = local.cis_bedrock_invoke_arns
+  }
+
+  dynamic "statement" {
+    for_each = var.booking_supply_media_bucket_name == "" ? [] : [var.booking_supply_media_bucket_name]
+    content {
+      sid       = "ReadBookingSupplyMedia"
+      actions   = ["s3:GetObject"]
+      resources = ["arn:aws:s3:::${statement.value}/*"]
+    }
+  }
+}
+
+resource "aws_iam_policy" "ecs_task_data_access" {
+  name        = "${local.name_prefix}-ecs-task-data-access"
+  description = "AA-1182: named S3, Secrets Manager and Bedrock grants of the CIS ECS task role. Local MFA apply only."
+  policy      = data.aws_iam_policy_document.ecs_task_data_access.json
+
+  tags = merge(var.tags, { Component = "security" }) # S271 tagging standard (FIN-03)
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_data_access" {
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.ecs_task_data_access.arn
 }
 
 # AA-1090 R8 — the agency-domain job of the TripPlanner web (AA-CIS-App services/tenant_account/tp_edge.py). Least
@@ -479,11 +623,12 @@ resource "aws_iam_role_policy" "ecs_task_policy" {
 #   Deny                    tagging, untagging and deleting any certificate tagged ManagedBy = terraform (provider
 #                           default_tags: every certificate of this root) and the listed protected certificates.
 # Cost: 0 (IAM). Not merged by auto-merge: an IAM change gets its own review (repo convention).
-resource "aws_iam_role_policy" "ecs_task_tripplanner_custom_domain" {
+# AA-1374: a customer managed policy attached to the task role (bootstrap object, local MFA apply; see ecs_task_policy).
+resource "aws_iam_policy" "ecs_task_tripplanner_custom_domain" {
   count = local.tp_custom_domain_on ? 1 : 0
 
-  name = "${local.name_prefix}-ecs-task-tripplanner-custom-domain"
-  role = aws_iam_role.ecs_task.id
+  name        = "${local.name_prefix}-ecs-task-tripplanner-custom-domain"
+  description = "CIS ECS task role: the TripPlanner agency-domain job (ACM in us-east-1, the agency distribution). Local MFA apply only."
   policy = jsonencode(jsondecode(templatefile("${path.module}/policies/tripplanner_custom_domain.json.tftpl", {
     account_id          = element(split(":", var.tripplanner_agency_distribution_arn), 4)
     distribution_arn    = var.tripplanner_agency_distribution_arn
@@ -492,6 +637,15 @@ resource "aws_iam_role_policy" "ecs_task_tripplanner_custom_domain" {
     tag_keys            = jsonencode(local.tp_custom_domain_tag_keys)
     protected_cert_arns = jsonencode(var.tripplanner_custom_domain_protected_cert_arns)
   })))
+
+  tags = merge(var.tags, { Component = "security" }) # S271 tagging standard (FIN-03)
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_tripplanner_custom_domain" {
+  count = local.tp_custom_domain_on ? 1 : 0
+
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.ecs_task_tripplanner_custom_domain[0].arn
 }
 
 # AA-257 — GET /admin/infra/status (live ECS/RDS/NAT/ElastiCache health, aa-cis-dev-api's
@@ -510,9 +664,11 @@ resource "aws_iam_role_policy" "ecs_task_tripplanner_custom_domain" {
 # Deliberately opened as its own PR, NOT auto-merged — per the repo-wide "no self-added IAM
 # via Terraform auto-merge" convention (same one AA-256's Cost Explorer ask hit), IAM changes
 # get a manual look regardless of CI outcome.
-resource "aws_iam_role_policy" "ecs_task_infra_status_readonly" {
-  name = "${local.name_prefix}-ecs-task-infra-status-readonly"
-  role = aws_iam_role.ecs_task.id
+#
+# AA-1374: a customer managed policy attached to the task role (bootstrap object, local MFA apply; see ecs_task_policy).
+resource "aws_iam_policy" "ecs_task_infra_status_readonly" {
+  name        = "${local.name_prefix}-ecs-task-infra-status-readonly"
+  description = "CIS ECS task role: read-only infrastructure status, cost, metrics, alarm catalogue and own log group search. Local MFA apply only."
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -574,6 +730,30 @@ resource "aws_iam_role_policy" "ecs_task_infra_status_readonly" {
       # AA-1003 R4 part 2 — logs:DescribeLogStreams on the same group: the reader first lists the day's migrator
       # streams (newest last event first, 2-3 pages a day) and then searches only those streams by name; a search by
       # stream prefix alone scanned the api / worker streams too and timed out (18 s for 16 h on Dev, 30/10/2026).
+      # AA-1171 (alerts catalogue P0, S287 decision D1): Platform > Alerts > Catalogue (AA-CIS-App
+      # api/services/alerts_catalogue/) lists every alarm and SNS-notifying EventBridge rule with its App / Severity /
+      # Component / Mutable tags. Read only, cached 5 minutes in Redis, free within the API free tier.
+      # tag:GetResources has no resource-level permission (Resource "*" is the only form AWS accepts; it returns ARNs
+      # and tags, never values); events:ListRules likewise. ListTagsForResource (the fallback when GetResources is
+      # refused) and ListTargetsByRule (which topic a rule notifies) take the alarm / rule ARN, so they are scoped to
+      # this account and region. No write verb: no TagResource (the Mutable tag must stay out of the app's reach), no
+      # PutMetricAlarm (D2: Terraform is the only writer of alarm thresholds), no Budgets read (budgets are shown from
+      # the Terraform docs output, D7).
+      {
+        Sid      = "AlertsCatalogueListRead"
+        Effect   = "Allow"
+        Action   = ["tag:GetResources", "events:ListRules"]
+        Resource = "*"
+      },
+      {
+        Sid    = "AlertsCatalogueScopedRead"
+        Effect = "Allow"
+        Action = ["cloudwatch:ListTagsForResource", "events:ListTargetsByRule", "events:ListTagsForResource"]
+        Resource = [
+          "arn:aws:cloudwatch:${var.aws_region}:005097885195:alarm:*",
+          "arn:aws:events:${var.aws_region}:005097885195:rule/*",
+        ]
+      },
       {
         Sid      = "FilterOwnLogGroup"
         Effect   = "Allow"
@@ -582,6 +762,13 @@ resource "aws_iam_role_policy" "ecs_task_infra_status_readonly" {
       }
     ]
   })
+
+  tags = merge(var.tags, { Component = "security" }) # S271 tagging standard (FIN-03)
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_infra_status_readonly" {
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.ecs_task_infra_status_readonly.arn
 }
 
 # ── CloudWatch Log Group ──────────────────────────────────────
@@ -607,7 +794,8 @@ resource "aws_ecr_repository" "api" {
 resource "aws_ecr_lifecycle_policy" "api" {
   repository = aws_ecr_repository.api.name
   # AA-869: keep 30 deploy images (~1.5 days at the S241 deploy rate, so recent task-def revisions
-  # still have their image for a rollback; ~13 GB, about +0.7 USD/month over 10 images), expire
+  # still have their image for a rollback; estimated ~13 GB / +0.7 USD/month, measured 27-48 GB in November 2026,
+  # 3.68 USD that month at 0.10 USD/GB-month, S299 cost history 4.8), expire
   # untagged layers after 7 days. The frozen :latest image also carries its dev-<sha> tag, so it
   # ages out with rule 2; the task definitions' :latest placeholder then names a missing tag, which
   # is harmless (services ignore task_definition; every deploy rewrites the image).
@@ -764,7 +952,7 @@ resource "aws_ecs_service" "api" {
 
   network_configuration {
     subnets          = var.private_subnet_ids
-    security_groups  = [coalesce(var.sg_api_id, var.sg_app_id)]
+    security_groups  = [var.sg_api_id]
     assign_public_ip = false
   }
 
@@ -931,7 +1119,7 @@ resource "aws_ecs_service" "worker" {
 
   network_configuration {
     subnets          = var.private_subnet_ids
-    security_groups  = [coalesce(var.sg_worker_id, var.sg_app_id)]
+    security_groups  = [var.sg_worker_id]
     assign_public_ip = false
   }
 

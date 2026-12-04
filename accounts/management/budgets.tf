@@ -11,6 +11,8 @@
 # Existing guards inside the member accounts (accounts/aa365 observability.tf + cost_anomaly.tf,
 # accounts/acc3-bedrock cost_guard.tf) keep running; these add the payer's view.
 # Pre-condition: Cost Explorer opened once in this account (README §2 step 5); a monitor cannot be created before.
+# S303 (OC-028): since the Billing Transfer (02/12/2026) this organization is a bill source; AWS Cost Anomaly Detection is
+# not available to bill-source accounts, so the monitors below stay but send nothing; the budgets still alert (README §7b).
 # =============================================================================
 
 locals {

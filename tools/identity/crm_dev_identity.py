@@ -48,6 +48,12 @@ Subcommands
       (Sentry stays off: the web sends nothing without a DSN). Without --sentry-dsn it only reports "sentry": on/off.
       The value is never printed; every other key is kept. Run it BEFORE the apply that turns the flag on (a task
       whose secret lacks a mapped key fails to start), then deploy the web.
+  web-mapbox-token [--mapbox-token TOKEN | --mapbox-token -] [--apply]   (AA-948; no Cognito call, --pool is ignored)
+      Sets the key mapbox_public_token of crm/<env>/web: the URL-restricted public Mapbox token (pk.) of the proposal
+      builder's map, which the task maps as MAPBOX_PUBLIC_TOKEN once AA-CIS-Infra crm_web_mapbox_enabled = true.
+      "-" reads the token from stdin (keeps it out of the shell history). A secret token (sk.) is refused; '' removes
+      the map (the builder shows its "not set up" state). Without --mapbox-token it only reports "map": on/off. The
+      value is never printed; every other key is kept. Run it BEFORE the apply that turns the flag on.
   e2e-staff [--apply]   (AA-1019, root ADR 0006a A10c; WORKFORCE pool, dev only)
       The Dev-only AA-Partner staff E2E user e2e-crm-staff@e2e-mail.<zone> in groups crm-ops + crm-support exactly:
       AdminCreateUser with MessageAction=SUPPRESS and email_verified=true, no password (sign-in is the e-mail code,
@@ -59,6 +65,16 @@ Subcommands
       booking-sales, e2e-booking-maker@ and e2e-booking-checker@ in booking-finance, and (AA-1091, A10e-2)
       e2e-booking-pricing-checker@ in booking-contracting (exactly). Codes land in inbound-admin/ (MFA admin reads
       only). AA-Booking holds each one to its own writes on synthetic agencies (the pricing checker: synthetic plans).
+  e2e-custom-maker [--apply]   (AA-1155, root ADR 0006a A10g; WORKFORCE pool, dev only)
+      The Dev-only custom-role maker e2e-custom-maker@ in cis-custom + booking-custom (exactly), the same way as
+      e2e-staff. The two groups grant nothing alone: CIS and Booking read WHICH custom role from the CIS directory row
+      (CIS 462), which the CIS Staff page links to this Cognito user afterwards. Codes land in inbound-admin/.
+  e2e-owner [--apply]   (AA-1176, root ADR 0006a A10h; WORKFORCE pool, dev only)
+      The Dev-only E2E owner e2e-owner@ in booking-admin + cis-admin (exactly), the same way as e2e-staff: the
+      administrator the orchestrating agent signs in as for live checks (an administrator like the tech lead, never the
+      business owner, no CRM group). Its CIS directory row, Booking grant and owner marker are NOT made here: the master
+      run-script db/scripts/aa1176_e2e_owner_row.py writes them (DB Migrate mode=run-script). Codes land in
+      inbound-admin/ (MFA admin reads only). Removal: root ADR 0006a A10h.
 
   invitee-reset [--invitee crm|studio-viewer|studio-editor] [--apply]   (AA-939, --pool partner)
       Deletes the partner-pool account of an invitee address (AdminDeleteUser) so its next invitation starts from no
@@ -78,6 +94,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import string
 import struct
@@ -116,6 +133,9 @@ ACADEMY_CLIENT = "academy-web"
 SESSION_KEYS = ("session_secret", "staff_session_secret", "academy_session_secret")
 # AA-1111: the CRM web's server-side Sentry DSN key of crm/<env>/web (crm_web.tf maps it while crm_web_sentry_enabled).
 SENTRY_DSN_KEY = "sentry_dsn"
+# AA-948: the builder map's public Mapbox token key of crm/<env>/web (crm_web.tf maps it while crm_web_mapbox_enabled).
+MAPBOX_TOKEN_KEY = "mapbox_public_token"
+MAPBOX_PUBLIC_TOKEN = re.compile(r"^pk\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
 # AA-1087 (root ADR 0006a A10e): the Dev-only write-capable AA-Booking E2E users (local part, exact groups, name); must
 # equal workforce.py E2E_BOOKING_{STAFF,MAKER,CHECKER}_TEST_STAFF_EMAIL / _GROUPS and AA-Booking app/auth/e2e_staff.py.
 E2E_BOOKING_WRITERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
@@ -126,6 +146,14 @@ E2E_BOOKING_WRITERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     # E2E_BOOKING_PRICING_CHECKER_TEST_STAFF_EMAIL / _GROUPS and AA-Booking e2e_staff.E2E_PRICING_CHECKER_EMAIL.
     ("e2e-booking-pricing-checker", ("booking-contracting",), "E2E Booking pricing checker"),
 )
+# AA-1155 (root ADR 0006a A10g): the Dev-only custom-role maker (local part, exact groups, name); must equal workforce.py
+# E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_EMAIL / _GROUPS and AA-Booking app/auth/e2e_staff.py.
+E2E_CUSTOM_MAKER: tuple[str, tuple[str, ...], str] = (
+    "e2e-custom-maker", ("cis-custom", "booking-custom"), "E2E custom role maker")
+# AA-1176 (root ADR 0006a A10h): the Dev-only E2E owner (local part, exact groups, name); must equal workforce.py
+# E2E_OWNER_TEST_STAFF_EMAIL / _GROUPS, AA-CIS-App e2e_staff.E2E_OWNER_TEST_STAFF_EMAIL and AA-Booking
+# app/auth/e2e_staff.E2E_OWNER_EMAIL.
+E2E_OWNER: tuple[str, tuple[str, ...], str] = ("e2e-owner", ("booking-admin", "cis-admin"), "E2E owner")
 PASSWORD_SYMBOLS = "!#$%&*+-=?@^_"
 
 
@@ -272,14 +300,27 @@ class WebClient:
     client_secret: str
 
 
-def web_client(idp: Any, pool_id: str, client_name: str) -> WebClient:
+def web_client(idp: Any, pool_id: str, client_name: str, sm: Any = None, *, env: str = DEFAULT_ENV) -> WebClient:
+    """AA-1182: after a client secret rotation DescribeUserPoolClient returns no value; the stored copy (written by
+    client_secret_rotate.py from the add response) is used then."""
     client_id = find_client_id(idp, pool_id, client_name)
-    client_secret = idp.describe_user_pool_client(UserPoolId=pool_id, ClientId=client_id)["UserPoolClient"].get(
-        "ClientSecret"
-    )
-    if not client_secret:
-        raise ToolError(f"{client_name} has no client secret (it must be a confidential client)")
-    return WebClient(client_id, client_secret)
+    stored = None
+    if sm is not None:
+        stored = (_current_secret(sm, f"crm/{env}/web") or {}).get("cognito_client_secret")
+    return WebClient(client_id, client_secret_value(idp, pool_id, client_id, client_name, stored))
+
+
+def client_secret_value(idp: Any, pool_id: str, client_id: str, client_name: str, stored: Any) -> str:
+    """The app client's secret: DescribeUserPoolClient's value, or (AA-1182, lesson S296) the stored copy when
+    Describe returns none, which is the case once the client has rotated secrets. Neither -> refused, never None."""
+    value = idp.describe_user_pool_client(UserPoolId=pool_id, ClientId=client_id)["UserPoolClient"].get("ClientSecret")
+    if value:
+        return value
+    if isinstance(stored, str) and stored:
+        return stored
+    raise ToolError(f"{client_name}: DescribeUserPoolClient returns no secret (a public client, or one whose secret "
+                    "was rotated) and no copy is stored: rotate it with client_secret_rotate.py add, which writes "
+                    "the value from the add response")
 
 
 def enrol_partner_user(idp: Any, client: WebClient, email: str, temporary: str) -> tuple[str, str]:
@@ -392,7 +433,7 @@ def e2e_users(
                     if pool == "partner"
                     else f"AA-935: e2e test user of the synthetic CRM agency {u.agency} ({u.role}). No password: e-mail code sign-in."
                 )
-                row["secret"] = put_json_secret(
+                row["secret"] = put_json_entry(
                     sm,
                     u.secret_name(env),
                     {"email": email, "sub": sub, "agency": u.agency, "role": u.role, "pool": pool, **credentials},
@@ -432,7 +473,7 @@ def _secret_exists(sm: Any, name: str) -> bool:
         return False
 
 
-def put_json_secret(sm: Any, name: str, value: dict[str, Any], *, description: str) -> dict[str, Any]:
+def put_json_entry(sm: Any, name: str, value: dict[str, Any], *, description: str) -> dict[str, Any]:
     body = json.dumps(value, separators=(",", ":"))
     if _secret_exists(sm, name):
         resp = sm.put_secret_value(SecretId=name, SecretString=body)
@@ -453,19 +494,15 @@ def _current_secret(sm: Any, name: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def web_secret(
+def web_entry(
     idp: Any, sm: Any, pool_id: str, client_name: str, *, env: str, apply: bool, rotate_session: bool
 ) -> dict[str, Any]:
     name = f"crm/{env}/web"
     if not _secret_exists(sm, name):
         raise ToolError(f"{name} does not exist: apply AA-CIS-Infra crm_web.tf first (the secret shell)")
     client_id = find_client_id(idp, pool_id, client_name)
-    client_secret = idp.describe_user_pool_client(UserPoolId=pool_id, ClientId=client_id)["UserPoolClient"].get(
-        "ClientSecret"
-    )
-    if not client_secret:
-        raise ToolError(f"{client_name} has no client secret (it must be a confidential client)")
     current = _current_secret(sm, name) or {}
+    client_secret = client_secret_value(idp, pool_id, client_id, client_name, current.get("cognito_client_secret"))
     session = current.get("session_secret")
     changed = []
     if rotate_session or not isinstance(session, str) or len(session) < 32:
@@ -488,7 +525,7 @@ def web_secret(
     return result
 
 
-def staff_web_secret(
+def staff_web_entry(
     idp: Any, sm: Any, workforce_pool_id: str, client_name: str, *, env: str, apply: bool, rotate_session: bool
 ) -> dict[str, Any]:
     """AA-1019: the staff console's two keys of crm/<env>/web; the agency keys are kept as they are."""
@@ -497,7 +534,7 @@ def staff_web_secret(
                                session_key="staff_session_secret")
 
 
-def academy_web_secret(
+def academy_web_entry(
     idp: Any, sm: Any, workforce_pool_id: str, client_name: str, *, env: str, apply: bool, rotate_session: bool
 ) -> dict[str, Any]:
     """AA-1105: the AA Academy host's two keys of crm/<env>/web; every other key is kept as it is."""
@@ -515,12 +552,8 @@ def _workforce_web_keys(
     if not _secret_exists(sm, name):
         raise ToolError(f"{name} does not exist: apply AA-CIS-Infra crm_web.tf first (the secret shell)")
     client_id = find_client_id(idp, workforce_pool_id, client_name)
-    client_secret = idp.describe_user_pool_client(UserPoolId=workforce_pool_id, ClientId=client_id)[
-        "UserPoolClient"
-    ].get("ClientSecret")
-    if not client_secret:
-        raise ToolError(f"{client_name} has no client secret (it must be a confidential client)")
     current = _current_secret(sm, name) or {}
+    client_secret = client_secret_value(idp, workforce_pool_id, client_id, client_name, current.get(client_key))
     session = current.get(session_key)
     others = {current.get(k) for k in SESSION_KEYS if k != session_key}
     changed = []
@@ -568,6 +601,31 @@ def web_sentry_dsn(sm: Any, *, env: str, dsn: str | None, apply: bool) -> dict[s
     return result
 
 
+def web_mapbox_token(sm: Any, *, env: str, token: str | None, apply: bool) -> dict[str, Any]:
+    """AA-948: the key mapbox_public_token of crm/<env>/web (MAPBOX_PUBLIC_TOKEN of the web task); never printed."""
+    name = f"crm/{env}/web"
+    if not _secret_exists(sm, name):
+        raise ToolError(f"{name} does not exist: apply AA-CIS-Infra crm_web.tf first (the secret shell)")
+    current = _current_secret(sm, name) or {}
+    stored = current.get(MAPBOX_TOKEN_KEY)
+    wanted = stored if token is None else token.strip()
+    if wanted and not (isinstance(wanted, str) and MAPBOX_PUBLIC_TOKEN.match(wanted)):
+        raise ToolError("--mapbox-token must be a public Mapbox token (pk.<...>.<...>), never a secret sk. token")
+    changed = [] if token is None or stored == wanted else [MAPBOX_TOKEN_KEY]
+    result: dict[str, Any] = {"secret": name, "changed": changed, "map": "on" if wanted else "off"}
+    if not changed:
+        result["action"] = "unchanged"
+        return result
+    if not apply:
+        result["action"] = "would_write"
+        return result
+    value = {**current, MAPBOX_TOKEN_KEY: wanted}
+    resp = sm.put_secret_value(SecretId=name, SecretString=json.dumps(value))
+    result["action"] = "written"
+    result["version_id"] = resp.get("VersionId")
+    return result
+
+
 def e2e_staff(idp: Any, workforce_pool_id: str, *, env: str, zone: str, apply: bool) -> dict[str, Any]:
     """AA-1019 (A10c): the Dev-only staff E2E user in crm-ops + crm-support (SUPPRESS, no password, idempotent)."""
     if env != "dev":
@@ -585,6 +643,24 @@ def e2e_booking_writers(idp: Any, workforce_pool_id: str, *, env: str, zone: str
         _ensure_workforce_e2e_user(idp, workforce_pool_id, f"{local}@e2e-mail.{zone}", groups, name, apply=apply)
         for local, groups, name in E2E_BOOKING_WRITERS
     ]
+
+
+def e2e_custom_maker(idp: Any, workforce_pool_id: str, *, env: str, zone: str, apply: bool) -> dict[str, Any]:
+    """AA-1155 (A10g): the Dev-only custom-role maker in exactly cis-custom + booking-custom (SUPPRESS, no password,
+    idempotent)."""
+    if env != "dev":
+        raise ToolError("e2e-custom-maker is Dev only (root ADR 0006a A10g)")
+    local, groups, name = E2E_CUSTOM_MAKER
+    return _ensure_workforce_e2e_user(idp, workforce_pool_id, f"{local}@e2e-mail.{zone}", groups, name, apply=apply)
+
+
+def e2e_owner(idp: Any, workforce_pool_id: str, *, env: str, zone: str, apply: bool) -> dict[str, Any]:
+    """AA-1176 (A10h): the Dev-only E2E owner in exactly booking-admin + cis-admin (SUPPRESS, no password,
+    idempotent). The directory row and the owner marker come from db/scripts/aa1176_e2e_owner_row.py."""
+    if env != "dev":
+        raise ToolError("e2e-owner is Dev only (root ADR 0006a A10h)")
+    local, groups, name = E2E_OWNER
+    return _ensure_workforce_e2e_user(idp, workforce_pool_id, f"{local}@e2e-mail.{zone}", groups, name, apply=apply)
 
 
 def _ensure_workforce_e2e_user(idp: Any, workforce_pool_id: str, email: str, groups: tuple[str, ...], name: str, *,
@@ -659,10 +735,18 @@ def build_parser() -> argparse.ArgumentParser:
     sd = sub.add_parser("web-sentry-dsn", help="AA-1111: the key sentry_dsn of crm/<env>/web (the web's server DSN)")
     sd.add_argument("--sentry-dsn", default=None, help="the aa-partner-web DSN; '' switches Sentry off; omit to report")
     sd.add_argument("--apply", action="store_true")
+    mb = sub.add_parser("web-mapbox-token", help="AA-948: the key mapbox_public_token of crm/<env>/web (builder map)")
+    mb.add_argument("--mapbox-token", default=None,
+                    help="the public pk. token; '-' reads it from stdin; '' removes the map; omit to report")
+    mb.add_argument("--apply", action="store_true")
     es = sub.add_parser("e2e-staff", help="AA-1019: the Dev-only staff E2E user (crm-ops + crm-support)")
     es.add_argument("--apply", action="store_true")
     eb = sub.add_parser("e2e-booking-writers", help="AA-1087: the Dev-only write-capable Booking E2E users")
     eb.add_argument("--apply", action="store_true")
+    ec = sub.add_parser("e2e-custom-maker", help="AA-1155: the Dev-only custom-role maker (cis-custom + booking-custom)")
+    ec.add_argument("--apply", action="store_true")
+    eo = sub.add_parser("e2e-owner", help="AA-1176: the Dev-only E2E owner (booking-admin + cis-admin)")
+    eo.add_argument("--apply", action="store_true")
     r = sub.add_parser("invitee-reset", help="delete the invitee account(s) before the timed invitation E2E (--pool partner)")
     r.add_argument("--invitee", choices=INVITEE_TARGETS, default="crm",
                    help="crm (default): the CRM invitation E2E address; studio-<role>: one AA-979 studio invitee")
@@ -686,24 +770,37 @@ def main(argv: list[str] | None = None, clients: tuple[Any, Any, Any] | None = N
         if args.command == "web-sentry-dsn":
             out(web_sentry_dsn(sm, env=args.env, dsn=args.sentry_dsn, apply=args.apply))
             return 0
-        if args.command in ("staff-web-secret", "academy-web-secret", "e2e-staff", "e2e-booking-writers"):
+        if args.command == "web-mapbox-token":
+            token = sys.stdin.readline() if args.mapbox_token == "-" else args.mapbox_token
+            out(web_mapbox_token(sm, env=args.env, token=token, apply=args.apply))
+            return 0
+        if args.command in ("staff-web-secret", "academy-web-secret", "e2e-staff", "e2e-booking-writers",
+                            "e2e-custom-maker", "e2e-owner"):
             if args.command == "e2e-staff" and args.env != "dev":
                 raise ToolError("e2e-staff is Dev only (root ADR 0006a A10c)")
             if args.command == "e2e-booking-writers" and args.env != "dev":
                 raise ToolError("e2e-booking-writers is Dev only (root ADR 0006a A10e)")
+            if args.command == "e2e-custom-maker" and args.env != "dev":
+                raise ToolError("e2e-custom-maker is Dev only (root ADR 0006a A10g)")
+            if args.command == "e2e-owner" and args.env != "dev":
+                raise ToolError("e2e-owner is Dev only (root ADR 0006a A10h)")
             workforce_pool = f"aa-workforce-{args.env}"
             workforce_id = find_pool_id(idp, workforce_pool)
             if args.command == "e2e-booking-writers":
                 for row in e2e_booking_writers(idp, workforce_id, env=args.env, zone=args.zone, apply=args.apply):
                     out(row)
+            elif args.command == "e2e-owner":
+                out(e2e_owner(idp, workforce_id, env=args.env, zone=args.zone, apply=args.apply))
+            elif args.command == "e2e-custom-maker":
+                out(e2e_custom_maker(idp, workforce_id, env=args.env, zone=args.zone, apply=args.apply))
             elif args.command == "e2e-staff":
                 out(e2e_staff(idp, workforce_id, env=args.env, zone=args.zone, apply=args.apply))
             elif args.command == "academy-web-secret":
-                out(academy_web_secret(idp, sm, workforce_id, f"{workforce_pool}-{ACADEMY_CLIENT}", env=args.env,
-                                       apply=args.apply, rotate_session=args.rotate_academy_session))
+                out(academy_web_entry(idp, sm, workforce_id, f"{workforce_pool}-{ACADEMY_CLIENT}", env=args.env,
+                                      apply=args.apply, rotate_session=args.rotate_academy_session))
             else:
-                out(staff_web_secret(idp, sm, workforce_id, f"{workforce_pool}-{STAFF_CLIENT}", env=args.env,
-                                     apply=args.apply, rotate_session=args.rotate_staff_session))
+                out(staff_web_entry(idp, sm, workforce_id, f"{workforce_pool}-{STAFF_CLIENT}", env=args.env,
+                                    apply=args.apply, rotate_session=args.rotate_staff_session))
             return 0
         pool = args.pool or DEFAULT_POOL.get(args.command, "external")
         if args.command == "web-secret" and pool not in WEB_CLIENT:
@@ -719,7 +816,7 @@ def main(argv: list[str] | None = None, clients: tuple[Any, Any, Any] | None = N
                 out(row)
             return 0
         if args.command == "e2e-users":
-            client = web_client(idp, pool_id, client_name) if pool == "partner" and args.apply else None
+            client = web_client(idp, pool_id, client_name, sm, env=args.env) if pool == "partner" and args.apply else None
             rows = e2e_users(
                 idp,
                 sm,
@@ -738,8 +835,8 @@ def main(argv: list[str] | None = None, clients: tuple[Any, Any, Any] | None = N
                  "created": sum(r["action"] in ("created", "created_enrolled") for r in rows),
                  "seeder": seeder_command(rows)})
         else:
-            out(web_secret(idp, sm, pool_id, client_name, env=args.env, apply=args.apply,
-                           rotate_session=args.rotate_session))
+            out(web_entry(idp, sm, pool_id, client_name, env=args.env, apply=args.apply,
+                          rotate_session=args.rotate_session))
         return 0
     except ToolError as exc:
         print(f"error: {exc}", file=sys.stderr)

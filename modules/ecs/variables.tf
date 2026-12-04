@@ -18,23 +18,16 @@ variable "private_subnet_ids" {
   description = "Private subnets for ECS tasks"
 }
 
-variable "sg_app_id" {
-  type        = string
-  description = "Security group for ECS tasks"
-}
-
-# ADR 0004b (X1 S13c): one security group per caller. When set, the api / worker service uses its
-# own group instead of the shared app group; null keeps sg_app_id (rollback = unset these).
+# ADR 0004b (X1 S13c): one security group per caller. The shared app group these used to fall back to was removed
+# in AA-1185 (S296), so both are required.
 variable "sg_api_id" {
   type        = string
-  default     = null
-  description = "Security group for the api service; null falls back to sg_app_id"
+  description = "Security group of the api service (accounts/aa365 aws_security_group.cis_api)"
 }
 
 variable "sg_worker_id" {
   type        = string
-  default     = null
-  description = "Security group for the worker service; null falls back to sg_app_id"
+  description = "Security group of the worker service (accounts/aa365 aws_security_group.cis_worker)"
 }
 
 variable "target_group_arn" {
@@ -237,6 +230,18 @@ variable "alert_bootstrap_email" {
   default     = ""
 }
 
+variable "page_topic_arn" {
+  description = "AA-1171 (D5) — PAGE_TOPIC_ARN: the page-severity topic whose e-mail subscriptions the admin page manages next to the alerts topic; empty = only the alerts topic is managed."
+  type        = string
+  default     = ""
+}
+
+variable "mgmt_account_id" {
+  description = "AA-1171 (D7) — AWS_MGMT_ACCOUNT_ID: the AA management account ID, shown on the alerts catalogue's static budget rows; empty = not configured."
+  type        = string
+  default     = ""
+}
+
 variable "bedrock_acct_primary" {
   description = "AA-902: acc3 (the only Bedrock satellite, AA-998) account ID, env BEDROCK_ACCT_PRIMARY on api and worker"
   type        = string
@@ -370,4 +375,50 @@ variable "photos_cdn_distribution_arn" {
   description = "AA-835: ARN of the photos CloudFront distribution (accounts/aa365/photos_cdn.tf). Gives the CIS task role cloudfront:CreateInvalidation on it and the worker env PHOTO_CDN_DISTRIBUTION_ID (the supply_media_purge job). Empty = CDN gated off: no grant, no env."
   type        = string
   default     = ""
+}
+
+# ── AA-1182 (S296, S295 security audit SA-05 + SA-66): the task role's S3, Secrets Manager and Bedrock grants
+# (ecs_task_data_access, a customer managed policy) name what the CIS code calls instead of "*". Each list below is the
+# inventory in docs/implementation-notes/AA-1182.md (code path per entry); a new bucket, secret or Bedrock provider the
+# CIS code starts to use needs a line here first, applied locally with the MFA admin profile (bootstrap object).
+variable "gold_bucket_name" {
+  description = "AA-1182: the CIS gold bucket (modules/s3). The task role reads and writes only its tenant backup prefix exports/tenants/ (AA-CIS-App services/tenant_backup/store.py) and may list it; published-tour and webhook objects stay out of reach."
+  type        = string
+}
+
+variable "booking_supply_media_bucket_name" {
+  description = "AA-1182: the Booking supply-media bucket (modules/environment booking_media.tf). CIS reads supplier photos there (AA-CIS-App services/supply_content/photos.py); the bucket policy grants the same read and denies every CIS write. Empty = no grant."
+  type        = string
+  default     = ""
+}
+
+variable "runtime_secret_names" {
+  description = "AA-1182: secrets under <project>/<environment>/ the CIS code reads by name at run time with the task role (GetSecretValue). Values injected by the task definition (DATABASE_URL, JWT_SECRET, ADMIN_SECRET, OPENAI_API_KEY, DATAFORSEO_*, REDIS_AUTH_TOKEN) are read by the execution role and are not listed. Code path per name: docs/implementation-notes/AA-1182.md."
+  type        = list(string)
+  default = [
+    "rds-app-user",                # api/core/aa544_tenant_pool.py (tenant pool, aa_app_user)
+    "admin-secret-preview",        # api/core/staff_credential.py (deleted secret: kept so the read stays ResourceNotFound, not AccessDenied)
+    "typesafe",                    # shared/secrets.py + shared/llm_client/connections.py (provider kind)
+    "dataforseo",                  # shared/llm_client/connections.py (provider kind)
+    "geoapify",                    # shared/secrets.py + shared/llm_client/connections.py (provider kind)
+    "gdrive-photo-reader",         # services/photos/drive.py
+    "sentry-dsn-api",              # shared/sentry_init.py
+    "tripplanner-revalidate-hmac", # services/jobs/tripplanner_purge_job.py
+  ]
+
+  validation {
+    condition     = alltrue([for n in var.runtime_secret_names : can(regex("^[a-z0-9][a-z0-9-]*$", n)) && !contains(["rds", "db-migrator"], n)])
+    error_message = "runtime_secret_names are bare secret names (lower case, digits, dashes); never rds or db-migrator (the master and migrator DSNs stay denied)."
+  }
+}
+
+variable "bedrock_invoke_providers" {
+  description = "AA-1182 (SA-66): Bedrock model providers the CIS task role may invoke on this account directly (the acc2 rows of shared.llm_model_deployment and the embedding models: Amazon Nova / Titan, Anthropic, Cohere Embed v4, Meta Llama 4, Moonshot Kimi). The grant covers their foundation models in any region and this account's cross-region inference profiles (us. / global.) of them. Chat on acc1 / acc3 goes through the satellite roles and is not limited here."
+  type        = list(string)
+  default     = ["amazon", "anthropic", "cohere", "meta", "moonshotai"]
+
+  validation {
+    condition     = length(var.bedrock_invoke_providers) > 0 && alltrue([for p in var.bedrock_invoke_providers : can(regex("^[a-z0-9-]+$", p))])
+    error_message = "bedrock_invoke_providers are lower-case provider prefixes of Bedrock model ids (e.g. cohere), at least one."
+  }
 }

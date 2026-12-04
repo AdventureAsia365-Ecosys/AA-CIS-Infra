@@ -1,6 +1,6 @@
 # =============================================================================
-# AA-246 Track B — account 005097885195 (aa365), us-west-1
-# db_password is NOT set here — supply via TF_VAR_db_password before plan/apply.
+# AA-246 Track B — account acc2 (aa365), us-west-1
+# No db_password: RDS manages the master password in Secrets Manager (AA-1182, modules/rds).
 # Values marked REPLACE_ME are placeholders: enough for `terraform plan` to
 # succeed (plain string interpolation, no data-source validation), but MUST
 # be replaced with real values before `terraform apply`.
@@ -19,9 +19,8 @@ private_subnet_cidrs = ["10.2.10.0/24", "10.2.11.0/24"]
 db_subnet_cidrs      = ["10.2.20.0/24", "10.2.21.0/24"]
 
 db_username = "aa_cis_admin"
-# db_password — export TF_VAR_db_password before running plan/apply
 
-# ALB HTTPS + API Gateway custom domain (issued in account 005097885195)
+# ALB HTTPS + API Gateway custom domain (issued in account acc2)
 acm_certificate_arn = "arn:aws:acm:us-west-1:005097885195:certificate/257ca800-d552-4db7-8ad0-b6ddb72fbed0"
 domain_name         = "api-cis-aa365.lumiguides.it.com"
 
@@ -30,10 +29,10 @@ task_memory           = 1024
 service_desired_count = 1
 
 # Secrets NOT covered by modules/secrets data sources — create manually in
-# account 005097885195 first, then replace with the real ARNs.
-# (secret_rds_arn / secret_dataforseo_arn are wired via module.secrets outputs
-# instead — those two secrets MUST exist under names "aa-cis/dev/rds" and
-# "aa-cis/dev/dataforseo" before `terraform plan` will succeed at all.)
+# account acc2 first, then replace with the real ARNs.
+# (secret_dataforseo_arn is wired via a module.secrets output instead: the secret
+# "aa-cis/dev/dataforseo" MUST exist before `terraform plan` will succeed at all.
+# AA-1182: the old master DSN secret is no longer looked up.)
 secret_openai_arn = "arn:aws:secretsmanager:us-west-1:005097885195:secret:aa-cis/dev/openai-key-Wcxuae"
 secret_admin_arn  = "arn:aws:secretsmanager:us-west-1:005097885195:secret:aa-cis/dev/admin-secret-gudNmP"
 secret_jwt_arn    = "arn:aws:secretsmanager:us-west-1:005097885195:secret:aa-cis/dev/jwt-secret-KOjq6l"
@@ -53,6 +52,13 @@ booking_github_repo_id = "1418188499"
 
 # AA-Partner (S248, AA-933): immutable GitHub repo id — pins the aa-crm-dev-app-deploy OIDC trust to this repo.
 crm_github_repo_id = "1430388300"
+
+# AA-1192 (S298): the commercial site repo AA-Website; turns on the aa-website-dev-deploy OIDC role.
+website_github_repo_id = "1476204368"
+
+# AA-1192 (S298, tech lead 29/11/2026): site v2 on a sub-domain of the Dev domain (noindex kept). The name is in the
+# lumiguides.it.com zone, so the certificate, its validation record and the alias A / AAAA records are all made here.
+website_domain = "partners.lumiguides.it.com"
 
 # AA-939 (S249): the CRM web signs in with the partner pool (partner-web client, MFA required). The e2e users exist on
 # the partner pool and are members of the synthetic agencies; after the apply: crm_dev_identity.py web-secret --pool
@@ -87,6 +93,11 @@ crm_web_sentry_enabled = true
 
 # AA-828 (S238): CIS spend budget alert e-mails (job ops_alert_email, SES) go to this inbox on Dev.
 cis_ops_alert_email = "nghieppham@adventure.asia"
+
+# AA-1185 (S295 audit SA-38, S304): DMARC aggregate reports (rua) go to rua@dmarc.<zone>, received by SES into a
+# private bucket (dmarc_reports.tf, kept dmarc_report_retention_days = 30 by default). The policy stays p=none until 2-4
+# weeks of reports show every sender aligned. The earlier ops inbox on another domain is dropped: it needed an
+# authorization record in a zone this Terraform does not control.
 
 # AA-908 (S250): the shared Cognito web ACL with the rate rules on the WORKFORCE, EXTERNAL and PARTNER pools
 # (about $9/month: $5 ACL + 4 rules; Nghiep's go in the S250 pre-approval).
@@ -129,15 +140,26 @@ org_access_adopt_existing_role = false
 
 # AA-1060 (test_wp_edge.tf, modules/environment test_wp.tf): the WordPress test site sidecar on the Booking admin task.
 # Step 1: container in the task definition, target group, ALB rules, DNS record, security group port.
-# Step 2 (on since the Booking admin runs a revision with the container): the service registers it in the target group.
-test_wp_enabled          = true
-test_wp_service_attached = true
+# Step 2 (after a Booking admin deploy has put a revision with the container on the service): the service registers
+# it in the target group.
+# AA-1185 (S295 security audit, tech lead decision Q10): OFF outside an E2E test window. A window turns step 1 on,
+# deploys the Booking admin, turns step 2 on, and both go back to false when the checks are done (runbook: Infra
+# docs/runbooks/test-wp-window.md). Off, no WordPress image runs, so the nightly Image Scan has nothing to report on it.
+# While a window is open, one dated "# Test window: opened <date>, closes by <date>" line sits right above the switches
+# (tools/terraform/tests/test_aa1060_test_wp.py: at most 2 days, every .trivyignore entry expires by the close date);
+# the closing PR removes that line with both switches.
+test_wp_enabled          = false
+test_wp_service_attached = false
 
 # AA-1092 (S278 audit M24, pre-PII): the shared REGIONAL web ACL (modules/waf) on the CIS and Booking REST API stages,
 # where WAF sees the real client IP: per-IP RateLimit1000 for api-cis / api-booking (NAT egress scoped out), the API
 # hosts scoped out of GeoBlock. No new ACL and no new rule (no fixed fee): about 0.60 USD per million requests
 # inspected (Dev: well under 1 million a month, estimate < 0.60 USD/month). The IP set is free.
 waf_protect_rest_api_stages = true
+
+# AA-1165 (S286 decision D10, about 1 USD/month: one WAF rule, no new ACL): CloudFrontViewerRateLimit BLOCKS with a 429
+# past crm_edge_rate_limit (variable default). The COUNT window ran first (docs/waf-count-review.md); to observe again,
+# set crm_edge_rate_count_only = true here.
 
 # AA-1112 (S284, tech lead approved 18/11/2026): the CRM job-row retention may run live on Dev; the admin switch
 # crm.retention.job_dry_run (maker-checker, Settings page) still has to be turned off as well.

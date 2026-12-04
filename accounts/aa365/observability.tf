@@ -1,10 +1,10 @@
 # =============================================================================
 # S102 Phase 3a — Observability/governance gaps found in the Phase 1 audit on
-# account 005097885195: 0 SNS topics, 0 AWS Budgets, 0 CloudTrail trails.
+# account acc2: 0 SNS topics, 0 AWS Budgets, 0 CloudTrail trails.
 # AA-284 (alerting) + AA-287 (budgets) + AA-286 (CloudTrail).
 #
 # AA-61 originally created aa-cis-dev-acp-alerts + a DLQ-depth alarm on
-# account 1 (867490540162, decommissioned). That resource is gone with the
+# account 1 (acc1, decommissioned). That resource is gone with the
 # account — this is a fresh build on account 2, not an import/fix.
 #
 # NOTIFICATIONS: state alarms e-mail on ALARM and OK, event alarms on ALARM only (S263 alert diet, AA-1025;
@@ -101,14 +101,14 @@ resource "aws_cloudwatch_metric_alarm" "rds_cpu_high" {
   threshold           = 80
   treat_missing_data  = "notBreaching" # AA-832: data standard C4.1a (was the default "missing")
   alarm_description   = "RDS ${local.name_prefix}-db CPU above 80% for 15 minutes.${local.runbook_suffix.database}"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alert_actions.ticket
+  ok_actions          = local.alert_actions.ticket
 
   dimensions = {
     DBInstanceIdentifier = "${local.name_prefix}-db"
   }
 
-  tags = merge(local.shared_tags, { Issue = "AA-284", Component = "observability" })
+  tags = merge(local.shared_tags, { Issue = "AA-284", Component = "observability" }, local.alert_tags.ticket, { Component = "db" }) # AA-1171: ticket, RDS capacity early warning, the database is up
 }
 
 # -----------------------------------------------------------------------------

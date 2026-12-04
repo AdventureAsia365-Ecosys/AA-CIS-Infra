@@ -47,6 +47,11 @@ sso_users = {
 # so the path is tested before the move. Remove an ID once its account is in member_accounts.
 # org_access_pending_account_ids = ["<12-digit id of the nonprod account>"]
 
+# AA-1197 (S299): the nonprod (infrastructure) account whose CIS ECS task role assumes AA4-CostExplorer-Reader
+# (cost_explorer_reader.tf). Leave unset (no role) until the tech lead applies it locally; set the same line in the
+# MGMT_TFVARS secret, or a CI plan or drift run wants to destroy the role.
+# cost_reader_caller_account_id = "<12-digit id of the nonprod account>"
+
 # Add an entry only after the account is in the organization (README §6). Start with ou = "transitional" (SCP 1
 # only), move to its own OU after the checks of README §6 step 7. ou = "root" (no SCP) is for a rollback only.
 member_accounts = {

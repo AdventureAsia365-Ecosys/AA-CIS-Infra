@@ -39,6 +39,15 @@ resource "aws_db_parameter_group" "main" {
     value = "0"
   }
 
+  # AA-1265: "terse" leaves DETAIL, HINT, QUERY and CONTEXT out of the server log. Those lines can carry row values
+  # (a constraint error logs "DETAIL: Key (email)=(...) already exists" or "Failing row contains (...)"), and this log
+  # is exported to CloudWatch, where erased tenant data would outlive the erasure promise. The client still receives
+  # the full error. Dynamic and engine-default, so "immediate" applies it to new sessions with no reboot.
+  parameter {
+    name  = "log_error_verbosity"
+    value = "terse"
+  }
+
   parameter {
     name  = "log_lock_waits"
     value = "1"
@@ -106,7 +115,8 @@ resource "aws_db_parameter_group" "main" {
 }
 
 # RDS creates /aws/rds/instance/<id>/postgresql on the first export with no expiry; creating it
-# first lets Terraform own the retention (365 days, security log class, AA-872).
+# first lets Terraform own the retention (var.log_retention_days: 365 by default, the security log class of AA-872;
+# Dev passes 30 since AA-1265, because the log written before log_error_verbosity = terse can hold row values).
 resource "aws_cloudwatch_log_group" "postgresql" {
   name              = "/aws/rds/instance/${local.name_prefix}-db/postgresql"
   retention_in_days = var.log_retention_days
@@ -130,7 +140,12 @@ resource "aws_db_instance" "main" {
 
   db_name  = var.db_name
   username = var.db_username
-  password = var.db_password
+  # AA-1182 (S297): RDS manages the master password in Secrets Manager (secret rds!db-<id>, JSON {username, password},
+  # aws/secretsmanager key). Turning it on is an in-place ModifyDBInstance that RDS applies at once whatever
+  # apply_immediately says, with no reboot and no downtime; RDS sets a new random master password at that moment, so
+  # the old one stops working. No password argument and no TF_VAR_db_password from here on. Rotation schedule: the
+  # aws_secretsmanager_secret_rotation below (the RDS default is every 7 days).
+  manage_master_user_password = true
 
   db_subnet_group_name   = var.db_subnet_group_name
   vpc_security_group_ids = [var.sg_rds_id]
@@ -154,7 +169,9 @@ resource "aws_db_instance" "main" {
   deletion_protection = true
 
   # Backup. ADR 0019 d16 (S265, tech lead yes): 14 days for the pilot window; free up to the provisioned DB storage
-  # in the region, then 0.095 USD per GB-month (estimated under 1 USD a month). In-place modify, no reboot.
+  # in the region, then 0.095 USD per GB-month. The "under 1 USD a month" estimate was wrong: the 7 extra days add
+  # ~41 GB, ~3.9 USD/month; charged backup in total ran 4-12 USD/month in November 2026 (S299 cost history 4.3).
+  # In-place modify, no reboot.
   backup_retention_period = 14
   backup_window           = "03:00-04:00"
   maintenance_window      = "mon:04:00-mon:05:00"
@@ -170,13 +187,32 @@ resource "aws_db_instance" "main" {
     Name = "${local.name_prefix}-db"
   })
 
-  # AA-267: RDS password rotated outside Terraform in the past (proven via
-  # direct connect + Secrets Manager cross-check, S93 07/07/2026). TF_VAR
-  # value is correct; state itself is stale. Ignore drift instead of
-  # re-applying a password value on every plan.
+  # AA-267 / AA-1182: the state still holds the long-dead password of the pre-S93 era (never valid since S93; RDS owns
+  # the password now). Keeping password ignored means the switch to manage_master_user_password plans without a
+  # password diff (an update would otherwise send an empty MasterUserPassword next to ManageMasterUserPassword).
   lifecycle {
     ignore_changes = [password]
   }
 
   depends_on = [aws_cloudwatch_log_group.postgresql]
+}
+
+# AA-1182 (S297): the RDS-managed master secret rotates every var.master_password_rotation_days (180, tech lead S295)
+# instead of the RDS default of 7 days. RDS owns the secret and its rotation function; Secrets Manager only takes the
+# schedule (no rotation_lambda_arn for a managed secret). rotate_immediately = false: enabling the management already
+# set a fresh password, so no second rotation right after the apply. Each RDS rotation changes the password without a
+# restart; readers fetch the secret per run (DB Migrate) and no app logs in as the master.
+# Two applies (review S297): provider 6.69.1 does not mark master_user_secret unknown when
+# manage_master_user_password flips, so during the first plan it is still the empty list of the state and a [0] index
+# fails the plan ("Invalid index"). count = length(...) is 0 in the apply that turns management on, and 1 from the
+# next plan on, which then creates this schedule (the RDS default of 7 days is active in between).
+resource "aws_secretsmanager_secret_rotation" "master" {
+  count = length(aws_db_instance.main.master_user_secret)
+
+  secret_id          = aws_db_instance.main.master_user_secret[0].secret_arn
+  rotate_immediately = false
+
+  rotation_rules {
+    automatically_after_days = var.master_password_rotation_days
+  }
 }
