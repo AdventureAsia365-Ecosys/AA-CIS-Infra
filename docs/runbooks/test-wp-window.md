@@ -17,7 +17,9 @@ Design and switches: header of `modules/environment/test_wp.tf` and `accounts/aa
      on the new digest first);
    - if a fixable finding has no rebuilt image yet, add a dated row to the root exception register
      `docs/security/vuln-exceptions.toml` and the mirror line in `.trivyignore`, both expiring when the window ends
-     (at most a few days), approved by the tech lead.
+     (at most a few days), approved by the tech lead. **Merge that root PR before PR 1**: the Image Scan reads the
+     register from root master only (`.trivyignore` is a mirror the scan never reads), so a sidecar that starts
+     before the row is on master fails the next nightly run.
 2. **PR 1** sets `test_wp_enabled = true` (container, target group, ALB rules, DNS record, security group port) and
    adds the dated line `# Test window: opened <YYYY-MM-DD>, closes by <YYYY-MM-DD>` above the switches (at most two
    days; every `.trivyignore` entry must expire by the close date, `tools/terraform/tests/test_aa1060_test_wp.py`).
@@ -41,6 +43,7 @@ Design and switches: header of `modules/environment/test_wp.tf` and `accounts/aa
 2. **Deploy the Booking admin** again: the family's latest revision (registered by the apply) has no sidecar, so the
    WordPress container stops with this deployment.
 3. Check: `aws ecs describe-tasks` on the Booking admin service shows one container; the next Image Scan run lists no
-   WordPress digest; remove any exception row added in step 1 of the opening.
+   WordPress digest; only now (the container has stopped) merge the root PR that removes any exception row added
+   in step 1 of the opening.
 
 Cost: 0 USD either way (the sidecar shares the Booking admin task; one target group and two rules on the existing ALB).

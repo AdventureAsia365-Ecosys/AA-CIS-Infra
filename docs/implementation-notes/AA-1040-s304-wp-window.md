@@ -41,4 +41,9 @@ the window: three Infra PRs (open, attach, close) and one root PR pair (exceptio
 
 - No cost: the sidecar shares the Booking admin task (runbook).
 - The exception row needs the tech lead's approval like every register row (approved_by names the role).
-- Close the same day: PR 3 + its Terraform Apply + a Booking admin deploy, then the root row drop.
+- **Order: the root register row is on root master before PR 1 merges.** The nightly Image Scan reads the exception
+  register from root master only (`image-scan.yml` step 3; `image_scan.py` hands Trivy an empty ignore file, so the
+  `.trivyignore` line of PR 1 is only the mirror). Without the root row, the 12:37 ICT run during the window fails on
+  CVE-2026-124851 as soon as the Booking admin deploy starts the sidecar.
+- Close the same day: PR 3 + its Terraform Apply + a Booking admin deploy, then the root row drop, strictly after the
+  deploy has stopped the WordPress container (one container on the Booking admin task).
