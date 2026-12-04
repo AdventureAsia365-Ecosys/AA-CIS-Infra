@@ -22,9 +22,11 @@
 # and "<topic ARN>:*" are listed. Topic names cannot contain ":", so the wildcard names only
 # subscriptions of this topic.
 #
-# Cost: IAM inline policy, $0. SNS e-mail is free up to 1,000 notifications/month.
-# CI apply: aa-cis-infra-tf-apply may iam:PutRolePolicy on aa-*-dev-* roles (cicd_split.tf
-# IAMRoleManageStack), so no bootstrap/MFA apply is needed.
+# Cost: IAM policy, $0. SNS e-mail is free up to 1,000 notifications/month.
+# AA-1374 (S304): a customer managed policy attached to the CIS task role, no longer inline (the role's inline policies
+# share one 10,240-character limit and were full; modules/ecs/main.tf ecs_task_policy has the background). The CI apply
+# role has no iam:CreatePolicy / CreatePolicyVersion, so creating this policy and every later change to its text is a
+# local apply with the MFA admin profile (bootstrap object; docs/implementation-notes/AA-1374.md).
 # =============================================================================
 
 # AA-1171 (D5): the page topic (alert_severity.tf) has its recipients managed on the same admin page (a recipient chooses
@@ -93,8 +95,15 @@ data "aws_iam_policy_document" "cis_alert_recipients" {
   }
 }
 
-resource "aws_iam_role_policy" "cis_ecs_task_alert_recipients" {
-  name   = "aa-cis-${var.environment}-ecs-alert-recipients"
-  role   = module.ecs.task_role_name
-  policy = data.aws_iam_policy_document.cis_alert_recipients.json
+resource "aws_iam_policy" "cis_ecs_task_alert_recipients" {
+  name        = "aa-cis-${var.environment}-ecs-alert-recipients"
+  description = "CIS ECS task role: manage the e-mail recipients of the alerts and page topics. Local MFA apply only."
+  policy      = data.aws_iam_policy_document.cis_alert_recipients.json
+
+  tags = merge(local.cis_app_tags, { Component = "security" }) # S271 tagging standard (FIN-03)
+}
+
+resource "aws_iam_role_policy_attachment" "cis_ecs_task_alert_recipients" {
+  role       = module.ecs.task_role_name
+  policy_arn = aws_iam_policy.cis_ecs_task_alert_recipients.arn
 }
