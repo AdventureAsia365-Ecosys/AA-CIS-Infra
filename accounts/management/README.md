@@ -319,7 +319,8 @@ The step-by-step list for the day, with the freeze rule, the snapshot, the smoke
 7. **Leaving Transitional** (apply 4, `ou = "nonprod"`) needs: one quiet week; the region inventory of the runbook shows
    nothing outside `allowed_regions` (SCP 3), and that includes the us-east-2 EventBridge rule `aa-sec-dev-root-forward`
    that `accounts/aa365` manages: SCP 3 denies `events:*` there, so aa365 plans and applies would fail (give it a narrow
-   exception or remove the rule first); the bootstrap applies of `accounts/aa365` (`cicd*.tf`, which run locally with
+   exception or remove the rule first; S304: missed at the move, the CI plans of aa365 failed, fixed by the narrow
+   exception `var.events_extra_regions` = EventBridge only in us-east-2, guarded by `tools/terraform/tests/test_aa1004_scp_regions.py`); the bootstrap applies of `accounts/aa365` (`cicd*.tf`, which run locally with
    the `aa365-admin` profile, not an exempt role) are done, or that profile's role is appended to
    `scp_exempt_role_arn_patterns` in `terraform.tfvars` for the time being (SCP 2; SCP 2 also denies
    `account:PutAlternateContact` to that role, so contact changes go before apply 4 or through an exempt role); a clean

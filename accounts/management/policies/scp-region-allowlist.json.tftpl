@@ -26,6 +26,7 @@
         "ec2:DescribeRegions",
         "ec2:DescribeTransitGateways",
         "ec2:DescribeVpnGateways",
+        "events:*",
         "fms:*",
         "freetier:*",
         "globalaccelerator:*",
@@ -71,6 +72,43 @@
       "Condition": {
         "StringNotEquals": {
           "aws:RequestedRegion": ${allowed_regions}
+        }
+      }
+    },
+    {
+      "Sid": "DenyEventsOutsideRegionsAndRootSigninForwarders",
+      "Effect": "Deny",
+      "Action": [
+        "events:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": ${events_regions}
+        }
+      }
+    },
+    {
+      "Sid": "DenyEventsInExtraRegionsExceptRuleAndTarget",
+      "Effect": "Deny",
+      "NotAction": [
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:DisableRule",
+        "events:EnableRule",
+        "events:ListTagsForResource",
+        "events:ListTargetsByRule",
+        "events:PutRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:TagResource",
+        "events:TestEventPattern",
+        "events:UntagResource"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": ${events_extra_regions}
         }
       }
     },
