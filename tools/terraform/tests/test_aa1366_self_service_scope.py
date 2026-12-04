@@ -69,3 +69,27 @@ def test_cis_task_role_keeps_the_takeover_deny():
     assert 'sid    = "DenyStaffTakeoverActions"' in code
     for action in ("AdminSetUserPassword", "AdminSetUserMFAPreference"):
         assert f'"cognito-idp:{action}"' in code, action
+
+
+def test_password_rules_read_is_a_managed_workforce_only_describe():
+    """S304 follow-up: the CIS API reads the WORKFORCE pool's password rules (DescribeUserPool) for the Security page.
+    One action, the WORKFORCE pool only, in a customer managed policy (AA-1374: never the inline budget), attached to
+    the CIS task role; nothing else of the pool can be read or written through it."""
+    code = _code(IDENTITY_IAM)
+    doc = re.search(r'data "aws_iam_policy_document" "cis_workforce_pool_read" \{(.*?)\n\}', code, re.S)
+    assert doc, "policy document not found"
+    body = doc.group(1)
+    assert body.count("statement {") == 1
+    assert 'actions   = ["cognito-idp:DescribeUserPool"]' in body
+    assert "resources = [aws_cognito_user_pool.workforce.arn]" in body
+    assert 'effect    = "Allow"' in body and "external" not in body and "partner" not in body
+    assert code.count('"cognito-idp:DescribeUserPool"') == 1, "granted in one place only"
+    assert 'resource "aws_iam_role_policy" "cis_ecs_task_workforce_pool_read"' not in code, "never inline"
+    pol = _resource(IDENTITY_IAM, "aws_iam_policy", "cis_ecs_task_workforce_pool_read")
+    assert 'name        = "aa-cis-${var.environment}-ecs-workforce-pool-read"' in pol
+    assert "Local MFA apply only." in pol and re.search(r'Component\s*=\s*"security"', pol)
+    att = _resource(IDENTITY_IAM, "aws_iam_role_policy_attachment", "cis_ecs_task_workforce_pool_read")
+    assert "role       = module.ecs.task_role_name" in att
+    assert "policy_arn = aws_iam_policy.cis_ecs_task_workforce_pool_read.arn" in att
+    # The client secret read stays out of every CIS grant.
+    assert "DescribeUserPoolClient" not in code
