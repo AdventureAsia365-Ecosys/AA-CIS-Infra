@@ -91,6 +91,10 @@ module "rds" {
   db_subnet_group_name = module.vpc.db_subnet_group_name
   sg_rds_id            = module.vpc.sg_rds_id
   apply_immediately    = var.rds_apply_immediately
+  # AA-1265: the exported postgresql log may hold row values written before log_error_verbosity = terse (DETAIL
+  # lines), so on Dev it follows the erasure promise (30 days, root DM-7.1 row "CloudWatch postgresql log export")
+  # instead of the 365-day security class (the module default, which a prod root decides on its own).
+  log_retention_days = 30
 
   # AA-828 / DM-10.3: one instance for CIS + TripPlanner + Booking, owned by Infra. Tag change is
   # AddTagsToResource only (no ModifyDBInstance, no reboot); copy_tags_to_snapshot carries it to

@@ -39,6 +39,15 @@ resource "aws_db_parameter_group" "main" {
     value = "0"
   }
 
+  # AA-1265: "terse" leaves DETAIL, HINT, QUERY and CONTEXT out of the server log. Those lines can carry row values
+  # (a constraint error logs "DETAIL: Key (email)=(...) already exists" or "Failing row contains (...)"), and this log
+  # is exported to CloudWatch, where erased tenant data would outlive the erasure promise. The client still receives
+  # the full error. Dynamic and engine-default, so "immediate" applies it to new sessions with no reboot.
+  parameter {
+    name  = "log_error_verbosity"
+    value = "terse"
+  }
+
   parameter {
     name  = "log_lock_waits"
     value = "1"
@@ -106,7 +115,8 @@ resource "aws_db_parameter_group" "main" {
 }
 
 # RDS creates /aws/rds/instance/<id>/postgresql on the first export with no expiry; creating it
-# first lets Terraform own the retention (365 days, security log class, AA-872).
+# first lets Terraform own the retention (var.log_retention_days: 365 by default, the security log class of AA-872;
+# Dev passes 30 since AA-1265, because the log written before log_error_verbosity = terse can hold row values).
 resource "aws_cloudwatch_log_group" "postgresql" {
   name              = "/aws/rds/instance/${local.name_prefix}-db/postgresql"
   retention_in_days = var.log_retention_days
