@@ -8,5 +8,10 @@
 #   # <reason: why it is safe for now, and what removes it>
 #   CVE-YYYY-NNNNN exp:YYYY-MM-DD
 #
-# No entry today. AA-1185 (S296): the WordPress test sidecar no longer runs (the Booking admin task has one container
-# since the S295 sweep), so its libzstd1 exception and the matching root register row were removed.
+# AA-1185 (S296): the WordPress test sidecar runs only inside an E2E test window (runbook docs/runbooks/test-wp-window.md);
+# an entry for its image lives only as long as the window (the closing PR removes it with the root register row).
+
+# S304 test window (04/12): libzstd1 in the WordPress test sidecar (wordpress:7.1.5-php8.4-apache, image built 24/11,
+# before the Debian fix 1.5.7+dfsg-1+deb13u1; no rebuilt image upstream on 04/12). Test site only, no customer data,
+# runs for the window only. Remove with the window's closing PR (or when test_wp_image moves to a fixed image).
+CVE-2026-124851 exp:2026-12-05
