@@ -93,7 +93,13 @@ locals {
   # built on 24/11). The site is now off outside E2E test windows (tech lead decision Q10, terraform.tfvars), so no
   # WordPress image runs and both exception entries are gone. A test window first moves this pin to a digest the
   # Image Scan passes (runbook docs/runbooks/test-wp-window.md step 1).
-  test_wp_image = "public.ecr.aws/docker/library/wordpress@sha256:98a3fba3639b89fe1ade0cf6d37e61bc8934de872cf26d9dc5286962b554e3d1"
+  # S304 (04/12, test window for the live AI-mark publish check): the tag's index digest moved (7aa67f56...), but its
+  # linux/arm64 and linux/amd64 image manifests are the same as before (arm64 0263eb6f..., built 24/11); every apache
+  # tag (7.1.5-php8.4/8.5/8.3-apache, latest) was still built on 24/11. Trivy 0.70.0 (linux/arm64) on the new digest:
+  # one fixable finding at the gate severity, CVE-2026-124851 (libzstd1), so the window carries a dated exception
+  # (root register row + .trivyignore, expiring 05/12) that the closing PR removes. The pin follows the newest index
+  # digest of the tag, as the runbook asks.
+  test_wp_image = "public.ecr.aws/docker/library/wordpress@sha256:7aa67f566e296026d1c318fd052d8d32dca54382cf834a8083c147a5ecc53f23"
 
   # Fetched by start.sh at every start, checksums verified before use (sha256 of the release zip on wordpress.org;
   # sha512 published next to the wp-cli phar on GitHub).
