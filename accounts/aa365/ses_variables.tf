@@ -23,10 +23,17 @@ variable "ses_mail_from_subdomain" {
   default     = "bounce"
 }
 
-variable "ses_dmarc_rua_email" {
-  description = "Optional DMARC aggregate-report mailbox (rua). Empty = DMARC p=none without reports. A mailbox outside lumiguides.it.com also needs an authorization record in that domain."
-  type        = string
-  default     = ""
+# AA-1185 (S304): replaces ses_dmarc_rua_email. The report address is fixed inside the zone (dmarc_reports.tf).
+# Infra has no admin settings page: this retention window is a Terraform value (follow-up noted in the AA-1185 notes).
+variable "dmarc_report_retention_days" {
+  description = "Days a received DMARC aggregate report is kept in S3 before it expires (dmarc_reports.tf)."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.dmarc_report_retention_days >= 1 && var.dmarc_report_retention_days <= 365
+    error_message = "dmarc_report_retention_days must be between 1 and 365."
+  }
 }
 
 # AA-828: operator mailbox for CIS alert e-mails (spend budget crossings, CIS job ops_alert_email).

@@ -94,12 +94,10 @@ crm_web_sentry_enabled = true
 # AA-828 (S238): CIS spend budget alert e-mails (job ops_alert_email, SES) go to this inbox on Dev.
 cis_ops_alert_email = "nghieppham@adventure.asia"
 
-# AA-1185 (S295 audit SA-38): DMARC aggregate reports (rua) of the mail domain go to the same watched ops inbox
-# (ses.tf local.ses_dmarc). The policy stays p=none until 2-4 weeks of reports show every sender aligned. The inbox is
-# outside lumiguides.it.com, so receivers send reports only when its domain authorizes them: the TXT record
-# lumiguides.it.com._report._dmarc.<inbox domain> = "v=DMARC1" (RFC 7489 section 7.1; that DNS zone is not in this
-# Terraform, a one-time hand step in the PR live steps).
-ses_dmarc_rua_email = "nghieppham@adventure.asia"
+# AA-1185 (S295 audit SA-38, S304): DMARC aggregate reports (rua) go to rua@dmarc.<zone>, received by SES into a
+# private bucket (dmarc_reports.tf, kept dmarc_report_retention_days = 30 by default). The policy stays p=none until 2-4
+# weeks of reports show every sender aligned. The earlier ops inbox on another domain is dropped: it needed an
+# authorization record in a zone this Terraform does not control.
 
 # AA-908 (S250): the shared Cognito web ACL with the rate rules on the WORKFORCE, EXTERNAL and PARTNER pools
 # (about $9/month: $5 ACL + 4 rules; Nghiep's go in the S250 pre-approval).
