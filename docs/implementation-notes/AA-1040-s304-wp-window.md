@@ -47,3 +47,8 @@ the window: three Infra PRs (open, attach, close) and one root PR pair (exceptio
   CVE-2026-124851 as soon as the Booking admin deploy starts the sidecar.
 - Close the same day: PR 3 + its Terraform Apply + a Booking admin deploy, then the root row drop, strictly after the
   deploy has stopped the WordPress container (one container on the Booking admin task).
+
+## PR 2 (attach)
+
+- Only `test_wp_service_attached = true`: the service registers the sidecar in its target group. Merge only after the
+  Booking admin deploy put a revision with the container on the service (ECS refuses it before).
