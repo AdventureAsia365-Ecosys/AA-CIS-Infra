@@ -26,6 +26,7 @@
         "ec2:DescribeRegions",
         "ec2:DescribeTransitGateways",
         "ec2:DescribeVpnGateways",
+        "events:*",
         "fms:*",
         "freetier:*",
         "globalaccelerator:*",
@@ -71,6 +72,19 @@
       "Condition": {
         "StringNotEquals": {
           "aws:RequestedRegion": ${allowed_regions}
+        }
+      }
+    },
+    {
+      "Sid": "DenyEventsOutsideRegionsAndRootSigninForwarders",
+      "Effect": "Deny",
+      "Action": [
+        "events:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": ${events_regions}
         }
       }
     },

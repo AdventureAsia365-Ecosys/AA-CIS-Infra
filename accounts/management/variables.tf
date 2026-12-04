@@ -162,6 +162,12 @@ variable "allowed_regions" {
   default     = ["us-west-1", "us-east-1", "us-west-2"]
 }
 
+variable "events_extra_regions" {
+  description = "SCP 3: regions where EventBridge alone is allowed besides allowed_regions. us-east-2 holds the nonprod account's root sign-in forwarder (accounts/aa365 sec_root_forward_use2): AWS records a root console sign-in in us-east-1, us-east-2 or us-west-2 (S274, S304 AA-1004)."
+  type        = list(string)
+  default     = ["us-east-2"]
+}
+
 variable "scp_exempt_role_arn_patterns" {
   description = <<-EOT
     SCP 2 exemptions (ArnLike on aws:PrincipalArn): the roles allowed to change trails, billing and account

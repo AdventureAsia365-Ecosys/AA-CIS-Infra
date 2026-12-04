@@ -50,6 +50,9 @@ locals {
       })
     }
 
+    # SCP 3. EventBridge alone is also allowed in var.events_extra_regions (us-east-2): the nonprod account keeps a
+    # root sign-in forwarder there (accounts/aa365 security_baseline.tf, S274), because AWS records a root console
+    # sign-in in us-east-1, us-east-2 or us-west-2. Every other service stays denied in us-east-2 (S304, AA-1004).
     # SCP 3. Why: everything we run is in us-west-1 (+ us-east-1 for ACM, us-west-2 for backup copies); a
     # resource started anywhere else is a mistake or an attacker, and is easy to miss on the bill. Global
     # services are exempt (NotAction). Bedrock gets its own statement: a call outside the allowed regions is
@@ -60,6 +63,7 @@ locals {
       description = "Deny regions outside the allow-list; global services and Bedrock cross-Region inference exempt (AA-1004)."
       content = templatefile("${path.module}/policies/scp-region-allowlist.json.tftpl", {
         allowed_regions = jsonencode(var.allowed_regions)
+        events_regions  = jsonencode(distinct(concat(var.allowed_regions, var.events_extra_regions)))
       })
     }
   }
