@@ -47,6 +47,15 @@ with the MFA admin profile: the three new roles, both boundary policies, the Git
 local apply too), plus the plan role's secret list (`local.tf_plan_secret_arns` — a new
 `aws_secretsmanager_secret_version` has to be added there or the next plan fails on refresh).
 
+**Which local profile (AA-1004, S304).** Once the infrastructure account sits in the company organization's OU
+NonProd, an organization policy limits changes to the CI apply role's own policies and to CloudTrail to a few
+principals (details in Linear AA-1004). Run a local apply that touches the apply role's inline policy or attachments
+(`aws_iam_role_policy.tf_apply`, `aws_iam_role_policy_attachment.tf_apply_*`, `local.cicd_inline_statements`) with the
+profile **`aa365-sso`** (Identity Center, permission set AA-Admin on the infrastructure account, same `aa-mgmt-sso`
+session as the management profile): `aws sso login --sso-session aa-mgmt-sso --no-browser` once (about 8 h; the CLI
+renews the 1 h AA-Admin credentials from it). Other bootstrap objects still apply with `aa365-admin`; CloudTrail
+changes go through the CI apply.
+
 ## Steps
 
 1. **Bootstrap (this PR).** Merge after CI Plan is green (CI still uses `aa-cis-dev-role`). Apply **locally with the admin profile**, not via `terraform-apply.yml`: the old role
