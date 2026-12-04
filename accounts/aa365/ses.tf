@@ -32,13 +32,15 @@ locals {
 
   ses_tags = merge(local.ecosys_tags, { App = "shared", Component = "mail", Issue = "AA-811" })
 
-  ses_dmarc = join("; ", compact([
+  # AA-1185 (S304): aggregate reports (rua) go to an address of this domain that SES receives here
+  # (dmarc_reports.tf), so no report-authorization record is needed in any other zone.
+  ses_dmarc = join("; ", [
     "v=DMARC1",
     "p=none",
     "adkim=r",
     "aspf=r",
-    var.ses_dmarc_rua_email == "" ? "" : "rua=mailto:${var.ses_dmarc_rua_email}",
-  ]))
+    "rua=mailto:${local.dmarc_rua_address}",
+  ])
 }
 
 # -----------------------------------------------------------------------------

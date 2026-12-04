@@ -401,6 +401,12 @@ accounts/
                                    -> inbound-admin/, object reads there denied
                                    to every principal except the MFA admin role (the reader role included). Any future
                                    SES receiving in us-west-1 adds rules to this set)
+    dmarc_reports.tf              (AA-1185, S304: DMARC aggregate reports. rua=mailto:rua@dmarc.lumiguides.it.com (in
+                                   the policy's own organizational domain, no external authorization record); MX
+                                   dmarc.lumiguides.it.com -> SES inbound, rule dmarc-reports appended last in the
+                                   active set -> S3 aa-cis-dev-dmarc-reports-<acct>/aggregate/ (expiry
+                                   var.dmarc_report_retention_days, 30). Summary: tools/security/dmarc_report_summary.py;
+                                   runbook docs/runbooks/dmarc-reports.md)
     image_scan.tf                 (AA-1164: GitHub OIDC role aa-cis-<env>-image-scan-upload, trusted only by this repo
                                    on refs/heads/main; PutObject on docs-reader/security/image-scan/summary.json of the
                                    bronze bucket, nothing else: the nightly Image Scan's masked summary. < $0.01/month)
