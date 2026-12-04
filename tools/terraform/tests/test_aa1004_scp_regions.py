@@ -30,7 +30,9 @@ def _alias_regions() -> dict:
     for block in re.findall(r'provider "aws" \{(.*?)\n\}', text, re.S):
         alias = re.search(r'alias\s*=\s*"([^"]+)"', block)
         region = re.search(r'region\s*=\s*"([^"]+)"', block)
-        if alias and region:
+        if alias:
+            if not region:
+                raise AssertionError(f"provider alias {alias.group(1)} has no literal region: this test cannot check it")
             out[alias.group(1)] = region.group(1)
     return out
 
@@ -40,10 +42,11 @@ def _aliased_resources():
     out = []
     for path in sorted(AA365.glob("*.tf")):
         text = path.read_text(encoding="utf-8")
-        for m in re.finditer(r'^(resource|module) "([^"]+)"(?: "([^"]+)")? \{(.*?)^\}', text, re.S | re.M):
+        for m in re.finditer(r'^(resource|data|module) "([^"]+)"(?: "([^"]+)")? \{(.*?)^\}', text, re.S | re.M):
             kind, a, b, body = m.groups()
-            rtype = a if kind == "resource" else f"module.{a}"
-            for alias in re.findall(r'aws\.([a-z0-9_]+)', " ".join(re.findall(r'providers?\s*=\s*[^\n]+', body))):
+            rtype = {"resource": a, "data": f"data.{a}", "module": f"module.{a}"}[kind]
+            refs = re.findall(r'provider\s*=\s*[^\n]+|providers\s*=\s*\{[^}]*\}', body)
+            for alias in re.findall(r'aws\.([a-z0-9_]+)', " ".join(refs)):
                 out.append((rtype, b or a, alias, path.name))
     return out
 
@@ -75,6 +78,7 @@ class ScpRegionFitTest(unittest.TestCase):
         tpl = (MGMT / "policies" / "scp-region-allowlist.json.tftpl").read_text(encoding="utf-8")
         self.assertIn("concat(var.allowed_regions, var.events_extra_regions)", scp)
         self.assertIn('"aws:RequestedRegion": ${events_regions}', tpl)
+        self.assertIn('"aws:RequestedRegion": ${events_extra_regions}', tpl)  # rule + target actions only there
         self.assertIn('"events:*",', tpl)  # out of the main statement, so only the events statement decides
         self.assertEqual(self.events_extra, ["us-east-2"])
 
