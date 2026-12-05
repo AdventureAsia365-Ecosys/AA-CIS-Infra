@@ -1,7 +1,8 @@
 # Agent session role (AA-730)
 
-Agent shells (Kiro, Claude Code on WSL) assume **`aa-cis-dev-agent-session`** instead of the MFA'd
-`aa365-admin` session. The admin profile stays with Nghiệp; Terraform applies and prod migrations
+Agent shells (Kiro, Claude Code on WSL) assume **`aa-cis-dev-agent-session`** instead of the admin
+session (`aa365-sso`, Identity Center, since AA-1004 S305; `aa365-admin`, IAM user + MFA, is the fallback). The admin
+profiles stay with Nghiệp; Terraform applies and prod migrations
 stay in GitHub workflows (`Terraform Apply Dev`, `DB Migrate`).
 
 Defined in `accounts/aa365/agent_session.tf`.
@@ -31,19 +32,23 @@ through exec is still possible — that is what exec is for.
 
 Get the role ARN from the Terraform output `agent_session_role_arn`
 (`arn:aws:iam::{acc2}:role/aa-cis-dev-agent-session`; `{acc2}` stands for the acc2 account ID, which this public page
-does not print: `aws sts get-caller-identity --profile aa365-admin --query Account --output text`). Add to `~/.aws/config`, reusing the
-same source credentials and MFA device as `aa365-admin`:
+does not print: `aws sts get-caller-identity --profile aa365-sso --query Account --output text`). Add to `~/.aws/config`,
+chained from the Identity Center admin profile (AA-1004 S305: the trust statement `HumanSsoAdmin` admits the
+AA-Admin permission set of this account; no MFA device in the profile, Identity Center asks for MFA at sign-in):
 
 ```ini
 [profile aa365-agent]
 role_arn       = arn:aws:iam::{acc2}:role/aa-cis-dev-agent-session
-source_profile = <same source_profile as aa365-admin>
-mfa_serial     = <same mfa_serial as aa365-admin>
+source_profile = aa365-sso
 region         = us-west-1
-duration_seconds = 43200
 ```
 
-In an agent shell: `export AWS_PROFILE=aa365-agent` (never `aa365-admin`).
+Role chaining caps each agent session at 1 hour (`duration_seconds` above 3600 is refused); the CLI renews it from
+the SSO sign-in (`aws sso login --sso-session aa-mgmt-sso --no-browser`, about 8 h). Fallback when Identity Center is
+down: the MFA path (`source_profile` and `mfa_serial` of `aa365-admin`, trust statement `HumanWithMfa`, sessions up to
+12 h).
+
+In an agent shell: `export AWS_PROFILE=aa365-agent` (never `aa365-sso` or `aa365-admin`).
 
 ## Check (Done-when)
 
@@ -59,7 +64,10 @@ Then run one ECS exec script end to end (upload → presign → execute-command 
 
 ## Caller must be allowed to assume the role (one-time, Nghiệp applies)
 
-The role trusts `arn:aws:iam::{acc2}:root` + MFA. With a `:root` trust principal, AWS also
+From `aa365-sso` nothing more is needed: the AA-Admin permission set carries AdministratorAccess, which grants
+`sts:AssumeRole`. The rest of this section is the MFA path (the IAM user, kept as the fallback).
+
+The `HumanWithMfa` statement trusts `arn:aws:iam::{acc2}:root` + MFA. With a `:root` trust principal, AWS also
 requires the **caller's own identity policy** to grant `sts:AssumeRole` on the role ARN — a `:root`
 trust alone is not sufficient (verified S226/S227: assume from `user/nghiep-admin` returned
 `AccessDenied`; `nghiep-admin` has only AWS-managed ReadOnly policies, none grant `sts:AssumeRole`).

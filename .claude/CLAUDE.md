@@ -25,24 +25,27 @@ the detail in Linear or a private root audit.
 
 | Account | ID | Region | Profile | Holds |
 |---|---|---|---|---|
-| acc2 | 005097885195 | us-west-1 | `aa365-admin` | all app infrastructure (only account with infra) |
+| acc2 | 005097885195 | us-west-1 | `aa365-sso` (daily, Identity Center AA-Admin); `aa365-admin` = IAM user + MFA fallback / break-glass | all app infrastructure (only account with infra) |
 | acc3 | 786888028788 | us-west-1 | `nghiep_aa365` | Bedrock satellite (behind acc1) + Cost Explorer reader |
-| acc1 | 867490540162 | us-west-1 | `pqnghiep-admin` / `acc1-admin` | Bedrock chat serving (AA-1095) + read-only cost role (AA-1197); nothing else |
+| acc1 | 867490540162 | us-west-1 | `pqnghiep-admin` / `acc1-admin` (break-glass, chained from `aa365-admin` by design) | Bedrock chat serving (AA-1095) + read-only cost role (AA-1197); nothing else |
 
-Always check first: `aws sts get-caller-identity --profile aa365-admin --region us-west-1`.
+Always check first: `aws sts get-caller-identity --profile aa365-sso --region us-west-1` (session over:
+`aws sso login --sso-session aa-mgmt-sso --no-browser`). AA-1004 S305: `aa365-sso` is the operator profile; keep
+`aa365-admin` for the paths that admit only the MFA admin role by design (the WORKFORCE break-glass secret) and as the
+fallback when Identity Center is unavailable. Tools default to `aa365-sso` and read `AA_AWS_PROFILE` first.
 
 ## Live state (pointers, not numbers — checked 19/10/2026)
 
 - ECS cluster `aa-cis-dev-cluster`, services `aa-cis-dev-api`, `aa-cis-dev-worker`, `aa-booking-dev-api`.
-  Current revisions: `aws ecs describe-services --cluster aa-cis-dev-cluster --services aa-cis-dev-api aa-cis-dev-worker aa-booking-dev-api --profile aa365-admin --region us-west-1 --query 'services[].[serviceName,taskDefinition]' --output text`.
+  Current revisions: `aws ecs describe-services --cluster aa-cis-dev-cluster --services aa-cis-dev-api aa-cis-dev-worker aa-booking-dev-api --profile aa365-sso --region us-west-1 --query 'services[].[serviceName,taskDefinition]' --output text`.
 - RDS `aa-cis-dev-db` (PostgreSQL 15, `db.t4g.small`, parameter group `aa-cis-dev-pg15`), shared by all three apps.
 - ALB `aa-cis-dev-alb` is **internet-facing** (AA-585); APIs enter through API Gateway + the VPC link NLB.
   Look IDs and DNS names up (CLI or Terraform outputs); do not paste them into docs.
 - State backend for `accounts/aa365`: S3 bucket `aa-cis-tfstate-005097885195`, key `dev/terraform.tfstate`,
   S3 lockfile locking only (`use_lockfile`; the DynamoDB lock table is retired, AA-846); Terraform pinned
   exactly to the CI version (`required_version`); no profile in the backend block (CI uses OIDC). The bucket policy
-  (`accounts/aa365/tfstate_protection.tf`, AA-1182) lets only the CI plan / apply roles and the MFA admin role read or
-  write state; a change to that file is a local MFA admin apply.
+  (`accounts/aa365/tfstate_protection.tf`, AA-1182) lets only the CI plan / apply roles and the admin (MFA role or Identity Center AA-Admin) read
+  or write state; a change to that file is a local admin apply.
 - Secrets: names, owners and readers are in `AA-Ecosys/docs/security/secrets-register.md` (AA-878). Never
   read a secret value; never list secret values in a doc.
 
@@ -61,8 +64,8 @@ placeholder (services ignore `task_definition`); never push or deploy `:latest`.
   risky changes; subagents never merge. From the first prod environment or paying tenant, Nghiệp approves
   every Terraform/IAM PR before merge.
 - **Apply is deliberate, never on merge:** `terraform-apply.yml` (manual dispatch, `environment: dev` (named `prod` before AA-1023),
-  role `aa-cis-infra-tf-apply`) or locally from `accounts/aa365/` with MFA credentials
-  (`export $(aws configure export-credentials --profile aa365-admin --format env | xargs) && unset AWS_PROFILE`).
+  role `aa-cis-infra-tf-apply`) or locally from `accounts/aa365/` with exported admin credentials
+  (`export $(aws configure export-credentials --profile aa365-sso --format env | xargs) && unset AWS_PROFILE`).
   `terraform plan` before every apply; read the plan for destroys.
 - Bootstrap objects (CI roles, both permission boundaries, the OIDC provider, `local.cicd_managed_policies` /
   `local.cicd_inline_statements` in `cicd.tf`, the agent session role) are applied locally; CI apply cannot
@@ -90,5 +93,5 @@ placeholder (services ignore `task_definition`); never push or deploy `:latest`.
 
 SSM only, never SSH. Container access with ECS Exec (sessions are logged for 365 days; never print env
 or secret values), one line:
-`aws ecs execute-command --cluster aa-cis-dev-cluster --task <TASK_ARN> --container api --interactive --command "/bin/bash" --profile aa365-admin --region us-west-1`
+`aws ecs execute-command --cluster aa-cis-dev-cluster --task <TASK_ARN> --container api --interactive --command "/bin/bash" --profile aa365-sso --region us-west-1`
 Scripts against the DB use the S3-mediated pattern in `AA-Ecosys/skill/aa-cis-schema/`.

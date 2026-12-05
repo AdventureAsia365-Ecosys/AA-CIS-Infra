@@ -23,14 +23,14 @@ agency mailbox --(auto-forward / BCC)--> <slug>-<16 hex>@crm-in.lumiguides.it.co
 ## After the first apply (read-only checks, single-line commands)
 
 1. The rule and its order:
-   `aws ses describe-receipt-rule-set --rule-set-name aa-cis-dev-e2e --profile aa365-admin --region us-west-1 --query 'Rules[].Name'`
+   `aws ses describe-receipt-rule-set --rule-set-name aa-cis-dev-e2e --profile aa365-sso --region us-west-1 --query 'Rules[].Name'`
    expect `["e2e-cognito", "aa-crm-dev-ingest"]`.
-2. `aws ses describe-active-receipt-rule-set --profile aa365-admin --region us-west-1 --query 'Metadata.Name'` is still
+2. `aws ses describe-active-receipt-rule-set --profile aa365-sso --region us-west-1 --query 'Metadata.Name'` is still
    `aa-cis-dev-e2e`.
 3. `dig +short MX crm-in.lumiguides.it.com` answers `10 inbound-smtp.us-west-1.amazonaws.com.`
 4. **SSE-KMS check.** SES writes `raw/AMAZON_SES_SETUP_NOTIFICATION` when the rule is created. It proves SES can put
    an object under the bucket default key with the `SesReceiptEncrypt` SourceArn condition:
-   `aws s3api list-objects-v2 --bucket <ingest bucket> --prefix raw/ --profile aa365-admin --region us-west-1 --query 'Contents[].Key'`
+   `aws s3api list-objects-v2 --bucket <ingest bucket> --prefix raw/ --profile aa365-sso --region us-west-1 --query 'Contents[].Key'`
    The app removes the notice on its next run, so check right after the apply, or look for `setup_notice_count` in
    the first `crm_mail_ingest` job result. If the notice never appears and CloudTrail shows a KMS `AccessDenied` for
    `ses.amazonaws.com`, add a key-policy statement for the SES service principal keyed on

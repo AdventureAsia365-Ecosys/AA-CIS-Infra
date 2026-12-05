@@ -13,7 +13,7 @@ receiver --(report mail, XML zipped or gzipped)--> rua@dmarc.lumiguides.it.com
   MX dmarc.lumiguides.it.com -> inbound-smtp.us-west-1.amazonaws.com
   -> active rule set aa-cis-dev-e2e, rule dmarc-reports (appended last; spam/virus scan; TLS optional)
   -> s3://aa-cis-dev-dmarc-reports-<account>/aggregate/<SES message id>   (expires after 30 days)
-  <- tools/security/dmarc_report_summary.py (read-only; run by the tech lead with the MFA admin profile)
+  <- tools/security/dmarc_report_summary.py (read-only; run by the tech lead with the admin profile aa365-sso)
 ```
 
 ## Why the address is inside lumiguides.it.com
@@ -42,11 +42,11 @@ zone also publishes `lumiguides.it.com._report._dmarc.dmarc.lumiguides.it.com TX
    `"v=DMARC1; p=none; adkim=r; aspf=r; rua=mailto:rua@dmarc.lumiguides.it.com"`.
 2. The MX: `dig +short MX dmarc.lumiguides.it.com` answers `10 inbound-smtp.us-west-1.amazonaws.com.`, and
    `dig +short TXT lumiguides.it.com._report._dmarc.dmarc.lumiguides.it.com` answers `"v=DMARC1"`.
-3. The rule order: `aws ses describe-receipt-rule-set --rule-set-name aa-cis-dev-e2e --profile aa365-admin --region us-west-1 --query 'Rules[].Name'`
-   ends with `"dmarc-reports"`, and `aws ses describe-active-receipt-rule-set --profile aa365-admin --region us-west-1 --query 'Metadata.Name'`
+3. The rule order: `aws ses describe-receipt-rule-set --rule-set-name aa-cis-dev-e2e --profile aa365-sso --region us-west-1 --query 'Rules[].Name'`
+   ends with `"dmarc-reports"`, and `aws ses describe-active-receipt-rule-set --profile aa365-sso --region us-west-1 --query 'Metadata.Name'`
    is still `aa-cis-dev-e2e`.
 4. SES wrote its setup notice when the rule was created:
-   `aws s3 ls s3://aa-cis-dev-dmarc-reports-<account>/aggregate/ --profile aa365-admin --region us-west-1` lists
+   `aws s3 ls s3://aa-cis-dev-dmarc-reports-<account>/aggregate/ --profile aa365-sso --region us-west-1` lists
    `AMAZON_SES_SETUP_NOTIFICATION` (the summary tool skips it).
 5. The Cognito E2E and the AA-Partner forward-in still pass (same rule set).
 
@@ -55,8 +55,8 @@ zone also publishes `lumiguides.it.com._report._dmarc.dmarc.lumiguides.it.com TX
 The first reports arrive the day after the TXT change is live (receivers send once a day, for the previous UTC day).
 
 ```
-python3 tools/security/dmarc_report_summary.py --profile aa365-admin --region us-west-1
-python3 tools/security/dmarc_report_summary.py --profile aa365-admin --region us-west-1 --since-days 7 --json
+python3 tools/security/dmarc_report_summary.py --profile aa365-sso --region us-west-1
+python3 tools/security/dmarc_report_summary.py --profile aa365-sso --region us-west-1 --since-days 7 --json
 ```
 
 The tool derives the bucket from the profile's account (`--bucket` overrides it), copies `aggregate/` to a temporary
