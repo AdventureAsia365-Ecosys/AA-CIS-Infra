@@ -29,6 +29,17 @@ variable "identity_admin_user_name" {
   default     = "nghiep-admin"
 }
 
+variable "identity_admin_sso_permission_set_name" {
+  description = "AA-1004 (S305): IAM Identity Center permission set of the company organization whose role in this account (AWSReservedSSO_<name>_<suffix>, CLI profile aa365-sso) reads and rotates the two ops keys next to the MFA admin role (ops_secret_guard.tf). Only the ops keys: the break-glass secret (identity_alerts.tf) stays on the MFA admin role alone. A reseller's permission set never goes here."
+  type        = string
+  default     = "AA-Admin"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9+=,.@-]+$", var.identity_admin_sso_permission_set_name))
+    error_message = "identity_admin_sso_permission_set_name is a permission set name (letters, digits, + = , . @ -)."
+  }
+}
+
 # ── Prefix domains (Dev) and optional custom domains ─────────────────────────
 variable "identity_workforce_domain_prefix" {
   description = "Cognito prefix domain for the WORKFORCE pool (<prefix>.auth.us-west-1.amazoncognito.com). Globally unique per region."

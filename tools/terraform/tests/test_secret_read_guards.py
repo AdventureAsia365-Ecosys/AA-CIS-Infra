@@ -7,7 +7,9 @@
    the same list the plan role may read, and that list names the secret of every secret-version resource and
    secret-version data source of the aa365 root (a version missing there would fail plan and apply on refresh).
 3. The aa-agent GitHub App key and the Linear key carry a resource policy that denies the value calls to every
-   principal except the MFA admin role, and Terraform only references them (data source), never creates them.
+   principal except the MFA admin role and (AA-1004, S305) the company Identity Center admin permission set of this
+   account, and Terraform only references them (data source), never creates them. The break-glass secret keeps the
+   MFA admin role alone.
 
 Run: python3 -m pytest -q tools/terraform/tests/test_secret_read_guards.py
 """
@@ -260,21 +262,79 @@ class OpsSecretPolicyTest(unittest.TestCase):
             with self.subTest(action=action):
                 self.assertIn(f'"secretsmanager:{action}"', stmt)
         self.assertRegex(stmt, r'identifiers\s*=\s*\["\*"\]')
-        self.assertRegex(stmt, r'test\s*=\s*"StringNotEquals"')
+        # ArnNotLike: the Identity Center role is matched by pattern (random suffix, optional region in the path).
+        self.assertRegex(stmt, r'test\s*=\s*"ArnNotLike"')
         self.assertRegex(stmt, r'variable\s*=\s*"aws:PrincipalArn"')
         self.assertRegex(stmt, r"values\s*=\s*local\.ops_secret_reader_role_arns")
         # Refresh and the CI apply need these; denying them would break plan or lock the policy.
         for action in ("DescribeSecret", "GetResourcePolicy", "PutResourcePolicy"):
             self.assertNotIn(f'"secretsmanager:{action}"', stmt)
 
-    def test_reader_is_the_mfa_admin_role_only(self):
-        # AA-1004: the shared admin-role list (the Terraform admin role), never a hand-written ARN.
-        m = re.search(r"ops_secret_reader_role_arns\s*=\s*(\S+)", OPS_GUARD)
-        self.assertEqual(m.group(1), "local.id_admin_role_arns")
+    def test_readers_are_the_mfa_admin_role_and_the_sso_admin_set(self):
+        # AA-1004: the shared admin-role list (the Terraform admin role), never a hand-written ARN, plus (S305) one
+        # Identity Center pattern built from the account variable and the permission set variable, never a literal
+        # account ID, role suffix or permission set name.
+        expr = _bracket_after(OPS_GUARD, OPS_GUARD.index("ops_secret_reader_role_arns = concat"))
+        self.assertIn("local.id_admin_role_arns", expr)
+        patterns = re.findall(r'"([^"]+)"', expr)
+        self.assertEqual(patterns, [
+            "arn:aws:iam::${var.account_id}:role/aws-reserved/sso.amazonaws.com/"
+            "*AWSReservedSSO_${var.identity_admin_sso_permission_set_name}_*",
+        ])
+        self.assertNotRegex(expr, r"[0-9]{12}")
+        self.assertNotIn("AA-Admin", expr)
         self.assertRegex(IDENTITY_ALERTS,
                          r'id_breakglass_admin_role_arn\s*=\s*"arn:aws:iam::\$\{var\.account_id\}:role/'
                          r'\$\{var\.identity_breakglass_admin_role_name\}"')
         self.assertRegex(IDENTITY_ALERTS, r"id_admin_role_arns\s*=\s*\[local\.id_breakglass_admin_role_arn\]")
+
+
+class OpsSecretSsoReaderPatternTest(unittest.TestCase):
+    """AA-1004 (S305): the Identity Center pattern matches the AA-Admin role in both paths and nothing wider."""
+
+    @staticmethod
+    def _matches(pattern: str, arn: str) -> bool:
+        # IAM *Like semantics: '*' any run of characters, '?' one character; every other character literal.
+        rx = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern)
+        return re.fullmatch(rx, arn) is not None
+
+    def setUp(self):
+        expr = _bracket_after(OPS_GUARD, OPS_GUARD.index("ops_secret_reader_role_arns = concat"))
+        raw = re.findall(r'"([^"]+)"', expr)[0]
+        self.pattern = (raw.replace("${var.account_id}", "111122223333")
+                        .replace("${var.identity_admin_sso_permission_set_name}", "AA-Admin"))
+        self.sso = "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/"
+
+    def test_matches_the_admin_set_in_both_paths(self):
+        for arn in (self.sso + "AWSReservedSSO_AA-Admin_0123456789abcdef",
+                    self.sso + "ap-southeast-1/AWSReservedSSO_AA-Admin_0123456789abcdef"):
+            with self.subTest(arn=arn):
+                self.assertTrue(self._matches(self.pattern, arn))
+
+    def test_refuses_other_sets_accounts_and_paths(self):
+        for arn in (
+            self.sso + "AWSReservedSSO_AA-Developer_0123456789abcdef",
+            self.sso + "AWSReservedSSO_AdministratorAccess_0123456789abcdef",
+            self.sso + "AWSReservedSSO_AA-AdminReadOnly_0123456789abcdef",
+            "arn:aws:iam::444455556666:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AA-Admin_0123456789abcdef",
+            "arn:aws:iam::111122223333:role/AWSReservedSSO_AA-Admin_0123456789abcdef",
+            "arn:aws:iam::111122223333:role/aa-cis-dev-api-task-role",
+        ):
+            with self.subTest(arn=arn):
+                self.assertFalse(self._matches(self.pattern, arn))
+
+    def test_variable_is_declared_with_a_safe_default(self):
+        variables = (AA365 / "identity_variables.tf").read_text(encoding="utf-8")
+        block = _block_after(variables, variables.index('variable "identity_admin_sso_permission_set_name"'))
+        self.assertRegex(block, r'default\s*=\s*"AA-Admin"')
+        self.assertIn("description", block)
+        self.assertIn("validation", block)
+
+    def test_break_glass_policy_stays_on_the_mfa_admin_role(self):
+        # Only the ops keys widen: the break-glass secret keeps an exact match on the MFA admin role list.
+        self.assertNotIn("identity_admin_sso_permission_set_name", IDENTITY_ALERTS)
+        self.assertNotIn("AWSReservedSSO", IDENTITY_ALERTS)
+        self.assertNotIn("ops_secret_reader_role_arns", IDENTITY_ALERTS)
 
 
 if __name__ == "__main__":

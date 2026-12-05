@@ -310,7 +310,9 @@ accounts/
                                    the WORKFORCE pool with a temporary password / RESEND / no SUPPRESS)
     ops_secret_guard.tf           (AA-873 S261: resource policies on the CLI-created aa-ecosys/github/aa-agent-app-key and
                                    aa-ecosys/ops/linear-api-key (data source, never imported): value calls denied to every
-                                   principal except the MFA admin role, break-glass pattern; LOCAL-APPLY ONLY since the
+                                   principal except the MFA admin role and (AA-1004 S305) the company Identity Center
+                                   admin permission set var.identity_admin_sso_permission_set_name, matched by ARN
+                                   pattern, break-glass pattern; LOCAL-APPLY ONLY since the
                                    apply boundary denies Put/DeleteResourcePolicy and ReplicateSecretToRegions on
                                    aa-ecosys/* + aa-identity/*, and the workload boundary denies GetSecretValue on both
                                    prefixes; offline guard tools/terraform/tests/test_secret_read_guards.py)
