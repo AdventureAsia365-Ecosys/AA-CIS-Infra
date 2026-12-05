@@ -16,7 +16,7 @@ Two parts:
 The report masks account IDs and ARNs (tools/docs/aws_mask.py: the review is saved in the public root repo).
 
 Credentials: the acc2 MFA admin profile, exported first (one line, inside `bash -c`; root steering):
-  C=$(aws configure export-credentials --profile aa365-admin --format env-no-export </dev/null) ; grep -q '^AWS_ACCESS_KEY_ID=' <<<"$C" || exit 1 ; env -u AWS_PROFILE $(tr '\\n' ' ' <<<"$C") python3 tools/finops/untagged_report.py --bundle <cis-bundle> --out <report.md>
+  C=$(aws configure export-credentials --profile aa365-sso --format env-no-export </dev/null) ; grep -q '^AWS_ACCESS_KEY_ID=' <<<"$C" || exit 1 ; env -u AWS_PROFILE $(tr '\\n' ' ' <<<"$C") python3 tools/finops/untagged_report.py --bundle <cis-bundle> --out <report.md>
 
 Usage:
   python3 tools/finops/untagged_report.py [--regions us-west-1,us-east-1] [--bundle FILE] [--month YYYY-MM]

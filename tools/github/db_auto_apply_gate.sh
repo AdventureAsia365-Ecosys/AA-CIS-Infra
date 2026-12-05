@@ -7,7 +7,7 @@
 #                                                  rule, the environment's secret names, repo variable DB_AUTO_APPLY
 #   tools/github/db_auto_apply_gate.sh env         create/update environment dev-db-auto, deployment branches = main
 #   tools/github/db_auto_apply_gate.sh secret      AWS_ROLE_ARN of the environment <- ARN of aa-cis-infra-db-auto-apply
-#                                                  (read with the aa365-admin profile, piped; never printed)
+#                                                  (read with the admin profile, piped; never printed)
 #   tools/github/db_auto_apply_gate.sh ruleset     create, or update in place, the ruleset in infra-main-ruleset.json
 #   tools/github/db_auto_apply_gate.sh rollback    delete the ruleset and the environment (with its secret)
 #
@@ -24,7 +24,8 @@ set -euo pipefail
 REPO="${REPO:-AdventureAsia365-Ecosys/AA-CIS-Infra}"
 ENV_NAME="dev-db-auto"
 ROLE_NAME="aa-cis-infra-db-auto-apply"
-PROFILE="${AWS_PROFILE_ADMIN:-aa365-admin}"
+# AA-1004 (S305): AWS_PROFILE_ADMIN > AA_AWS_PROFILE > aa365-sso (Identity Center; aa365-admin = MFA fallback).
+PROFILE="${AWS_PROFILE_ADMIN:-${AA_AWS_PROFILE:-aa365-sso}}"
 REGION="us-west-1"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RULESET_FILE="$here/infra-main-ruleset.json"
@@ -64,10 +65,23 @@ JSON
     | python3 -c 'import json,sys; print(", ".join("%s %s" % (p.get("type"), p["name"]) for p in json.load(sys.stdin).get("branch_policies", [])))'))"
 }
 
+renew_hint() {
+  # The one command that renews the session of $PROFILE: aws sso login for an Identity Center profile, else MFA.
+  local session
+  session=$(aws configure get sso_session --profile "$PROFILE" 2>/dev/null </dev/null || true)
+  if [[ -n "$session" ]]; then
+    echo "aws sso login --sso-session $session --no-browser"
+  elif [[ -n "$(aws configure get sso_start_url --profile "$PROFILE" 2>/dev/null </dev/null || true)" ]]; then
+    echo "aws sso login --profile $PROFILE --no-browser"
+  else
+    echo "aws sts get-caller-identity --profile $PROFILE and enter the MFA code"
+  fi
+}
+
 secret_apply() {
   local arn
   arn=$(aws iam get-role --role-name "$ROLE_NAME" --query Role.Arn --output text --profile "$PROFILE" --region "$REGION" </dev/null) \
-    || { echo "cannot read role $ROLE_NAME (not applied yet, or MFA expired: aws sts get-caller-identity --profile $PROFILE)" >&2; exit 1; }
+    || { echo "cannot read role $ROLE_NAME (not applied yet, or the session of $PROFILE is over: $(renew_hint))" >&2; exit 1; }
   [[ "$arn" == arn:aws:iam::*:role/"$ROLE_NAME" ]] || { echo "unexpected role ARN shape" >&2; exit 1; }
   printf '%s' "$arn" | gh secret set AWS_ROLE_ARN --repo "$REPO" --env "$ENV_NAME"
   unset arn

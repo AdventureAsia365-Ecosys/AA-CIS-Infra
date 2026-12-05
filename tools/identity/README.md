@@ -1,6 +1,9 @@
 # tools/identity — WORKFORCE bootstrap tool (AA-854, root ADR 0006)
 
-`workforce_bootstrap.py` is run by hand by an AWS admin (profile `aa365-admin`, MFA). CI only runs its
+`workforce_bootstrap.py` is run by hand by an AWS admin: profile `aa365-sso` (Identity Center) by default,
+`AA_AWS_PROFILE` overrides it, `--profile` overrides both (AA-1004, S305). `breakglass-init` and `breakglass-verify`
+default to the MFA profile `aa365-admin` instead: by design the break-glass secret is readable only by the MFA admin
+role. The other identity tools here follow the same default. CI only runs its
 tests (`.github/workflows/identity-triggers-test.yml`, job `workforce-bootstrap-tests`). It uses the
 standard library and boto3 only. Run it with any Python that has boto3, for example the CIS venv:
 
@@ -52,7 +55,7 @@ an access key id. The account must be `--expect-account` (default acc2; `''` tur
 
 | Command | What it does |
 |---|---|
-| `$PY tools/identity/iam_user_mfa_check.py` | acc2 (profile `aa365-admin`): the table + the root line. Exit 0 no flag, 1 a flag, 2 usage / account / AWS error. |
+| `$PY tools/identity/iam_user_mfa_check.py` | acc2 (profile `aa365-sso`, or `AA_AWS_PROFILE`): the table + the root line. Exit 0 no flag, 1 a flag, 2 usage / account / AWS error. |
 | `$PY tools/identity/iam_user_mfa_check.py --json` | The same as one JSON document (`users`, `root`, `flagged`). |
 | `$PY tools/identity/iam_user_mfa_check.py --profile aa-mgmt --expect-account ''` | Another account (here the management account after `aws sso login --sso-session aa-mgmt-sso`). |
 
@@ -72,7 +75,7 @@ What to do with a flag: `docs/runbooks/iam-user-mfa.md`.
   (`breakglass-otp-probe`: exit 2), prints `cleanup INCOMPLETE` with the `admin-disable-user` command to
   run by hand, and does not print `done`/`OK`, even when the main work succeeded.
 - `breakglass-otp-probe` raises neither break-glass alert. After it, confirm the user is disabled:
-  `aws cognito-idp admin-get-user --user-pool-id "$(terraform -chdir=accounts/aa365 output -raw identity_workforce_pool_id)" --username admin@adventure.asia --profile aa365-admin --region us-west-1 --query Enabled`
+  `aws cognito-idp admin-get-user --user-pool-id "$(terraform -chdir=accounts/aa365 output -raw identity_workforce_pool_id)" --username admin@adventure.asia --profile aa365-sso --region us-west-1 --query Enabled`
   (AdminGetUser counts as one MAU; the tool itself uses ListUsers).
 - If `breakglass-init` fails after the new password is set but before the secret is written, it warns
   `break-glass credentials NOT stored`: the previous password is already invalid, so re-run `breakglass-init`.
@@ -126,9 +129,9 @@ allow-list), so AA support does, after the agency owner confirms the address:
 1. The owner withdraws the open invitation on Settings > Team (if there is one).
 2. An admin with MFA checks the account never signed in (`UserStatus` must be `FORCE_CHANGE_PASSWORD`; never delete a
    `CONFIRMED` account here — that is the lost-factor runbook), with the pool id from `terraform output identity_partner_pool_id`:
-   `aws cognito-idp admin-get-user --user-pool-id <partner-pool-id> --username <address> --profile aa365-admin --region us-west-1`
+   `aws cognito-idp admin-get-user --user-pool-id <partner-pool-id> --username <address> --profile aa365-sso --region us-west-1`
 3. Delete it (one partner-pool "admin bypass" alert mail is expected):
-   `aws cognito-idp admin-delete-user --user-pool-id <partner-pool-id> --username <address> --profile aa365-admin --region us-west-1`
+   `aws cognito-idp admin-delete-user --user-pool-id <partner-pool-id> --username <address> --profile aa365-sso --region us-west-1`
 4. The owner invites the address again; the new claim creates a fresh account and shows a new one-time password.
 
 ### Runbook: the AA Academy host keys (AA-1105, root ADR 0022)
@@ -176,7 +179,7 @@ Run by the orchestrator with the MFA admin role, in this order, after the AA-101
 4. Deploy the CRM web (AA-Partner Deploy Web Dev); `/healthz` must answer `staff_auth_configured: true`.
 5. Sign in at `https://portal.lumiguides.it.com/staff`: enter the address, then read the newest object under
    `inbound-admin/` of the e2e mailbox bucket with the MFA admin role for the code
-   (`aws s3 ls s3://<e2e-mail-bucket>/inbound-admin/ --profile aa365-admin --region us-west-1`, then `aws s3 cp` that
+   (`aws s3 ls s3://<e2e-mail-bucket>/inbound-admin/ --profile aa365-sso --region us-west-1`, then `aws s3 cp` that
    object to a local scratch file and read the 6-digit code; delete the local copy afterwards).
 
 Expected alerts: none from creating the user (SUPPRESS, no password). Every token issue logs

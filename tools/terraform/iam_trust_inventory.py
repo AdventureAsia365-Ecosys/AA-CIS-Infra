@@ -23,7 +23,7 @@ Read-only, stdlib only. Three modes:
            `aws accessanalyzer list-analyzers` + `list-findings-v2`, ACTIVE and ARCHIVED). A role that Terraform does
            not manage (not in --managed-from, no ManagedBy=terraform tag, an aws-reserved path) and has a flagged
            trust is reported as an UNMANAGED external trust. Single-line AWS CLI calls underneath.
-             python3 tools/terraform/iam_trust_inventory.py live --profile aa365-admin --region us-west-1 --access-analyzer
+             python3 tools/terraform/iam_trust_inventory.py live --profile aa365-sso --region us-west-1 --access-analyzer
 
 Accounts: the account the tool runs against is "this account" (live: sts get-caller-identity; plan: --self-account).
 Other ecosystem accounts are trusted only when named at run time, env IAM_TRUST_ACCOUNTS="acc3=<id>,mgmt=<id>"

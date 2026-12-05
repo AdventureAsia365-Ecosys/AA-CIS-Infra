@@ -5,8 +5,8 @@ Read-only: describe-rule and test-event-pattern. EventBridge evaluates a sample 
 against the LIVE rule pattern; nothing is published, no e-mail is sent. It proves the patterns before the harmless
 real-change test (root .tmp-session/S256/aa873/alert_test.sh), which proves delivery end to end.
 
-Run (MFA profile, single-line AWS CLI underneath):
-  python3 tools/terraform/sec_alert_check.py --profile aa365-admin --region us-west-1 --env dev
+Run (admin profile: AA_AWS_PROFILE, else aa365-sso; single-line AWS CLI underneath):
+  python3 tools/terraform/sec_alert_check.py --profile aa365-sso --region us-west-1 --env dev
   python3 tools/terraform/sec_alert_check.py --skip-after-s256     # before the S256 iam_change widening is applied
 
 Rules checked (aa-sec-<env>-*): security-group-change, iam-change, root-activity, cloudtrail-tamper,
@@ -347,7 +347,7 @@ def digest_preview(profile: str, region: str, env: str, since: str, until: str) 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--profile", default="aa365-admin")
+    ap.add_argument("--profile", default=os.environ.get("AA_AWS_PROFILE", "").strip() or "aa365-sso")
     ap.add_argument("--region", default="us-west-1")
     ap.add_argument("--env", default="dev")
     ap.add_argument("--skip-after-s256", action="store_true",

@@ -72,7 +72,13 @@ from typing import Callable, Iterable
 # --------------------------------------------------------------------------------------------
 # Dev facts (plan §6; accounts/aa365/identity.tf). Each one has a command-line override.
 # --------------------------------------------------------------------------------------------
-DEFAULT_PROFILE = "aa365-admin"
+# AA-1004 (S305): the tech lead's Identity Center profile by default; AA_AWS_PROFILE overrides it (aa365-admin = MFA
+# fallback), --profile overrides both.
+DEFAULT_PROFILE = os.environ.get("AA_AWS_PROFILE", "").strip() or "aa365-sso"
+# By design the WORKFORCE break-glass secret is readable only by the MFA admin role (accounts/aa365/identity_alerts.tf):
+# the commands that read or write it default to the MFA profile instead.
+BREAKGLASS_PROFILE = "aa365-admin"
+BREAKGLASS_SECRET_COMMANDS = ("breakglass-init", "breakglass-verify")
 DEFAULT_REGION = "us-west-1"
 DEFAULT_ACCOUNT = "005097885195"
 DEFAULT_POOL_ID = "us-west-1_bCcFvbSOS"
@@ -536,6 +542,8 @@ class Ctx:
     ask_secret: Callable[[str], str] = getpass.getpass
     ask_text: Callable[[str], str] = input
     reveal: Callable[[str], None] = field(default=lambda text: print(text, file=sys.stderr, flush=True))
+    # The AWS profile the tool runs with, so every printed follow-up command names the same one (AA-1004 S305).
+    profile: str = DEFAULT_PROFILE
 
     @property
     def breakglass_client_name(self) -> str:
@@ -549,12 +557,13 @@ class Ctx:
 # --------------------------------------------------------------------------------------------
 # Subcommands
 # --------------------------------------------------------------------------------------------
-def cleanup_failed_error(cmd: str, failures: list[str], pool_id: str, username: str, note: str = "") -> ToolError:
+def cleanup_failed_error(cmd: str, failures: list[str], pool_id: str, username: str, note: str = "",
+                         profile: str = DEFAULT_PROFILE) -> ToolError:
     """Fail closed: a failed revoke / sign-out / disable makes the whole command fail (exit 1)."""
     return ToolError(
         f"{cmd}: cleanup INCOMPLETE ({', '.join(failures)}).{note} The user may still be enabled: run "
         f"aws cognito-idp admin-disable-user --user-pool-id {pool_id} --username {username} "
-        f"--profile aa365-admin --region us-west-1"
+        f"--profile {profile} --region us-west-1"
     )
 
 
@@ -598,7 +607,7 @@ def _trigger_refusal_test(ctx: Ctx, email: str) -> int:
         disabled = f"the user was created and disabling it FAILED ({type(exc).__name__})"
     raise ToolError(
         f"trigger did NOT refuse {email}: {disabled}. Remove it by hand: aws cognito-idp admin-delete-user "
-        f"--user-pool-id {ctx.pool_id} --username {email} --profile aa365-admin --region us-west-1"
+        f"--user-pool-id {ctx.pool_id} --username {email} --profile {ctx.profile} --region us-west-1"
     )
 
 
@@ -694,7 +703,7 @@ def cmd_breakglass_init(ctx: Ctx, email: str) -> int:
             ctx.out.warn("WARNING break-glass credentials NOT stored: the previous password (and any old "
                          f"secret value in {ctx.secret_id}) is now invalid. Re-run breakglass-init.")
     if failures:
-        raise cleanup_failed_error("breakglass-init", failures, ctx.pool_id, username,
+        raise cleanup_failed_error("breakglass-init", failures, ctx.pool_id, username, profile=ctx.profile,
                                    note=f" The new credentials WERE stored in {ctx.secret_id}.")
     ctx.out.info("breakglass-init: done. Next: breakglass-verify (waits for a fresh TOTP window)")
     return 0
@@ -738,7 +747,7 @@ def cmd_breakglass_verify(ctx: Ctx, email: str) -> int:
                              client_secret=client_secret,
                              refresh_token=signed_in.refresh_token if signed_in else None, out=ctx.out)
     if failures:
-        raise cleanup_failed_error("breakglass-verify", failures, ctx.pool_id, username,
+        raise cleanup_failed_error("breakglass-verify", failures, ctx.pool_id, username, profile=ctx.profile,
                                    note=" The sign-in itself succeeded.")
     ctx.out.info("breakglass-verify: OK")
     return 0
@@ -1037,14 +1046,15 @@ def cmd_breakglass_otp_probe(ctx: Ctx, email: str) -> int:
     if failures:
         note = f" The probe also failed: {report['error']}." if error is not None else ""
         raise CleanupIncomplete(
-            cleanup_failed_error("breakglass-otp-probe", failures, ctx.pool_id, username, note=note).args[0]
+            cleanup_failed_error("breakglass-otp-probe", failures, ctx.pool_id, username, note=note,
+                                 profile=ctx.profile).args[0]
         )
     if error is not None:
         raise error
     if tokens:
         log.warn("WARNING Cognito issued a token without a credential: sign the user out everywhere "
                  f"(aws cognito-idp admin-user-global-sign-out --user-pool-id {ctx.pool_id} --username "
-                 f"{username} --profile aa365-admin --region us-west-1) and report it")
+                 f"{username} --profile {ctx.profile} --region us-west-1) and report it")
         return 1
     if offered:
         log.warn("FINDING EMAIL_OTP is offered to this user: anyone holding the mailbox could sign in "
@@ -1169,9 +1179,16 @@ def cmd_exchange_code(ctx: Ctx, callback_url: str, state_dir: Path) -> int:
 # --------------------------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------------------------
+def default_profile_for(cmd: str) -> str:
+    """The profile a command runs with when --profile is not given: the MFA profile for the break-glass secret."""
+    return BREAKGLASS_PROFILE if cmd in BREAKGLASS_SECRET_COMMANDS else DEFAULT_PROFILE
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="workforce_bootstrap.py", description=__doc__.split("\n")[0])
-    p.add_argument("--profile", default=DEFAULT_PROFILE, help="AWS profile ('' = default chain/env)")
+    p.add_argument("--profile", default=None,
+                   help=f"AWS profile ('' = default chain/env); default {DEFAULT_PROFILE}, "
+                        f"{BREAKGLASS_PROFILE} for {' / '.join(BREAKGLASS_SECRET_COMMANDS)}")
     p.add_argument("--region", default=DEFAULT_REGION)
     p.add_argument("--expect-account", default=DEFAULT_ACCOUNT, help="refuse to run in any other account")
     p.add_argument("--pool-id", default=DEFAULT_POOL_ID)
@@ -1249,9 +1266,11 @@ def _aws_clients(args, out: Output):
 def main(argv: list[str] | None = None, out: Output | None = None) -> int:
     out = out or Output()
     args = build_parser().parse_args(argv)
+    if args.profile is None:
+        args.profile = default_profile_for(args.cmd)
     try:
         idp, sm = _aws_clients(args, out)
-        ctx = Ctx(idp=idp, sm=sm, pool_id=args.pool_id, env=args.env, out=out)
+        ctx = Ctx(idp=idp, sm=sm, pool_id=args.pool_id, env=args.env, out=out, profile=args.profile or DEFAULT_PROFILE)
         return dispatch(ctx, args)
     except ToolError as exc:
         out.warn(f"ERROR {exc}")

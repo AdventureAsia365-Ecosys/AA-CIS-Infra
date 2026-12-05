@@ -3,8 +3,8 @@
 check), without touching a key. Read-only: describe-key, describe-rule and test-event-pattern (EventBridge evaluates a
 sample event against the LIVE rule pattern; nothing is published, no key policy changes).
 
-Run after the apply (MFA profile, single-line AWS CLI underneath):
-  python3 tools/terraform/crm_kms_alarm_check.py --profile aa365-admin --region us-west-1 --env dev
+Run after the apply (admin profile: AA_AWS_PROFILE, else aa365-sso; single-line AWS CLI underneath):
+  python3 tools/terraform/crm_kms_alarm_check.py --profile aa365-sso --region us-west-1 --env dev
 
 For each key alias/crm-<env>/{data,ingest,seal}:
   admin.<key>.{PutKeyPolicy,CreateGrant,ScheduleKeyDeletion,DisableKey}    rule aa-crm-<env>-kms-key-admin -> match
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 
@@ -84,7 +85,7 @@ def aws(args: list, profile: str, region: str) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--profile", default="aa365-admin")
+    ap.add_argument("--profile", default=os.environ.get("AA_AWS_PROFILE", "").strip() or "aa365-sso")
     ap.add_argument("--region", default="us-west-1")
     ap.add_argument("--env", default="dev")
     a = ap.parse_args(argv)
