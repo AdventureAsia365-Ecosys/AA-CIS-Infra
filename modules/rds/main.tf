@@ -103,9 +103,13 @@ resource "aws_db_parameter_group" "main" {
   # Until that reboot the instance shows ParameterApplyStatus = pending-reboot and pg_settings still says 5000.
   # The reboot is a planned orchestrator step in a quiet window (all job tables idle, C5.5a), never part of
   # an apply. 5000 is the engine default (Source = engine-default), so this value reads back as "user".
+  # AA-1267 (S305): 20,000. The 10,000 table was full again (9,876 kept on 30/11; 7,941 of them the RDS monitoring
+  # login's own statements), so app statements were still evicted between weekly checks. Each entry is about 0.5 KB
+  # of shared memory (texts live in a file), so the step costs ~5 MB of the 2 GiB. Applied with the same planned
+  # reboot, then pg_stat_statements_reset(), so the next C4.3 probe measures new calls only.
   parameter {
     name         = "pg_stat_statements.max"
-    value        = "10000"
+    value        = "20000"
     apply_method = "pending-reboot"
   }
 
