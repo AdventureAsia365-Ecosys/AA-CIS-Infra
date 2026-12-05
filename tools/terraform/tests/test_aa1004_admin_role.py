@@ -132,3 +132,56 @@ def test_admin_user_assume_policy_follows_the_admin_role_list():
     assert 'name = "AssumeAdminSessionRole"' in tf
     assert "Resource = local.id_admin_role_arns" in tf
     assert 'id = "${var.identity_admin_user_name}:AssumeAdminSessionRole"' in tf
+
+
+# --- 4. S305: the Identity Center admin next to the MFA role ---------------------------------------------------------
+
+SSO_LOCAL = "local.id_admin_sso_role_arn_pattern"
+
+
+def test_sso_pattern_stays_out_of_the_admin_role_list_and_the_user_assume_policy():
+    # id_admin_role_arns is also the Resource of the IAM user's sts:AssumeRole policy: a wildcard there would let the
+    # user try every Identity Center role, so the pattern is concatenated at each policy instead.
+    assert SSO_LOCAL not in _code(ALERTS)
+    assert re.search(r"id_admin_role_arns\s*=\s*\[local\.id_breakglass_admin_role_arn\]\n", ALERTS)
+    policy = _block(ADMIN_TF, 'resource "aws_iam_user_policy" "admin_assume"')
+    assert SSO_LOCAL not in policy and "AWSReservedSSO" not in policy
+
+
+def test_sso_pattern_only_ever_sits_under_an_arn_like_operator():
+    # A wildcard in a StringEquals / StringNotEquals list matches nothing: SSO would stay denied without an error.
+    for tf in sorted(AA365.glob("*.tf")):
+        code = _code(tf.read_text(encoding="utf-8"))
+        for m in re.finditer(r"condition\s*\{", code):
+            cond = _block(code[m.start():], "condition")
+            if SSO_LOCAL in cond:
+                assert re.search(r'test\s*=\s*"Arn(Not)?Like"', cond), (tf.name, cond)
+
+
+def test_break_glass_paths_keep_the_mfa_role_only():
+    # By design (S305): the WORKFORCE break-glass secret and the CRM break-glass contract stay IAM user + MFA.
+    stmt = _block(ALERTS, 'data "aws_iam_policy_document" "identity_breakglass_secret"')
+    assert re.search(r'test\s*=\s*"StringNotEquals"', stmt)
+    assert re.search(r"values\s*=\s*local\.id_admin_role_arns\s*\n", stmt)
+    assert SSO_LOCAL not in stmt
+    crm = (AA365 / "cicd_crm.tf").read_text(encoding="utf-8")
+    assert "aws:MultiFactorAuthPresent" in crm and "aa365-sso is not trusted" in crm
+
+
+def test_agent_session_trusts_mfa_and_the_sso_admin():
+    tf = (AA365 / "agent_session.tf").read_text(encoding="utf-8")
+    doc = _block(tf, 'data "aws_iam_policy_document" "agent_session_assume"')
+    stmts = re.split(r"\n  statement\s*\{", doc)[1:]
+    assert len(stmts) == 2
+    mfa, sso = stmts
+    assert 'sid     = "HumanWithMfa"' in mfa and '"aws:MultiFactorAuthPresent"' in mfa
+    assert 'sid     = "HumanSsoAdmin"' in sso
+    assert 'actions = ["sts:AssumeRole", "sts:TagSession"]' in sso
+    assert 'identifiers = ["arn:aws:iam::${var.account_id}:root"]' in sso
+    assert re.search(r'test\s*=\s*"ArnLike"\s*variable\s*=\s*"aws:PrincipalArn"\s*values\s*=\s*\['
+                     + re.escape(SSO_LOCAL) + r"\]", sso)
+    assert "MultiFactorAuthPresent" not in sso
+
+
+def test_sso_admin_variable_default():
+    assert _default("identity_admin_sso_permission_set_name") == '"AA-Admin"'

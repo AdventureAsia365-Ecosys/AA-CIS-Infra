@@ -28,13 +28,9 @@ locals {
 
   # The principals that may read or write the values: the MFA admin role (identity_alerts.tf local
   # id_admin_role_arns, the role admin_role.tf creates) and the company Identity Center admin permission set in this
-  # account (AA-1004, S305). An Identity Center role lives under aws-reserved/sso.amazonaws.com/[<region>/] and is
-  # named AWSReservedSSO_<permission set>_<random suffix>; IAM reserves that path, so no other principal can match.
-  # Only these two keys: the break-glass secret (identity_alerts.tf) keeps the MFA admin role alone.
-  ops_secret_reader_role_arns = concat(
-    local.id_admin_role_arns,
-    ["arn:aws:iam::${var.account_id}:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_${var.identity_admin_sso_permission_set_name}_*"],
-  )
+  # account (AA-1004, S305), by the one shared pattern local.id_admin_sso_role_arn_pattern (admin_role.tf).
+  # The break-glass secret (identity_alerts.tf) keeps the MFA admin role alone.
+  ops_secret_reader_role_arns = concat(local.id_admin_role_arns, [local.id_admin_sso_role_arn_pattern])
 }
 
 data "aws_secretsmanager_secret" "ops" {

@@ -23,6 +23,7 @@ ECS_MAIN = (ROOT / "modules" / "ecs" / "main.tf").read_text(encoding="utf-8")
 CICD_SPLIT = (AA365 / "cicd_split.tf").read_text(encoding="utf-8")
 OPS_GUARD = (AA365 / "ops_secret_guard.tf").read_text(encoding="utf-8")
 IDENTITY_ALERTS = (AA365 / "identity_alerts.tf").read_text(encoding="utf-8")
+ADMIN_ROLE = (AA365 / "admin_role.tf").read_text(encoding="utf-8")
 
 
 def _block_after(text: str, start: int) -> str:
@@ -271,22 +272,32 @@ class OpsSecretPolicyTest(unittest.TestCase):
             self.assertNotIn(f'"secretsmanager:{action}"', stmt)
 
     def test_readers_are_the_mfa_admin_role_and_the_sso_admin_set(self):
-        # AA-1004: the shared admin-role list (the Terraform admin role), never a hand-written ARN, plus (S305) one
-        # Identity Center pattern built from the account variable and the permission set variable, never a literal
-        # account ID, role suffix or permission set name.
-        expr = _bracket_after(OPS_GUARD, OPS_GUARD.index("ops_secret_reader_role_arns = concat"))
-        self.assertIn("local.id_admin_role_arns", expr)
-        patterns = re.findall(r'"([^"]+)"', expr)
-        self.assertEqual(patterns, [
-            "arn:aws:iam::${var.account_id}:role/aws-reserved/sso.amazonaws.com/"
-            "*AWSReservedSSO_${var.identity_admin_sso_permission_set_name}_*",
-        ])
-        self.assertNotRegex(expr, r"[0-9]{12}")
-        self.assertNotIn("AA-Admin", expr)
+        # AA-1004: the shared admin-role list (the Terraform admin role), never a hand-written ARN, plus (S305) the one
+        # shared Identity Center pattern (admin_role.tf), never a literal account ID, role suffix or permission set.
+        m = re.search(r"ops_secret_reader_role_arns\s*=\s*(.+)", OPS_GUARD)
+        self.assertEqual(m.group(1).strip(),
+                         "concat(local.id_admin_role_arns, [local.id_admin_sso_role_arn_pattern])")
         self.assertRegex(IDENTITY_ALERTS,
                          r'id_breakglass_admin_role_arn\s*=\s*"arn:aws:iam::\$\{var\.account_id\}:role/'
                          r'\$\{var\.identity_breakglass_admin_role_name\}"')
         self.assertRegex(IDENTITY_ALERTS, r"id_admin_role_arns\s*=\s*\[local\.id_breakglass_admin_role_arn\]")
+
+    def test_sso_pattern_is_built_once_from_variables(self):
+        m = re.search(r'id_admin_sso_role_arn_pattern\s*=\s*"([^"]+)"', ADMIN_ROLE)
+        self.assertEqual(m.group(1),
+                         "arn:aws:iam::${var.account_id}:role/aws-reserved/sso.amazonaws.com/"
+                         "*AWSReservedSSO_${var.identity_admin_sso_permission_set_name}_*")
+        # Only one definition in the whole root: every user reads the local.
+        defs = [tf.name for tf in sorted(AA365.glob("*.tf"))
+                if re.search(r"^\s*id_admin_sso_role_arn_pattern\s*=", tf.read_text(encoding="utf-8"), re.M)]
+        self.assertEqual(defs, ["admin_role.tf"])
+        # The policies that admit the Identity Center admin read the local, never a hand-written copy.
+        for name in ("ops_secret_guard.tf", "e2e_mailbox.tf", "agent_session.tf", "environment.tf"):
+            code = "\n".join(l for l in (AA365 / name).read_text(encoding="utf-8").splitlines()
+                             if not l.lstrip().startswith("#"))
+            with self.subTest(file=name):
+                self.assertIn("local.id_admin_sso_role_arn_pattern", code)
+                self.assertNotIn("AWSReservedSSO", code)
 
 
 class OpsSecretSsoReaderPatternTest(unittest.TestCase):
@@ -299,8 +310,7 @@ class OpsSecretSsoReaderPatternTest(unittest.TestCase):
         return re.fullmatch(rx, arn) is not None
 
     def setUp(self):
-        expr = _bracket_after(OPS_GUARD, OPS_GUARD.index("ops_secret_reader_role_arns = concat"))
-        raw = re.findall(r'"([^"]+)"', expr)[0]
+        raw = re.search(r'id_admin_sso_role_arn_pattern\s*=\s*"([^"]+)"', ADMIN_ROLE).group(1)
         self.pattern = (raw.replace("${var.account_id}", "111122223333")
                         .replace("${var.identity_admin_sso_permission_set_name}", "AA-Admin"))
         self.sso = "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/"
