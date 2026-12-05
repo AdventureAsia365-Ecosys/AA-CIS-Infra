@@ -70,9 +70,10 @@ break-glass path by design.
   2. CloudTrail in the management account (Identity Center home region): a `UserAuthentication` / `CredentialChallenge`
      event of the tech lead's sign-in made after the change shows the MFA challenge (`additionalEventData`
      `CredentialType` = `TOTP` / `WEBAUTHN`, `CredentialChallenge` success), not a password-only sign-in.
-  Record both checks (date, event ID) in the PR thread before the targeted apply. Merging the PR is fine before the
-  gate: the four resources only change at the local apply (the two bucket policies are CI-appliable, so a CI apply
-  after merge must also wait for the gate; keep them in the same targeted local apply).
+  Record both checks (date, event ID) in the PR thread. **Merge only after the gate too:** Terraform Apply is
+  dispatch-only, but once this is on main any Terraform Apply of this root dispatched for another change would also
+  apply the two CI-appliable bucket policies (e2e mailbox, TripPlanner artifacts). So: gate, then merge, then the
+  targeted local apply below.
 - **Apply:** `aws_iam_role.agent_session` (protected role) and `aws_secretsmanager_secret_policy.ops` are LOCAL-APPLY
   ONLY; the e2e mailbox bucket policy and the TripPlanner artifacts bucket policy are CI-appliable, but one targeted
   local apply covers all four (list in the PR body). The plan must show 5 in-place updates (2 ops secret policies,
