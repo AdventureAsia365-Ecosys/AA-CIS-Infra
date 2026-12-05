@@ -41,6 +41,9 @@ set AA-Admin, CLI profile `aa365-sso`) instead of the MFA IAM-user profile `aa36
 
 ## Should know
 
+- **Apply gate (S305 review):** the same Identity Center MFA gate as lane l7 (`AA-1004-s305-l7-sso-sweep.md`,
+  Should know, "Apply gate") applies here: no apply of the ops key policies before Identity Center enforces MFA at
+  every sign-in and a CloudTrail sign-in event shows the MFA challenge.
 - **Local apply only**, targeted: `aws_secretsmanager_secret_policy.ops` (the apply boundary denies
   `PutResourcePolicy` on `aa-ecosys/*`). With `aa365-sso` the apply itself needs no MFA prompt; the plan must show
   exactly 2 in-place updates (the two policies) and nothing else.

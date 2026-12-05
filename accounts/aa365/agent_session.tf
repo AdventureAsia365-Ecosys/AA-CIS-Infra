@@ -47,7 +47,9 @@ data "aws_iam_policy_document" "agent_session_assume" {
 
   # AA-1004 (S305): the tech lead's Identity Center admin session (profile aa365-sso) chains into this role too.
   # An Identity Center (SAML) session never carries aws:MultiFactorAuthPresent, so it cannot pass HumanWithMfa;
-  # Identity Center asks for MFA at every sign-in instead, and the principal is pinned to the company admin permission
+  # MFA for this path comes only from the Identity Center sign-in setting (MFA every time they sign in), which IAM
+  # cannot check: apply this statement only after that setting is verified on the management account (apply gate in
+  # docs/implementation-notes/AA-1004-s305-l7-sso-sweep.md). The principal is pinned to the company admin permission
   # set by the shared pattern (admin_role.tf), which only Identity Center can create under the reserved path.
   # Role chaining caps the session at 1 h whatever max_session_duration says; the CLI renews it from the SSO sign-in.
   statement {

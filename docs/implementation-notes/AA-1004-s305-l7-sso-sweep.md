@@ -18,8 +18,10 @@ break-glass path by design.
   session denied without an error. The two e2e mailbox statements move from `StringNotEquals` to `ArnNotLike`
   (exact ARNs still match themselves). Guard scans every `condition` block that names the local.
 - **Agent session trust: a second statement `HumanSsoAdmin`** (`ArnLike aws:PrincipalArn` on the pattern, principal
-  the account root, no MFA key: SAML sessions never carry `aws:MultiFactorAuthPresent`; Identity Center asks for MFA
-  at sign-in). `HumanWithMfa` stays for the fallback.
+  the account root, no MFA key: SAML sessions never carry `aws:MultiFactorAuthPresent`, so no IAM condition can
+  check MFA on an Identity Center session). MFA for this path comes only from the Identity Center sign-in setting,
+  which makes enforcement on the company Identity Center a hard precondition of the apply (Should know, "Apply
+  gate"). `HumanWithMfa` stays for the fallback.
 - **Stays IAM user + MFA by design:** the WORKFORCE break-glass secret (`identity_alerts.tf`, comment added), the acc1
   break-glass role (outside this root; `.claude/CLAUDE.md` says it chains from `aa365-admin`), the future CRM
   break-glass role (`cicd_crm.tf` contract, comment added). `workforce_bootstrap.py breakglass-init|verify` therefore
@@ -48,8 +50,9 @@ break-glass path by design.
 ## Tradeoffs
 
 - Admitting AA-Admin on the e2e mailbox widens who reads sign-in codes from one MFA role to that role plus one
-  Identity Center permission set. Identity Center enforces MFA at every sign-in and the security digest pages on every
-  AA-Admin session, so the intent of A10b (only the admin reads the admin codes) holds.
+  Identity Center permission set. The intent of A10b / A10h (only an MFA principal reads the e2e-owner administrator's
+  codes) holds only while the company Identity Center requires MFA at every sign-in; the security digest also pages
+  on every AA-Admin session. On 05/12/2026 (S305) that setting was NOT on yet, hence the apply gate below.
 - Role chaining from SSO caps an agent session at 1 h (was up to 12 h from the MFA path); the CLI renews it from the
   SSO sign-in, so the shorter session costs nothing in practice.
 - The org-move runbooks and the management README bootstrap keep `aa365-admin` as the record of the day, with a
@@ -57,6 +60,19 @@ break-glass path by design.
 
 ## Should know
 
+- **Apply gate (S305 review, blocking): apply none of the five policy updates until Identity Center MFA is
+  verified on the management account.** On 05/12/2026 the company Identity Center did not enforce MFA yet. Before it
+  does, a password-only Identity Center sign-in to AA-Admin would read the administrator sign-in codes under
+  `inbound-admin/`, read the two ops keys and assume the agent session role. Verify both, then apply:
+  1. IAM Identity Center console (management account) → Settings → Authentication → Multi-factor authentication:
+     "Prompt users for MFA" = **Every time they sign in (always-on)**, and "If a user does not yet have a registered
+     MFA device" = **Require them to register an MFA device at sign in** (or block sign-in), never "allow sign-in".
+  2. CloudTrail in the management account (Identity Center home region): a `UserAuthentication` / `CredentialChallenge`
+     event of the tech lead's sign-in made after the change shows the MFA challenge (`additionalEventData`
+     `CredentialType` = `TOTP` / `WEBAUTHN`, `CredentialChallenge` success), not a password-only sign-in.
+  Record both checks (date, event ID) in the PR thread before the targeted apply. Merging the PR is fine before the
+  gate: the four resources only change at the local apply (the two bucket policies are CI-appliable, so a CI apply
+  after merge must also wait for the gate; keep them in the same targeted local apply).
 - **Apply:** `aws_iam_role.agent_session` (protected role) and `aws_secretsmanager_secret_policy.ops` are LOCAL-APPLY
   ONLY; the e2e mailbox bucket policy and the TripPlanner artifacts bucket policy are CI-appliable, but one targeted
   local apply covers all four (list in the PR body). The plan must show 5 in-place updates (2 ops secret policies,

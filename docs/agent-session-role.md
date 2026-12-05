@@ -34,7 +34,9 @@ Get the role ARN from the Terraform output `agent_session_role_arn`
 (`arn:aws:iam::{acc2}:role/aa-cis-dev-agent-session`; `{acc2}` stands for the acc2 account ID, which this public page
 does not print: `aws sts get-caller-identity --profile aa365-sso --query Account --output text`). Add to `~/.aws/config`,
 chained from the Identity Center admin profile (AA-1004 S305: the trust statement `HumanSsoAdmin` admits the
-AA-Admin permission set of this account; no MFA device in the profile, Identity Center asks for MFA at sign-in):
+AA-Admin permission set of this account; no MFA device in the profile: MFA comes from the Identity Center browser
+sign-in, which must be set to require MFA every time; the statement is applied only after that is verified, see the
+apply gate in `docs/implementation-notes/AA-1004-s305-l7-sso-sweep.md`):
 
 ```ini
 [profile aa365-agent]

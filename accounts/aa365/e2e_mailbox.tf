@@ -59,8 +59,10 @@
 #   - A10h (AA-1176, S288, root ADR 0006a A10h): the Dev-only E2E owner e2e-owner@ (booking-admin + cis-admin, an
 #     administrator with the CIS owner marker, not read-only) is a recipient of e2e-cognito-admin ONLY. Its code is an
 #     administrator sign-in; the admin (MFA role or Identity Center admin set) being the only reader of inbound-admin/
-#     is what lets CIS, AA-Booking and AA-Partner exempt it from their administrator MFA switches on Dev (Identity
-#     Center asks for MFA at every sign-in). Never add it to e2e-cognito.
+#     is what lets CIS, AA-Booking and AA-Partner exempt it from their administrator MFA switches on Dev. That holds
+#     for the Identity Center admin set only while the company Identity Center requires MFA at every sign-in (IAM
+#     cannot check it on a SAML session): apply gate in docs/implementation-notes/AA-1004-s305-l7-sso-sweep.md.
+#     Never add it to e2e-cognito.
 #
 # CI: the apply role needs ses:*ReceiptRule* (cicd_split.tf, Sid SESReceiptRuleManage). That is a
 # bootstrap grant: local MFA targeted apply of aws_iam_role_policy.tf_apply first, then Terraform
