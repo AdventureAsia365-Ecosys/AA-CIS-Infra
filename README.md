@@ -44,10 +44,10 @@ db/               run_migration.py + migrations/<owner>/ copies applied by DB Mi
 3. Run **Terraform Apply Dev** (`workflow_dispatch` on `main`); check `Apply complete! …` matches
    the plan.
 
-Locally (acc2 needs MFA-exported credentials):
+Locally (acc2 needs exported credentials; profile `aa365-sso`, Identity Center, AA-1004 S305; `aa365-admin` is the MFA fallback):
 
 ```bash
-export $(aws configure export-credentials --profile aa365-admin --format env | xargs) && unset AWS_PROFILE
+export $(aws configure export-credentials --profile aa365-sso --format env | xargs) && unset AWS_PROFILE
 terraform -chdir=accounts/aa365 init && terraform -chdir=accounts/aa365 plan
 ```
 

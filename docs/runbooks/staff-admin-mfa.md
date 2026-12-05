@@ -42,7 +42,7 @@ Run it **yourself, in your own terminal**, never through an agent: the setup key
 Needs an authenticator app on the phone (Google Authenticator, Microsoft Authenticator, 1Password, ...) and the AWS
 admin profile with its MFA (the tool refuses any other account).
 
-1. `aws sts get-caller-identity --profile aa365-admin --region us-west-1` (enter the AWS MFA code if asked).
+1. `aws sts get-caller-identity --profile aa365-sso --region us-west-1` (if the session is over: `aws sso login --sso-session aa-mgmt-sso --no-browser`).
 2. `PY=/home/nghiep/projects/AA-Ecosys/apps/AA-CIS-App/.venv/bin/python`
 3. `$PY /home/nghiep/projects/AA-Ecosys/infra/AA-CIS-Infra/tools/identity/workforce_bootstrap.py staff-totp-enroll --email <you>@adventure.asia`
 4. Type a new password twice: at least **16** characters with an upper-case letter, a lower-case letter, a digit and a
@@ -112,7 +112,7 @@ applied (nothing changed). From Booking: Staff → the person → **Open CIS →
 | Knows the password, phone still works, new phone | CIS Admin › **Security** › **Replace (new phone)** (the old phone gives the code for the fresh sign-in). |
 | Lost the phone / the authenticator entry, knows the password | A second administrator: **Reset sign-in** on CIS Platform › Staff (above); the person signs in with the e-mail code and sets up a new authenticator on **Security** with their current password. |
 | Forgot the password, authenticator still works | Section A step 3 with `--rotate` for that address: the person types a new password and adds a new authenticator entry. |
-| Lost the phone / the authenticator entry and forgot the password, or no second administrator | Section A step 3 with `--rotate`. Fallback when the tool cannot run and the person knows the password: turn the authenticator off with `aws cognito-idp admin-set-user-mfa-preference --user-pool-id <pool> --username <username> --software-token-mfa-settings Enabled=false,PreferredMfa=false --profile aa365-admin --region us-west-1` (username from `aws cognito-idp list-users --user-pool-id <pool> --filter "email = \"<address>\"" --query "Users[0].Username" --output text --profile aa365-admin --region us-west-1`); the person then signs in with the e-mail code and sets up a new authenticator on **Security**. |
+| Lost the phone / the authenticator entry and forgot the password, or no second administrator | Section A step 3 with `--rotate`. Fallback when the tool cannot run and the person knows the password: turn the authenticator off with `aws cognito-idp admin-set-user-mfa-preference --user-pool-id <pool> --username <username> --software-token-mfa-settings Enabled=false,PreferredMfa=false --profile aa365-sso --region us-west-1` (username from `aws cognito-idp list-users --user-pool-id <pool> --filter "email = \"<address>\"" --query "Users[0].Username" --output text --profile aa365-sso --region us-west-1`); the person then signs in with the e-mail code and sets up a new authenticator on **Security**. |
 | No authenticator yet | Nothing to recover: the person signs in with the e-mail code. |
 | The tech lead is locked out | The fallback command above from the tech lead's own terminal, or the break-glass account (root ADR 0006a). |
 

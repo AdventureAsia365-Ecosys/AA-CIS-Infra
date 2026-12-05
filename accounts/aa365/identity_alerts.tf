@@ -12,6 +12,9 @@
 #      ReplicateSecretToRegions on aa-identity/* (DenyEcosystemGuardedSecretPolicyEdits, cicd_split.tf), so a
 #      change to this resource policy is LOCAL-APPLY ONLY (MFA admin profile); the workload boundary denies
 #      GetSecretValue on aa-identity/* to every bounded role (DenyEcosystemGuardedSecretValues).
+#      AA-1004 (S305), BY DESIGN: the tech lead's daily Identity Center profile (aa365-sso) is NOT admitted here.
+#      The break-glass login stays reachable only through the IAM user + MFA path (profile aa365-admin, role below),
+#      so a compromised Identity Center sign-in cannot read it; keep that role and its user alive for this.
 #   2. EventBridge rule on the default bus: CloudTrail management events for the secret
 #      (GetSecretValue / PutSecretValue, plus the calls that could bypass or weaken the guard) ->
 #      SNS aws_sns_topic.alerts (e-mail). GetSecretValue is a READ-ONLY management event, which a
@@ -36,7 +39,8 @@
 # =============================================================================
 
 locals {
-  # The role the aa365-admin / default CLI profiles assume (~/.aws/config role_arn, MFA). An
+  # The role the aa365-admin / default CLI profiles assume (~/.aws/config role_arn, MFA; the fallback since the daily
+  # profile became aa365-sso, AA-1004 S305). An
   # assumed-role session's aws:PrincipalArn is the role ARN, so this matches every session.
   id_breakglass_admin_role_arn = "arn:aws:iam::${var.account_id}:role/${var.identity_breakglass_admin_role_name}"
 

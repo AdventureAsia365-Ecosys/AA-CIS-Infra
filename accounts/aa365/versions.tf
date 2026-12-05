@@ -1,5 +1,5 @@
 # =============================================================================
-# AA-246 Track B — account acc2 (aa365-admin), us-west-1
+# AA-246 Track B — account acc2 (aa365-sso; aa365-admin = MFA fallback), us-west-1
 # Separate root config + separate state, does NOT touch account acc1.
 # =============================================================================
 
@@ -36,7 +36,7 @@ terraform {
     # lockfile. The old lock table and its IAM grants are removed in separate steps.
     use_lockfile = true
     # Không hardcode profile — CI (GitHub Actions OIDC) dùng ambient credentials
-    # qua env var, không có ~/.aws/config. Local: export AWS_PROFILE=aa365-admin
+    # qua env var, không có ~/.aws/config. Local: export AWS_PROFILE=aa365-sso (AA-1004 S305; aa365-admin = MFA fallback)
     # trước khi chạy terraform.
   }
 }

@@ -5,7 +5,7 @@ The S295 audit could not read IAM (the subagent hook blocks `aws iam`), so "whic
 without a second factor" stayed unchecked. This tool answers it for one account, read only:
 
     PY=/home/nghiep/projects/AA-Ecosys/apps/AA-CIS-App/.venv/bin/python
-    $PY tools/identity/iam_user_mfa_check.py                         # acc2 (profile aa365-admin), masked user names
+    $PY tools/identity/iam_user_mfa_check.py                         # acc2 (profile aa365-sso or AA_AWS_PROFILE), masked user names
     $PY tools/identity/iam_user_mfa_check.py --json                  # the same rows as one JSON document
     $PY tools/identity/iam_user_mfa_check.py --profile aa-mgmt --expect-account ''   # another account, no ID check
     $PY tools/identity/iam_user_mfa_check.py --show-names            # real user names (local terminal only)

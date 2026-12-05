@@ -24,6 +24,8 @@
 #   - break-glass role aa-crm-<env>-breakglass (CRM-13b): trust only the MFA admin role, with
 #     aws:MultiFactorAuthPresent, MaxSessionDuration 3600 and a required session tag tenant_id (sts:TagSession). The
 #     data key policy (crm_data.tf CrmBreakGlassOneAgency) lets it Decrypt only that agency's envelope keys.
+#     AA-1004 (S305), by design: the trust stays on the MFA admin role (IAM user + MFA, profile aa365-admin); the
+#     daily Identity Center profile aa365-sso is not trusted, like the WORKFORCE break-glass secret.
 #
 # What CI may NOT do on CRM keys (boundary DenyCrmKeyUseAndPolicyEdits): any crypto use (Decrypt,
 # Encrypt, GenerateDataKey*, ReEncrypt*, Sign), CreateGrant, PutKeyPolicy, ScheduleKeyDeletion,

@@ -176,6 +176,8 @@ class ArtifactsBucketPolicyTest(unittest.TestCase):
         writers = _list_after(ENV_TF, "lambda_artifacts_writer_role_arns")
         self.assertIn("local.tf_apply_role_name", writers)
         self.assertIn("var.identity_breakglass_admin_role_name", writers)
+        # AA-1004 (S305): the Identity Center admin (profile aa365-sso) uploads too; the statement is ArnNotLike.
+        self.assertIn("local.id_admin_sso_role_arn_pattern", writers)
 
 
 # AA-1374 (S304): ecs_task_policy, ecs_task_tripplanner_custom_domain, ecs_task_infra_status_readonly and

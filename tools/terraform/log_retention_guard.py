@@ -31,7 +31,7 @@ Modes:
   --live            Read-only: `aws logs describe-log-groups` in every region the Terraform roots name (or each
                     --region given) and fails on any group without retentionInDays, Terraform-managed or not. Not run
                     in CI (no credentials there for it, like iam_trust_inventory.py live); run it in an audit:
-                      python3 tools/terraform/log_retention_guard.py --live --profile aa365-admin
+                      python3 tools/terraform/log_retention_guard.py --live --profile aa365-sso
 
 Allowlist (tools/terraform/log_retention_allow.json): a Lambda whose log group lives in ANOTHER folder (for example a
 function of modules/environment whose group a root creates from the module's output). Each entry names the Lambda

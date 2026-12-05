@@ -41,20 +41,20 @@ Host: `https://partners.lumiguides.it.com` (since S298); the distribution's `dom
    `content-security-policy: default-src 'none'; ...`, `strict-transport-security: max-age=63072000; includeSubDomains`,
    `x-content-type-options: nosniff`, `x-frame-options: DENY`.
 2. `curl -sS -o /dev/null -w '%{http_code}' https://partners.lumiguides.it.com/no-such-page` answers `404`.
-3. `aws s3api get-public-access-block --bucket aa-website-dev-site-<account> --profile aa365-admin --region us-west-1`
+3. `aws s3api get-public-access-block --bucket aa-website-dev-site-<account> --profile aa365-sso --region us-west-1`
    shows all four settings true.
-4. `aws s3 ls s3://aa-website-dev-site-<account>/ --profile aa365-admin --region us-west-1` lists `index.html`,
+4. `aws s3 ls s3://aa-website-dev-site-<account>/ --profile aa365-sso --region us-west-1` lists `index.html`,
    `404.html`, `robots.txt`, `assets/` (since site v2: `assets/img/adventure-asia-logo.png`, `assets/fonts/*.woff2`,
    `assets/js/site.js`, `assets/js/theme.js`, `assets/css/*.css`, `assets/kit/tokens.css`).
 5. `dig +short partners.lumiguides.it.com A` answers CloudFront addresses, and the certificate is `ISSUED`:
-   `aws acm list-certificates --region us-east-1 --profile aa365-admin --query "CertificateSummaryList[?DomainName=='partners.lumiguides.it.com'].Status"`
+   `aws acm list-certificates --region us-east-1 --profile aa365-sso --query "CertificateSummaryList[?DomainName=='partners.lumiguides.it.com'].Status"`
 
 ## Roll back a bad deploy
 
 Preferred: revert the commit in AA-Website; the deploy publishes the previous page. Without a deploy: the bucket is
 versioned and keeps replaced versions for `website_noncurrent_days` (30): copy the previous version of each file over
 the current one (`aws s3api list-object-versions`, then `aws s3api copy-object --copy-source "<bucket>/<key>?versionId=<id>"`),
-then `aws cloudfront create-invalidation --distribution-id <id> --paths "/*" --profile aa365-admin`.
+then `aws cloudfront create-invalidation --distribution-id <id> --paths "/*" --profile aa365-sso`.
 
 ## Host in the lumiguides.it.com zone (S298)
 
@@ -69,7 +69,7 @@ The company domain's DNS is outside Route 53, so this stays two steps:
 
 1. Set `website_domain = "<host>"`, apply. The output `website_edge.certificate_validation` lists one CNAME: the tech
    lead adds it at the company DNS host.
-2. When `aws acm describe-certificate --certificate-arn <arn> --profile aa365-admin --region us-east-1 --query Certificate.Status`
+2. When `aws acm describe-certificate --certificate-arn <arn> --profile aa365-sso --region us-east-1 --query Certificate.Status`
    is `ISSUED`, set `website_domain_attach = true` and apply.
 3. At the company DNS host: CNAME `<host>` -> the distribution `domain_name`. Check with `curl -sSI https://<host>/`.
 

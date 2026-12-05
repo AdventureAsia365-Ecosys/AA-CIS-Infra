@@ -51,14 +51,18 @@
 #     identity.tf) has its OWN rule e2e-cognito-admin (dev only, count) writing to its OWN prefix inbound-admin/. It
 #     is never a recipient of e2e-cognito (its codes must never land in inbound/). SES PutObject statements pair
 #     rule ARN <-> prefix, so neither rule can write into the other's prefix. DenyAdminPrefixReadsExceptMfaAdmin
-#     refuses object reads under inbound-admin/ to every principal except the MFA admin role, the reader role
+#     refuses object reads under inbound-admin/ to every principal except the admin (the MFA admin role and, since
+#     AA-1004 S305, the Identity Center admin permission set, profile aa365-sso), the reader role
 #     included whatever its identity policy says (and that policy is scoped to inbound/*, which does not match
 #     inbound-admin/...). The statement has no count: harmless while the prefix is empty, and it protects the prefix
 #     name on every environment. The 1-day lifecycle (filter {}) covers the prefix too.
 #   - A10h (AA-1176, S288, root ADR 0006a A10h): the Dev-only E2E owner e2e-owner@ (booking-admin + cis-admin, an
 #     administrator with the CIS owner marker, not read-only) is a recipient of e2e-cognito-admin ONLY. Its code is an
-#     administrator sign-in; the MFA admin role being the only reader of inbound-admin/ is what lets CIS, AA-Booking and
-#     AA-Partner exempt it from their administrator MFA switches on Dev. Never add it to e2e-cognito.
+#     administrator sign-in; the admin (MFA role or Identity Center admin set) being the only reader of inbound-admin/
+#     is what lets CIS, AA-Booking and AA-Partner exempt it from their administrator MFA switches on Dev. That holds
+#     for the Identity Center admin set only while the company Identity Center requires MFA at every sign-in (IAM
+#     cannot check it on a SAML session): apply gate in docs/implementation-notes/AA-1004-s305-l7-sso-sweep.md.
+#     Never add it to e2e-cognito.
 #
 # CI: the apply role needs ses:*ReceiptRule* (cicd_split.tf, Sid SESReceiptRuleManage). That is a
 # bootstrap grant: local MFA targeted apply of aws_iam_role_policy.tf_apply first, then Terraform
@@ -257,8 +261,9 @@ data "aws_iam_policy_document" "e2e_mail_bucket" {
     }
   }
 
-  # A10b: CIS admin sign-in codes. Object reads under inbound-admin/ are denied to every principal except the MFA admin
-  # role, the reader role included even if its identity policy is ever widened. No count on purpose (see header).
+  # A10b: CIS admin sign-in codes. Object reads under inbound-admin/ are denied to every principal except the admin
+  # (the MFA admin role and, since AA-1004 S305, the Identity Center admin permission set), the reader role included
+  # even if its identity policy is ever widened. No count on purpose (see header).
   statement {
     sid       = "DenyAdminPrefixReadsExceptMfaAdmin"
     effect    = "Deny"
@@ -270,10 +275,12 @@ data "aws_iam_policy_document" "e2e_mail_bucket" {
       identifiers = ["*"]
     }
 
+    # AA-1004 (S305): ArnNotLike so the shared Identity Center admin pattern (admin_role.tf) matches; the exact admin
+    # role ARNs match themselves under the Like operator.
     condition {
-      test     = "StringNotEquals"
+      test     = "ArnNotLike"
       variable = "aws:PrincipalArn"
-      values   = local.id_admin_role_arns
+      values   = concat(local.id_admin_role_arns, [local.id_admin_sso_role_arn_pattern])
     }
   }
 
@@ -292,9 +299,9 @@ data "aws_iam_policy_document" "e2e_mail_bucket" {
     }
 
     condition {
-      test     = "StringNotEquals"
+      test     = "ArnNotLike"
       variable = "aws:PrincipalArn"
-      values   = concat([local.e2e_mail_reader_arn], local.id_admin_role_arns)
+      values   = concat([local.e2e_mail_reader_arn], local.id_admin_role_arns, [local.id_admin_sso_role_arn_pattern])
     }
   }
 
@@ -458,11 +465,11 @@ output "e2e_mailbox" {
     recipient         = local.e2e_mail_recipient
     booking_recipient = local.e2e_mail_booking_recipient
     crm_recipients    = local.e2e_crm_recipients
-    # AA-908: read by the agent (MFA admin role) during the TripPlanner sign-in check; no CI reader yet.
+    # AA-908: read by the agent (admin profile aa365-sso) during the TripPlanner sign-in check; no CI reader yet.
     traveller_recipients = local.e2e_traveller_recipients
     bucket               = aws_s3_bucket.e2e_mail.id
     prefix               = local.e2e_mail_prefix
-    # A10b (AA-816, S252): dev only (null elsewhere); read by the agent with the MFA admin role.
+    # A10b (AA-816, S252): dev only (null elsewhere); read by the agent with the admin profile (aa365-sso).
     admin_recipient = local.e2e_admin_enabled ? local.e2e_mail_admin_recipient : null
     admin_prefix    = local.e2e_admin_enabled ? local.e2e_mail_admin_prefix : null
   }

@@ -10,7 +10,7 @@ CloudWatch metric `AWS/WAFV2` `CountedRequests`, rule = the group's metric name.
 the window (adjust the dates):
 
 ```
-aws cloudwatch get-metric-statistics --namespace AWS/WAFV2 --metric-name CountedRequests --dimensions Name=WebACL,Value=aa-cis-dev-waf Name=Region,Value=us-west-1 Name=Rule,Value=AWSManagedRulesCommonRuleSet --start-time 2026-10-14T00:00:00Z --end-time 2026-10-16T00:00:00Z --period 3600 --statistics Sum --profile aa365-admin --region us-west-1
+aws cloudwatch get-metric-statistics --namespace AWS/WAFV2 --metric-name CountedRequests --dimensions Name=WebACL,Value=aa-cis-dev-waf Name=Region,Value=us-west-1 Name=Rule,Value=AWSManagedRulesCommonRuleSet --start-time 2026-10-14T00:00:00Z --end-time 2026-10-16T00:00:00Z --period 3600 --statistics Sum --profile aa365-sso --region us-west-1
 ```
 
 Compare with `AllowedRequests` (same dimensions, `Rule=ALL`) to get the share of traffic that
@@ -76,7 +76,7 @@ It started in COUNT (`crm_edge_rate_count_only = true` in `accounts/aa365/terraf
    expected answer for one person):
 
    ```
-   aws cloudwatch get-metric-statistics --namespace AWS/WAFV2 --metric-name CountedRequests --dimensions Name=WebACL,Value=aa-cis-dev-waf Name=Region,Value=us-west-1 Name=Rule,Value=CloudFrontViewerRateLimit --start-time <UTC start> --end-time <UTC end> --period 300 --statistics Sum --profile aa365-admin --region us-west-1
+   aws cloudwatch get-metric-statistics --namespace AWS/WAFV2 --metric-name CountedRequests --dimensions Name=WebACL,Value=aa-cis-dev-waf Name=Region,Value=us-west-1 Name=Rule,Value=CloudFrontViewerRateLimit --start-time <UTC start> --end-time <UTC end> --period 300 --statistics Sum --profile aa365-sso --region us-west-1
    ```
 
 2. A burst from one address past the limit is counted (COUNT) or refused with 429 (BLOCK). Two things make a naive
@@ -109,7 +109,7 @@ It started in COUNT (`crm_edge_rate_count_only = true` in `accounts/aa365/terraf
    take a few minutes to appear):
 
    ```
-   aws cloudwatch get-metric-statistics --namespace AWS/WAFV2 --metric-name CountedRequests --dimensions Name=WebACL,Value=aa-cis-dev-waf Name=Region,Value=us-west-1 Name=Rule,Value=CloudFrontViewerRateLimit --start-time <UTC burst start> --end-time <UTC burst end + 5 min> --period 60 --statistics Sum --profile aa365-admin --region us-west-1
+   aws cloudwatch get-metric-statistics --namespace AWS/WAFV2 --metric-name CountedRequests --dimensions Name=WebACL,Value=aa-cis-dev-waf Name=Region,Value=us-west-1 Name=Rule,Value=CloudFrontViewerRateLimit --start-time <UTC burst start> --end-time <UTC burst end + 5 min> --period 60 --statistics Sum --profile aa365-sso --region us-west-1
    ```
 
    (`--metric-name BlockedRequests` for BLOCK.) Then wait out the 5-minute window before using the CRM from that

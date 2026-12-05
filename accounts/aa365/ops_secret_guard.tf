@@ -7,9 +7,14 @@
 # Terraform does NOT manage the secrets: they are referenced by data source (metadata only, never the value),
 # so nothing is imported, recreated or deleted, and the value never enters state. Only the resource policy
 # below is managed here, same pattern as the break-glass secret (identity_alerts.tf, ADR 0006 decision 11).
-# The allowed reader is local.ops_secret_reader_role_arns. LOCAL-APPLY ONLY (MFA admin profile): a CI apply that
-# creates or changes aws_secretsmanager_secret_policy.ops fails with AccessDenied by design.
-# Analysis: Linear AA-873.
+# The allowed readers are local.ops_secret_reader_role_arns: the MFA admin role (CLI profile aa365-admin) and, since
+# AA-1004 (S305), the company Identity Center permission set var.identity_admin_sso_permission_set_name (CLI profile
+# aa365-sso), the tech lead's day-to-day way in after the move to the company organization; the root repo's GitHub App
+# and Linear tools read the keys with that profile by default. The Identity Center role name carries a random suffix
+# and a path that may hold the Identity Center region, so it is matched by pattern (ArnNotLike), never written out.
+# LOCAL-APPLY ONLY (an admin profile, aa365-sso after the move): a CI apply that creates or changes
+# aws_secretsmanager_secret_policy.ops fails with AccessDenied by design.
+# Analysis: Linear AA-873, AA-1004.
 #
 # Rotation of either key: unchanged (admin profile, put-secret-value), docs/security/github-apps.md.
 # Cost: 0 USD (resource policies are free).
@@ -21,9 +26,11 @@ locals {
     linear_api       = "aa-ecosys/ops/linear-api-key"
   }
 
-  # The only principal that may read or write the values: the MFA admin role (identity_alerts.tf local
-  # id_admin_role_arns: the role admin_role.tf creates, plus the hand-made one during the AA-1004 transition).
-  ops_secret_reader_role_arns = local.id_admin_role_arns
+  # The principals that may read or write the values: the MFA admin role (identity_alerts.tf local
+  # id_admin_role_arns, the role admin_role.tf creates) and the company Identity Center admin permission set in this
+  # account (AA-1004, S305), by the one shared pattern local.id_admin_sso_role_arn_pattern (admin_role.tf).
+  # The break-glass secret (identity_alerts.tf) keeps the MFA admin role alone.
+  ops_secret_reader_role_arns = concat(local.id_admin_role_arns, [local.id_admin_sso_role_arn_pattern])
 }
 
 data "aws_secretsmanager_secret" "ops" {
@@ -47,7 +54,7 @@ data "aws_iam_policy_document" "ops_secret" {
     }
 
     condition {
-      test     = "StringNotEquals"
+      test     = "ArnNotLike"
       variable = "aws:PrincipalArn"
       values   = local.ops_secret_reader_role_arns
     }

@@ -1,5 +1,9 @@
 # Nonprod account: read-only checks before the move into the AA organization (AA-1004)
 
+> **Profiles (AA-1004, S305).** The move is done. Since then the daily operator profile of the nonprod account is
+> `aa365-sso` (Identity Center, permission set AA-Admin); `aa365-admin` (IAM user + MFA) is the fallback and the
+> break-glass path. The commands below keep the profile they were run with on the day, as the record.
+
 The nonprod account (acc2, profile `aa365-admin`) moves from the reseller's AWS organization into the AA organization
 on **02/12/2026 (Vietnam time) by direct account transfer**: the AA management account invites, the nonprod account
 accepts while still in the reseller's organization, with no standalone window (S298; procedure in

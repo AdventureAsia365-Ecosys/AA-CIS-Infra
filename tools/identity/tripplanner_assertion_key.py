@@ -42,12 +42,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import secrets
 import sys
 import time
 from typing import Any, Callable
 
-DEFAULT_PROFILE = "aa365-admin"
+# AA-1004 (S305): the tech lead's Identity Center profile by default; AA_AWS_PROFILE overrides it (aa365-admin = MFA
+# fallback), --profile overrides both.
+DEFAULT_PROFILE = os.environ.get("AA_AWS_PROFILE", "").strip() or "aa365-sso"
 DEFAULT_REGION = "us-west-1"
 DEFAULT_ACCOUNT = "005097885195"
 DEFAULT_ENV = "dev"

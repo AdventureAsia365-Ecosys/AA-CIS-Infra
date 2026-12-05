@@ -17,7 +17,10 @@
 # scaling the environment, secret values, Terraform state.
 #
 # Terraform applies and prod migrations stay in GitHub workflows (terraform-apply.yml,
-# db-migrate.yml). The MFA'd admin profile stays with Nghiệp, not in agent shells.
+# db-migrate.yml). The admin profiles (aa365-sso daily, aa365-admin MFA fallback) stay with Nghiệp, not in agent shells.
+# AA-1004 (S305): trusted from the MFA admin path (HumanWithMfa) and from the Identity Center admin set (HumanSsoAdmin),
+# so profile aa365-agent may use source_profile = aa365-sso. LOCAL-APPLY ONLY: the role is in
+# local.tf_apply_protected_role_arns (cicd_split.tf), CI apply is denied every write to it.
 # Known limit: ECS exec runs code inside the api container with the task's own DATABASE_URL, so an
 # agent can still run SQL through exec — that is the point of exec; IAM cannot narrow it.
 # =============================================================================
@@ -39,6 +42,27 @@ data "aws_iam_policy_document" "agent_session_assume" {
       test     = "Bool"
       variable = "aws:MultiFactorAuthPresent"
       values   = ["true"]
+    }
+  }
+
+  # AA-1004 (S305): the tech lead's Identity Center admin session (profile aa365-sso) chains into this role too.
+  # An Identity Center (SAML) session never carries aws:MultiFactorAuthPresent, so it cannot pass HumanWithMfa;
+  # MFA for this path comes only from the Identity Center sign-in setting (MFA every time they sign in), which IAM
+  # cannot check: apply this statement only after that setting is verified on the management account (apply gate in
+  # docs/implementation-notes/AA-1004-s305-l7-sso-sweep.md). The principal is pinned to the company admin permission
+  # set by the shared pattern (admin_role.tf), which only Identity Center can create under the reserved path.
+  # Role chaining caps the session at 1 h whatever max_session_duration says; the CLI renews it from the SSO sign-in.
+  statement {
+    sid     = "HumanSsoAdmin"
+    actions = ["sts:AssumeRole", "sts:TagSession"]
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${var.account_id}:root"]
+    }
+    condition {
+      test     = "ArnLike"
+      variable = "aws:PrincipalArn"
+      values   = [local.id_admin_sso_role_arn_pattern]
     }
   }
 }

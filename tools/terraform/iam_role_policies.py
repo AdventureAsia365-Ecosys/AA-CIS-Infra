@@ -39,7 +39,7 @@ Usage:
   terraform show -json tfplan > plan.json
   python3 tools/terraform/iam_role_policies.py size plan.json --summary "$GITHUB_STEP_SUMMARY"
   python3 tools/terraform/iam_role_policies.py plan-diff plan.json --role aa-cis-dev-ecs-task-role
-  python3 tools/terraform/iam_role_policies.py snapshot --role aa-cis-dev-ecs-task-role --profile aa365-admin --out a.json
+  python3 tools/terraform/iam_role_policies.py snapshot --role aa-cis-dev-ecs-task-role --profile aa365-sso --out a.json
   python3 tools/terraform/iam_role_policies.py compare before.json after.json
 """
 from __future__ import annotations

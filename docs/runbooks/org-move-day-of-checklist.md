@@ -1,5 +1,9 @@
 # Nonprod account move day, 02/12/2026: checklist (AA-1004)
 
+> **Profiles (AA-1004, S305).** The move is done. Since then the daily operator profile of the nonprod account is
+> `aa365-sso` (Identity Center, permission set AA-Admin); `aa365-admin` (IAM user + MFA) is the fallback and the
+> break-glass path. The commands below keep the profile they were run with on the day, as the record.
+
 The nonprod account (acc2, profile `aa365-admin`) joins the AA organization by **direct account transfer** on
 **02/12/2026, Vietnam time (ICT, UTC+7)**: the AA management account (profile `aa-mgmt`) invites, the nonprod account
 accepts while still in the reseller's organization. No standalone window, nothing to do on the reseller's side. The

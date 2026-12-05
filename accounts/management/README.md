@@ -98,6 +98,10 @@ through the temporary `AA-Bootstrap` role during bootstrap (§2-§4), then throu
 
 ## 3. Local profile and state bucket (bootstrap, once)
 
+> AA-1004 (S305): this bootstrap chain is the record. Today `aa-mgmt` signs in through Identity Center
+> (`aws sso login --sso-session aa-mgmt-sso --no-browser`) and the nonprod account's daily profile is `aa365-sso`;
+> `aa365-admin` (IAM user + MFA) stays as the fallback and the break-glass path.
+
 The local profile chains from the nonprod admin profile into `AA-Bootstrap`. Role chaining caps a session at
 1 hour. Add to `~/.aws/config` on the laptop (a local file, not a repo):
 

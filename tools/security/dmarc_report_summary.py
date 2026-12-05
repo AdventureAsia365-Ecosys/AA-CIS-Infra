@@ -8,9 +8,9 @@ passed or failed DMARC, DKIM-aligned and SPF-aligned, so the tech lead can see w
 the policy moves from p=none to quarantine. Stdlib only; S3 through the `aws` CLI (read-only: one `s3 cp --recursive`
 into a temporary folder that is deleted afterwards).
 
-  python3 tools/security/dmarc_report_summary.py --profile aa365-admin --region us-west-1
+  python3 tools/security/dmarc_report_summary.py --profile aa365-sso --region us-west-1
       bucket = <name prefix>-dmarc-reports-<account id of the profile> (the Terraform name), prefix aggregate/
-  python3 tools/security/dmarc_report_summary.py --bucket NAME --prefix aggregate/ --profile aa365-admin
+  python3 tools/security/dmarc_report_summary.py --bucket NAME --prefix aggregate/ --profile aa365-sso
   python3 tools/security/dmarc_report_summary.py --dir FOLDER        local files: SES mail objects (.eml or no
                                                                     extension), .xml, .xml.gz / .gz, .zip
 Options: --since-days N (only reports whose period ends in the last N days), --json (machine output),

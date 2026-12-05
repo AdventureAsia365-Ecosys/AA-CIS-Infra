@@ -2,7 +2,9 @@
 # AA-1004 (S273) — the MFA admin role of this account, now in Terraform.
 #
 # The tech lead's CLI profiles aa365-admin and default assume this role from the IAM user
-# var.identity_admin_user_name with an MFA code (~/.aws/config role_arn + mfa_serial). It replaces the role
+# var.identity_admin_user_name with an MFA code (~/.aws/config role_arn + mfa_serial). Since AA-1004 (S305) the daily
+# profile is aa365-sso (Identity Center, local.id_admin_sso_role_arn_pattern below); this role is the MFA fallback and
+# the break-glass path, kept alive (prevent_destroy) for it. It replaces the role
 # 'nghiep-admin-8h-session', made by hand on 09/07/2026 and never in Terraform: same trust (that one user,
 # MFA present, sts:AssumeRole only), same three AWS managed policies, same 12-hour maximum session. Its name
 # is var.identity_breakglass_admin_role_name, so every resource policy that names "the MFA admin role"
@@ -26,6 +28,19 @@ locals {
     billing         = "arn:aws:iam::aws:policy/job-function/Billing"
     billing_conduct = "arn:aws:iam::aws:policy/AWSBillingConductorFullAccess"
   }
+
+  # AA-1004 (S305): the tech lead's day-to-day way into this account is the company Identity Center permission set
+  # var.identity_admin_sso_permission_set_name (CLI profile aa365-sso); the MFA role above (profile aa365-admin) is the
+  # fallback and the only way to the break-glass paths. An Identity Center role lives under
+  # aws-reserved/sso.amazonaws.com/[<region>/] and is named AWSReservedSSO_<permission set>_<random suffix>; IAM
+  # reserves that path, so only the company Identity Center can create a role that matches. The ONE place that builds
+  # the pattern: every policy that admits "the admin" next to local.id_admin_role_arns concatenates it.
+  # Use it only with ArnLike / ArnNotLike (a wildcard in a StringEquals / StringNotEquals list matches nothing, so
+  # the SSO session would stay denied without any error) and never put it into local.id_admin_role_arns: that list is
+  # also the Resource of the IAM user's sts:AssumeRole policy below.
+  # Deliberately NOT used (IAM user + MFA by design): the WORKFORCE break-glass secret (identity_alerts.tf), the acc1
+  # break-glass role and the future CRM break-glass role (cicd_crm.tf contract).
+  id_admin_sso_role_arn_pattern = "arn:aws:iam::${var.account_id}:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_${var.identity_admin_sso_permission_set_name}_*"
 }
 
 data "aws_iam_policy_document" "admin_role_assume" {

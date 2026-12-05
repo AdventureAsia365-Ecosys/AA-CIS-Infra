@@ -76,9 +76,11 @@ module "environment" {
   cis_task_role_arn              = module.ecs.task_role_arn
   # AA-1182: the writers of the TripPlanner Lambda artifacts bucket besides the app deploy role. Built from the role names
   # (cicd_split.tf, admin_role.tf), not their resources, so the bucket policy does not wait on the CI roles.
+  # AA-1004 (S305): plus the Identity Center admin pattern (admin_role.tf); the statement uses ArnNotLike, so it matches.
   lambda_artifacts_writer_role_arns = [
     "arn:aws:iam::${var.account_id}:role/${local.tf_apply_role_name}",
     "arn:aws:iam::${var.account_id}:role/${var.identity_breakglass_admin_role_name}",
+    local.id_admin_sso_role_arn_pattern,
   ]
   vpc_link_id                = module.alb.vpc_link_id
   nlb_dns_name               = module.alb.nlb_dns_name

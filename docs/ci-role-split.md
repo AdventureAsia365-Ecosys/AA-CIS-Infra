@@ -41,7 +41,7 @@ AccessDenied on `iam:CreateRole`. The same applies when a change forces an exist
 replaced.
 
 Bootstrap objects — the apply role cannot change them, so changes are applied locally by Nghiệp
-with the MFA admin profile: the three new roles, both boundary policies, the GitHub OIDC provider,
+with the admin profile (`aa365-sso`): the three new roles, both boundary policies, the GitHub OIDC provider,
 `aa-cis-dev-agent-session`, and `aa-cis-dev-role` (until step 3 removes it; note that
 `local.cicd_inline_statements` feeds both the legacy role and the apply role, so editing it is a
 local apply too), plus the plan role's secret list (`local.tf_plan_secret_arns` — a new
@@ -53,8 +53,9 @@ principals (details in Linear AA-1004). Run a local apply that touches the apply
 (`aws_iam_role_policy.tf_apply`, `aws_iam_role_policy_attachment.tf_apply_*`, `local.cicd_inline_statements`) with the
 profile **`aa365-sso`** (Identity Center, permission set AA-Admin on the infrastructure account, same `aa-mgmt-sso`
 session as the management profile): `aws sso login --sso-session aa-mgmt-sso --no-browser` once (about 8 h; the CLI
-renews the 1 h AA-Admin credentials from it). Other bootstrap objects still apply with `aa365-admin`; CloudTrail
-changes go through the CI apply.
+renews the 1 h AA-Admin credentials from it). Since AA-1004 S305 the other bootstrap objects apply with `aa365-sso`
+too; `aa365-admin` (IAM user + MFA) is the fallback and the only way to the break-glass secret. CloudTrail changes go
+through the CI apply. The two commands in the steps below are the AA-806 record (S237) and keep their profile.
 
 ## Steps
 

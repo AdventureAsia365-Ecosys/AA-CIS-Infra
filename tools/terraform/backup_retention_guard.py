@@ -32,7 +32,7 @@ Modes:
                     the versioning and lifecycle of every listed bucket, the retention of every listed log group,
                     and every AWS Backup plan rule (DeleteAfterDays). Not run in CI; run it in an audit or after an
                     apply:
-                      python3 tools/terraform/backup_retention_guard.py --live --profile aa365-admin --region us-west-1
+                      python3 tools/terraform/backup_retention_guard.py --live --profile aa365-sso --region us-west-1
 
 Output: store names, resource addresses and numbers only (no account IDs, no ARNs). Exit 0 = clean, 1 = violations,
 2 = bad input or AWS error (fail closed).

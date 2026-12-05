@@ -7,8 +7,8 @@ Booking APIs already refuse them once the pilot fence setting is on (CIS ``cis.p
 then switches their Cognito users off, so no E2E sign-in is even issued a token. Order: root runbook
 docs/ops/runbooks/pilot-agency-onboarding.md, section "Pilot day".
 
-Run by the orchestrating agent on the pilot day only, or by the tech lead, with MFA (profile aa365-admin). Not run by
-CI, not deployed. Standard library and boto3 only.
+Run by the orchestrating agent on the pilot day only, or by the tech lead, with the admin profile (aa365-sso by default,
+AA_AWS_PROFILE overrides it). Not run by CI, not deployed. Standard library and boto3 only.
 
     PY=/home/nghiep/projects/AA-Ecosys/apps/AA-CIS-App/.venv/bin/python
     $PY tools/identity/e2e_identity_fence.py                 # DRY RUN (default): list codes + Cognito state

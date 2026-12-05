@@ -301,16 +301,23 @@ accounts/
                                    prevent_destroy). It replaced the hand-made nghiep-admin-8h-session; every policy that
                                    names the MFA admin role uses local.id_admin_role_arns (identity_alerts.tf; the
                                    hand-made role is deleted, S273). LOCAL-APPLY ONLY
-                                   (bootstrap object); guard tools/terraform/tests/test_aa1004_admin_role.py)
+                                   (bootstrap object); guard tools/terraform/tests/test_aa1004_admin_role.py.
+                                   AA-1004 S305: local.id_admin_sso_role_arn_pattern, the ONE pattern of the company
+                                   Identity Center admin permission set (profile aa365-sso, the daily profile; the MFA
+                                   role is the fallback and the break-glass path), concatenated next to
+                                   local.id_admin_role_arns under ArnLike / ArnNotLike only (ops keys, e2e mailbox,
+                                   agent session trust, TripPlanner artifacts writers); never in that list itself)
     identity_alerts.tf             (AA-854 I1: break-glass secret resource policy — Get/PutSecretValue
-                                   only for the MFA admin role; EventBridge rule on CloudTrail
+                                   only for the MFA admin role (AA-1004 S305: by design not the Identity Center admin); EventBridge rule on CloudTrail
                                    management events incl. read-only -> SNS alerts topic; the
                                    alerts topic policy = AWS default statement + events.amazonaws.com;
                                    AA-816 S243: root ADR 0006a A8 rule on CloudTrail AdminCreateUser on
                                    the WORKFORCE pool with a temporary password / RESEND / no SUPPRESS)
     ops_secret_guard.tf           (AA-873 S261: resource policies on the CLI-created aa-ecosys/github/aa-agent-app-key and
                                    aa-ecosys/ops/linear-api-key (data source, never imported): value calls denied to every
-                                   principal except the MFA admin role, break-glass pattern; LOCAL-APPLY ONLY since the
+                                   principal except the MFA admin role and (AA-1004 S305) the company Identity Center
+                                   admin permission set var.identity_admin_sso_permission_set_name, matched by the
+                                   shared ARN pattern of admin_role.tf; LOCAL-APPLY ONLY since the
                                    apply boundary denies Put/DeleteResourcePolicy and ReplicateSecretToRegions on
                                    aa-ecosys/* + aa-identity/*, and the workload boundary denies GetSecretValue on both
                                    prefixes; offline guard tools/terraform/tests/test_secret_read_guards.py)
@@ -399,7 +406,8 @@ accounts/
                                    A10f / A10g, e2e-cis-content-lead@ and the custom-role maker e2e-custom-maker@ and,
                                    AA-1176 A10h, the Dev-only E2E owner e2e-owner@ too)
                                    -> inbound-admin/, object reads there denied
-                                   to every principal except the MFA admin role (the reader role included). Any future
+                                   to every principal except the MFA admin role and, AA-1004 S305, the Identity Center
+                                   admin set (ArnNotLike; the reader role included). Any future
                                    SES receiving in us-west-1 adds rules to this set)
     dmarc_reports.tf              (AA-1185, S304: DMARC aggregate reports. rua=mailto:rua@dmarc.lumiguides.it.com (in
                                    the policy's own organizational domain, no external authorization record); MX
@@ -667,7 +675,8 @@ accounts/
                                    provider (no chatbot API in us-west-1); 0 USD. Turn-on steps: root
                                    docs/ops/runbooks/chat-alert-channel.md)
     alarm_runbooks.tf             (AA-893: a runbook link at the end of every alarm description)
-    agent_session.tf              (AA-730: the narrow role agent shells assume, profile aa365-agent)
+    agent_session.tf              (AA-730: the narrow role agent shells assume, profile aa365-agent; trusted from the MFA path and,
+                                   AA-1004 S305, the Identity Center admin set (HumanSsoAdmin); LOCAL-APPLY ONLY)
     security_access_analyzer_archive.tf (AA-873: archive rules for the triaged Access Analyzer findings)
     variables.tf / tripplanner_variables.tf / booking_variables.tf / custom_domains_variables.tf / ses_variables.tf
                                   (modules/ecs llm_daily_probe -> LLM_DAILY_PROBE on the CIS api and worker, on on Dev
@@ -972,7 +981,7 @@ makes CI Terraform Plan fail with 403.
   a change to that policy is applied locally with the MFA admin profile. Lock-out recovery: the account root user can
   always replace or delete a bucket policy.
 - No `profile` is hardcoded in the aa365 backend: CI (GitHub Actions OIDC) uses ambient env-var
-  credentials; locally you `export AWS_PROFILE=aa365-admin` before running Terraform.
+  credentials; locally you `export AWS_PROFILE=aa365-sso` before running Terraform (`aa365-admin` = MFA fallback).
 - The acc1 and acc3 roots are applied only by a human and **must** get the profile at backend
   init (`-backend-config="profile=<P>"`) as well as in the provider (`var.aws_profile`). The
   provider's `profile` does not apply to backend init; without it Terraform falls back to
@@ -1171,10 +1180,10 @@ makes CI Terraform Plan fail with 403.
     when the DB or the migrator task is what the apply fixes. `idle_gate_check=true` runs only the gate (job
     `idle-gate-check`, no Terraform): the drill and proof path. Tests: `db/tests/test_aa1023_idle_gate.py`,
     `tools/terraform/tests/test_aa1023_job_idle_scope.py`.
-  - Locally, applying the aa365 stack needs MFA-exported credentials because Terraform will not
-    prompt for MFA on its own:
+  - Locally, applying the aa365 stack needs exported credentials (Terraform does not run the SSO or MFA prompt on
+    its own); profile `aa365-sso` (Identity Center, AA-1004 S305), `aa365-admin` (IAM user + MFA) as the fallback:
     ```
-    export $(aws configure export-credentials --profile aa365-admin --format env | xargs) && unset AWS_PROFILE
+    export $(aws configure export-credentials --profile aa365-sso --format env | xargs) && unset AWS_PROFILE
     ```
     then `terraform -chdir=accounts/aa365 apply`.
 - **prod** (AA-1004 P0 skeleton, prod plan P0): no prod account or root exists yet; the GitHub environment `prod`

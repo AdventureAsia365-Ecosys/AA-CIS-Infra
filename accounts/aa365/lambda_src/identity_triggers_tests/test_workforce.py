@@ -639,9 +639,15 @@ def test_bucket_policy_denies_the_admin_prefix_to_everyone_but_the_mfa_admin():
     assert 'effect    = "Deny"' in deny and "actions   = local.e2e_mail_object_reads" in deny
     assert 'resources = ["${aws_s3_bucket.e2e_mail.arn}/${local.e2e_mail_admin_prefix}*"]' in deny
     assert 'identifiers = ["*"]' in deny
-    assert re.search(r'test\s*=\s*"StringNotEquals"\s*variable\s*=\s*"aws:PrincipalArn"\s*'
-                     r'values\s*=\s*local\.id_admin_role_arns\b', deny)
+    # AA-1004 (S305): ArnNotLike so the Identity Center admin pattern (admin_role.tf) matches; nobody else.
+    assert re.search(r'test\s*=\s*"ArnNotLike"\s*variable\s*=\s*"aws:PrincipalArn"\s*'
+                     r'values\s*=\s*concat\(local\.id_admin_role_arns, \[local\.id_admin_sso_role_arn_pattern\]\)', deny)
     assert "e2e_mail_reader_arn" not in deny
+    whole = _statement(tf, "DenyObjectReadsExceptReaderAndAdmin")
+    assert re.search(r'test\s*=\s*"ArnNotLike"\s*variable\s*=\s*"aws:PrincipalArn"\s*'
+                     r'values\s*=\s*concat\(\[local\.e2e_mail_reader_arn\], local\.id_admin_role_arns, '
+                     r'\[local\.id_admin_sso_role_arn_pattern\]\)', whole)
+    assert "StringNotEquals" not in deny and "StringNotEquals" not in whole
     # Unconditional: it is a plain statement, not inside the dev-only dynamic block.
     dyn = tf.index('dynamic "statement"')
     assert tf.index('sid       = "DenyAdminPrefixReadsExceptMfaAdmin"') > tf.index("content {", dyn)
