@@ -135,7 +135,8 @@ class Acc1UsProfile(unittest.TestCase):
             '"arn:aws:bedrock:us-west-1:${data.aws_caller_identity.current.account_id}:inference-profile/us.${m}"',
             ACC1,
         )
-        self.assertRegex(ACC1, r"for m in local\.crm_us_models")
+        # AA-1280 adds TripPlanner's us. models to the same list (tests/test_aa1280_tripplanner_acc1.py).
+        self.assertRegex(ACC1, r"for m in distinct\(concat\(local\.crm_us_models, local\.tp_us_models\)\)")
         self.assertIn("Resource = local.invoke_resources", ACC1)
 
 

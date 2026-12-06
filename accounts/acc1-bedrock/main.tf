@@ -11,7 +11,8 @@
 #     modules/environment/tripplanner_llm_acc1.tf; the hop itself: AA-TripPlanner-Web backend/shared/llm_gateway.py).
 #   - permissions: InvokeModel / InvokeModelWithResponseStream (Converse and ConverseStream authorize as these two
 #     actions) on the 13 chat models of the gateway, through their global. inference profiles (and, AA-1138, the CRM's
-#     Claude Haiku 5.5 through its us. profile: local.crm_us_models), plus the free, read-only
+#     Claude Haiku 5.5 through its us. profile: local.crm_us_models; AA-1280, TripPlanner's Claude models through
+#     their us. profiles: local.tp_us_models), plus the free, read-only
 #     ListFoundationModels the CIS lifecycle sync reads per Bedrock connection.
 #   - nothing else: no Batch (no batch service role, no CreateModelInvocationJob, no PassRole), no embeddings
 #     (Cohere Embed v4 stays on acc2 / acc3). The one other role on acc1 is the read-only cost role
@@ -67,13 +68,26 @@ locals {
     "anthropic.claude-haiku-5-5",
   ]
 
+  # AA-1280 (S306 review): TripPlanner's Claude models through their US inference profile (us.<id>). Root ADR 0009
+  # decision 10 keeps TripPlanner stages (the planning chat carries the traveller's words) off global. profiles, so the
+  # TripPlanner gateway calls the us. twin of the CIS deployment's global. wire id (AA-TripPlanner-Web
+  # backend/shared/inference_geo.py). Today the narration route tp_compose (the chat borrows it): Sonnet 5.5, then
+  # Sonnet 4.6 and Haiku 4.5 (AA-CIS-App migration 376). A model added to that route needs its id here too, else its
+  # acc1 hop is refused (AccessDenied) and the route moves on. Each id is also in chat_models (its foundation-model
+  # forms, any region, are granted below).
+  tp_us_models = [
+    "anthropic.claude-sonnet-5-5",
+    "anthropic.claude-sonnet-4-6",
+    "anthropic.claude-haiku-4-5-20251001-v1:0",
+  ]
+
   invoke_resources = concat(
     flatten([for m in local.chat_models : [
       "arn:aws:bedrock:us-west-1:${data.aws_caller_identity.current.account_id}:inference-profile/global.${m}",
       "arn:aws:bedrock:*::foundation-model/${m}",
       "arn:aws:bedrock:::foundation-model/${m}",
     ]]),
-    [for m in local.crm_us_models :
+    [for m in distinct(concat(local.crm_us_models, local.tp_us_models)) :
     "arn:aws:bedrock:us-west-1:${data.aws_caller_identity.current.account_id}:inference-profile/us.${m}"],
   )
 }

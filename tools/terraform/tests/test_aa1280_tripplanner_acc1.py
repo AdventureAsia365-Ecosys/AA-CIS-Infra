@@ -8,6 +8,8 @@ the assembly Lambda env in tripplanner.tf and the trust statement of accounts/ac
    off), BEDROCK_ROLE_NAME_PAYER and BEDROCK_EXTERNAL_ID_PAYER.
 4. The acc1 trust names the TripPlanner Lambda role (its name as tripplanner.tf builds it for dev) with TripPlanner's
    own ExternalId, equal to the module's and different from the CIS and CRM ones; the trust inventory acknowledges it.
+5. Review S306 (root ADR 0009 decision 10: no global. profile for a TripPlanner stage): the invoker role grants the us.
+   profiles of TripPlanner's Claude models (local.tp_us_models), each a known chat model.
 
 Run: python3 -m pytest -q tools/terraform/tests/test_aa1280_tripplanner_acc1.py
 """
@@ -109,6 +111,26 @@ class Acc1Trust(unittest.TestCase):
     def test_the_trust_inventory_acknowledges_the_lambda_role(self) -> None:
         [entry] = [a for a in ALLOW["acknowledged"] if a["match"] == "accounts/acc1-bedrock:aws_iam_role.bedrock_invoker"]
         self.assertIn("arn:*:iam::*:role/aa-tripplanner-dev-lambda-exec", entry["principal"])
+
+
+class Acc1TripPlannerUsProfiles(unittest.TestCase):
+    def _list(self, name: str) -> list[str]:
+        m = re.search(rf"^\s*{name}\s*=\s*\[(.*?)\]", ACC1, re.M | re.S)
+        assert m, f"local {name} not found"
+        return re.findall(r'"([^"]+)"', m.group(1))
+
+    def test_the_tripplanner_us_models_are_its_claude_route_and_known_chat_models(self) -> None:
+        tp = self._list("tp_us_models")
+        self.assertEqual(
+            tp,
+            ["anthropic.claude-sonnet-5-5", "anthropic.claude-sonnet-4-6", "anthropic.claude-haiku-4-5-20251001-v1:0"],
+        )
+        self.assertTrue(set(tp) <= set(self._list("chat_models")), "the foundation-model forms come from chat_models")
+
+    def test_the_policy_grants_their_us_profile(self) -> None:
+        self.assertRegex(ACC1, r"for m in distinct\(concat\(local\.crm_us_models, local\.tp_us_models\)\)")
+        self.assertIn("inference-profile/us.${m}", ACC1)
+        self.assertIn("decision 10", GRANT)
 
 
 if __name__ == "__main__":

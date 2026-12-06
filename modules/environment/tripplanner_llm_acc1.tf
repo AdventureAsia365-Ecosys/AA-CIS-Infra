@@ -17,6 +17,11 @@
 #   Off = no policy and an empty BEDROCK_ACCT_PAYER: the TripPlanner gateway leaves the acc1 deployments out of the route
 #   ("no TripPlanner credentials for this connection"), as before.
 #
+# Geography (review S306): root ADR 0009 decision 10 keeps TripPlanner stages off global. inference profiles until the
+# terms cover them. The TripPlanner gateway therefore calls the us. twin of each CIS deployment's global. wire id
+# (AA-TripPlanner-Web backend/shared/inference_geo.py), and the acc1 invoker grants those us. profiles
+# (accounts/acc1-bedrock local.tp_us_models). Apply the acc1 root first: its grant and the trust go together.
+#
 # The acc1 ID is never committed here (public repo): it is var.bedrock_acct_payer, the root's local.bedrock_acct_payer
 # (repo secret BEDROCK_ACCT_PAYER_ID, bedrock_satellite_assume.tf). The ExternalId is not a secret (the acc1 root
 # carries it in clear, like the CIS and CRM ones); it pins the trust to TripPlanner's own assume call.
