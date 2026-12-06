@@ -514,6 +514,11 @@ Apply: row 3c of §4. Checks after it (read only; one line each; IDs are placeho
    events; S3 object reads and writes are data events, so check 4 covers them.
 4. Deliveries keep arriving: the newest object under `alb-access-logs/` of the diagnostics ALB-log bucket, and the
    newest object of the account's CloudTrail bucket, are younger than the apply (`aws s3api list-objects-v2 --bucket <bucket> --prefix <prefix> --query "sort_by(Contents,&LastModified)[-1].LastModified" --profile aa365-sso --region us-west-1`).
+5. Access Analyzer, after the `accounts/aa365` apply of the same change: archive rules act on new findings only, so
+   run the rule once over the existing ones
+   (`aws accessanalyzer apply-archive-rule --analyzer-arn <analyzer-arn> --rule-name identity-center-admin-permission-set --profile aa365-sso --region us-west-1`),
+   then `aws accessanalyzer list-findings-v2 --analyzer-arn <analyzer-arn> --filter '{"status":{"eq":["ACTIVE"]}}' --profile aa365-sso --region us-west-1`
+   shows 0 ACTIVE findings; the bronze batch finding turns RESOLVED after the next scan.
 
 Rollback (always works from the management account, RCPs never bind it):
 `aws organizations detach-policy --policy-id <aa-rcp-org-identity-id> --target-id <nonprod-ou-id> --profile aa-mgmt --region us-east-1`
