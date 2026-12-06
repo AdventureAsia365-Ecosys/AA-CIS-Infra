@@ -10,12 +10,12 @@
 #     - inline policy aa-tripplanner-<env>-lambda-llm-acc1 on the TripPlanner Lambda role: sts:AssumeRole on exactly
 #       acc1's AA1-Bedrock-Invoker. The model grant lives on acc1 (the invoker role's own policy); the acc1 root's trust
 #       names this role with its own ExternalId (statement AllowAcc2TripPlannerLambdaAssume).
-#     - assembly Lambda env (local.tp_llm_acc1_env, merged in tripplanner.tf): BEDROCK_ACCT_PAYER (the env var the CIS
-#       connection row `acc1` names, CIS migration 406), BEDROCK_ROLE_NAME_PAYER and BEDROCK_EXTERNAL_ID_PAYER, read by
-#       AA-TripPlanner-Web backend/config.py for a deployment on that connection. The browse Lambda gets nothing: it
-#       only embeds, and acc1 has no embedding deployment.
-#   Off = no policy, no env: the TripPlanner gateway leaves the acc1 deployments out of the route ("no TripPlanner
-#   credentials for this connection"), as before.
+#     - assembly Lambda env (tripplanner.tf): BEDROCK_ACCT_PAYER (the env var the CIS connection row `acc1` names, CIS
+#       migration 406; local.tp_llm_acc1_account, empty when off), BEDROCK_ROLE_NAME_PAYER and BEDROCK_EXTERNAL_ID_PAYER,
+#       read by AA-TripPlanner-Web backend/config.py for a deployment on that connection. The browse Lambda gets nothing:
+#       it only embeds, and acc1 has no embedding deployment.
+#   Off = no policy and an empty BEDROCK_ACCT_PAYER: the TripPlanner gateway leaves the acc1 deployments out of the route
+#   ("no TripPlanner credentials for this connection"), as before.
 #
 # The acc1 ID is never committed here (public repo): it is var.bedrock_acct_payer, the root's local.bedrock_acct_payer
 # (repo secret BEDROCK_ACCT_PAYER_ID, bedrock_satellite_assume.tf). The ExternalId is not a secret (the acc1 root
@@ -41,12 +41,8 @@ locals {
   # The same value as local.tp_external_id of accounts/acc1-bedrock/main.tf (tools/terraform/tests checks both).
   tp_llm_acc1_external_id = "aa1280-tripplanner-bedrock-acc1"
 
-  # Merged into the assembly Lambda's environment (tripplanner.tf).
-  tp_llm_acc1_env = local.tp_llm_acc1_on ? {
-    BEDROCK_ACCT_PAYER        = var.bedrock_acct_payer
-    BEDROCK_ROLE_NAME_PAYER   = local.tp_llm_acc1_role_name
-    BEDROCK_EXTERNAL_ID_PAYER = local.tp_llm_acc1_external_id
-  } : {}
+  # The assembly Lambda's BEDROCK_ACCT_PAYER (tripplanner.tf): empty when off, so the app never tries acc1.
+  tp_llm_acc1_account = local.tp_llm_acc1_on ? var.bedrock_acct_payer : ""
 }
 
 resource "aws_iam_role_policy" "tripplanner_lambda_llm_acc1" {

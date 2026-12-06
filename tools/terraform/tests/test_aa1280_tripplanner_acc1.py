@@ -4,8 +4,8 @@ the assembly Lambda env in tripplanner.tf and the trust statement of accounts/ac
 1. The TripPlanner Lambda role's grant is least privilege: one statement, sts:AssumeRole only, on exactly acc1's
    AA1-Bedrock-Invoker built from var.bedrock_acct_payer (no literal account ID in the module file).
 2. The switch is off by default, needs the acc1 ID, and terraform.tfvars turns it on; the root passes it on.
-3. The env is BEDROCK_ACCT_PAYER, BEDROCK_ROLE_NAME_PAYER and BEDROCK_EXTERNAL_ID_PAYER only, merged into the assembly
-   Lambda and not into the browse Lambda (acc1 has no embedding deployment).
+3. The assembly Lambda (never the browse Lambda: acc1 has no embedding deployment) gets BEDROCK_ACCT_PAYER (empty when
+   off), BEDROCK_ROLE_NAME_PAYER and BEDROCK_EXTERNAL_ID_PAYER.
 4. The acc1 trust names the TripPlanner Lambda role (its name as tripplanner.tf builds it for dev) with TripPlanner's
    own ExternalId, equal to the module's and different from the CIS and CRM ones; the trust inventory acknowledges it.
 
@@ -72,21 +72,16 @@ class TripPlannerAcc1Grant(unittest.TestCase):
 
 
 class TripPlannerAcc1Env(unittest.TestCase):
-    def test_the_env_is_the_account_the_role_and_the_external_id(self) -> None:
-        env = re.search(r"tp_llm_acc1_env = local\.tp_llm_acc1_on \? \{(.*?)\} : \{\}", GRANT, re.S)
-        assert env
-        names = re.findall(r"^\s*([A-Z0-9_]+)\s*=", env.group(1), re.M)
-        self.assertEqual(names, ["BEDROCK_ACCT_PAYER", "BEDROCK_ROLE_NAME_PAYER", "BEDROCK_EXTERNAL_ID_PAYER"])
-        self.assertIn("= var.bedrock_acct_payer", env.group(1))
-        self.assertIn("= local.tp_llm_acc1_role_name", env.group(1))
-        self.assertIn("= local.tp_llm_acc1_external_id", env.group(1))
+    def test_the_account_is_empty_when_off(self) -> None:
+        self.assertIn('tp_llm_acc1_account = local.tp_llm_acc1_on ? var.bedrock_acct_payer : ""', GRANT)
 
     def test_only_the_assembly_lambda_gets_the_env(self) -> None:
         assembly = _block(TP, 'resource "aws_lambda_function" "tripplanner_assembly" {')
         browse = _block(TP, 'resource "aws_lambda_function" "tripplanner_browse" {')
-        self.assertIn("}, local.tp_llm_acc1_env)", assembly)
-        self.assertIn("variables = merge({", assembly)
-        self.assertNotIn("tp_llm_acc1_env", browse)
+        self.assertRegex(assembly, r"BEDROCK_ACCT_PAYER\s*=\s*local\.tp_llm_acc1_account\n")
+        self.assertRegex(assembly, r"BEDROCK_ROLE_NAME_PAYER\s*=\s*local\.tp_llm_acc1_role_name\n")
+        self.assertRegex(assembly, r"BEDROCK_EXTERNAL_ID_PAYER\s*=\s*local\.tp_llm_acc1_external_id\n")
+        self.assertNotIn("PAYER", browse)
 
 
 class Acc1Trust(unittest.TestCase):
