@@ -74,6 +74,8 @@ crm_scrub_guardrail_enabled = true
 crm_llm_bedrock_enabled = true
 # AA-1138 (S285): the CRM draft stage runs Claude Haiku 5.5 on acc1 first (AA-Partner crm-078); needs the acc1 trust.
 crm_llm_acc1_enabled = true
+# AA-1280 (S306): TripPlanner's chat and narration answer from acc1 when acc3 refuses; needs the acc1 trust first.
+tripplanner_llm_acc1_enabled = true
 
 # AA-811 (S238): AA-Booking sends the staff "new inquiry" e-mail (SES, ses.tf) to this inbox on Dev.
 booking_staff_notify_email = "nghieppham@adventure.asia"

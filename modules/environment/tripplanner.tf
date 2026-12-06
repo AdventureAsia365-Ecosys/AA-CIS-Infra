@@ -541,9 +541,14 @@ resource "aws_lambda_function" "tripplanner_assembly" {
       TRIPPLANNER_DATABASE_URL_ARN = aws_secretsmanager_secret.tripplanner_db.arn
       BEDROCK_REGION               = var.aws_region
       BEDROCK_ACCT_PRIMARY         = var.bedrock_acct_primary
-      # acc3 is the only satellite (AA-998: the acc1 fallback env is gone).
+      # acc3: the satellite of the BEDROCK_ACCT_PRIMARY connection; acc1 (AA-1280) comes from local.tp_llm_acc1_env.
       BEDROCK_ROLE_NAME_PRIMARY   = "AA3-Bedrock-Invoker"
       BEDROCK_EXTERNAL_ID_PRIMARY = "aa296-satellite-bedrock-acc3"
+      # AA-1280: acc1's hop (tripplanner_llm_acc1.tf). An empty BEDROCK_ACCT_PAYER (switch off or no acc1 ID) = the app
+      # leaves every acc1 deployment out; the role name and ExternalId are not secrets.
+      BEDROCK_ACCT_PAYER        = local.tp_llm_acc1_account
+      BEDROCK_ROLE_NAME_PAYER   = local.tp_llm_acc1_role_name
+      BEDROCK_EXTERNAL_ID_PAYER = local.tp_llm_acc1_external_id
       # No ADVISOR_NOTIFY_EMAIL: the advisor e-mail is sent by AA-Booking (bk_notify_email, AA-811 S238).
       # AA-1096 L6 (S279): no REQUIRE_REGISTRATION_BEFORE_HANDOFF and no TP_DAILY_SPEND_CAP_USD. Registration before
       # the hand-off is the admin-editable setting tripplanner.handoff.require_registration (CIS 414, read through

@@ -143,3 +143,10 @@ variable "tripplanner_jobs_tenant_erase_apply_enabled" {
     error_message = "tripplanner_jobs_tenant_erase_apply_enabled must be \"true\" or \"false\"."
   }
 }
+
+# as in modules/environment/tripplanner_llm_acc1.tf
+variable "tripplanner_llm_acc1_enabled" {
+  description = "AA-1280: let the TripPlanner assembly Lambda assume acc1's AA1-Bedrock-Invoker (CIS connection acc1): sts:AssumeRole on that role only and the Lambda env BEDROCK_ACCT_PAYER / BEDROCK_ROLE_NAME_PAYER / BEDROCK_EXTERNAL_ID_PAYER. Needs the acc1 ID (repo secret BEDROCK_ACCT_PAYER_ID). Apply the acc1 root's trust statement first."
+  type        = bool
+  default     = false
+}

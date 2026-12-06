@@ -169,7 +169,9 @@ module "environment" {
   # AA-1138: the CRM's Claude route entry on acc1 (crm_llm_acc1.tf); acc1's ID only from the repo secret.
   crm_llm_acc1_enabled = var.crm_llm_acc1_enabled
   bedrock_acct_payer   = local.bedrock_acct_payer
-  crm_slo              = var.crm_slo
+  # AA-1280: TripPlanner's acc1 hop (tripplanner_llm_acc1.tf); the same acc1 ID input.
+  tripplanner_llm_acc1_enabled = var.tripplanner_llm_acc1_enabled
+  crm_slo                      = var.crm_slo
   # AA-1093 stage 2: the crm_tenant_erase kill switch (default "false").
   crm_tenant_erase_apply_enabled = var.crm_tenant_erase_apply_enabled
   # AA-1112 (S284): the Terraform floor of the CRM job-row retention (default "true", Dev "false" in terraform.tfvars).
