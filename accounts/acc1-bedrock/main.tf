@@ -5,8 +5,10 @@
 #   - trust: the acc2 CIS ECS task role (api and worker share it, modules/ecs aws_iam_role.ecs_task), ExternalId
 #     pinned; since AA-1138 (S285) also the acc2 AA-Partner CRM task role (modules/environment crm_app.tf
 #     aws_iam_role.crm_ecs_task) with its own ExternalId, for the CRM draft stage's Claude Haiku 5.5 entry (AA-Partner
-#     crm-078; the CRM's grant is modules/environment/crm_llm_acc1.tf). The TripPlanner Lambda role is NOT trusted: TripPlanner's gateway calls only the BEDROCK_ACCT_PRIMARY
-#     (acc3) satellite today; giving it acc1 is its own change (Lambda env + grant + TripPlanner code).
+#     crm-078; the CRM's grant is modules/environment/crm_llm_acc1.tf); since AA-1280 (S306) also the acc2 TripPlanner
+#     Lambda role (modules/environment tripplanner.tf aws_iam_role.tripplanner_lambda_exec) with its own ExternalId, so
+#     TripPlanner's chat and narration answer from acc1 when acc3 refuses (its grant and Lambda env:
+#     modules/environment/tripplanner_llm_acc1.tf; the hop itself: AA-TripPlanner-Web backend/shared/llm_gateway.py).
 #   - permissions: InvokeModel / InvokeModelWithResponseStream (Converse and ConverseStream authorize as these two
 #     actions) on the 13 chat models of the gateway, through their global. inference profiles (and, AA-1138, the CRM's
 #     Claude Haiku 5.5 through its us. profile: local.crm_us_models), plus the free, read-only
@@ -33,6 +35,10 @@ locals {
   # AA-1138: the CRM gateway's own ExternalId (= local.crm_llm_acc1_external_id of modules/environment/crm_llm_acc1.tf,
   # the value of the CRM task env CRM_LLM_ACC1_EXTERNAL_ID). Not a secret; it pins the trust to the CRM's assume call.
   crm_external_id = "aa1138-crm-bedrock-acc1"
+  # AA-1280: the TripPlanner gateway's own ExternalId (= local.tp_llm_acc1_external_id of
+  # modules/environment/tripplanner_llm_acc1.tf, the value of the assembly Lambda env BEDROCK_EXTERNAL_ID_PAYER). Not a
+  # secret; it pins the trust to TripPlanner's assume call.
+  tp_external_id = "aa1280-tripplanner-bedrock-acc1"
 
   # The Bedrock model ids of the gateway's 13 chat models (AA-CIS-App catalog keys sonnet-5-5, opus-5-5, haiku-5-5,
   # sonnet-5, sonnet-4-6, opus-4-6, haiku-4-5, gpt-6-luna, gpt-6-astra, gpt-6-sol, gpt-5.6-luna, gpt-6.1-sol,
@@ -101,6 +107,19 @@ resource "aws_iam_role" "bedrock_invoker" {
         Action    = "sts:AssumeRole"
         Condition = {
           StringEquals = { "sts:ExternalId" = local.crm_external_id }
+        }
+      },
+      {
+        Sid    = "AllowAcc2TripPlannerLambdaAssume"
+        Effect = "Allow"
+        # AA-1280: the TripPlanner Lambda execution role (acc2; both Lambdas share it, only the assembly Lambda gets the
+        # acc1 env), a literal for the static trust inventory like the CIS one. TripPlanner calls only the models of
+        # its routes (tp_compose, tp_plan_chat); its spend on acc1 is its own share of the connection budget (CIS AI
+        # gateway > Budgets, read through catalog.v_llm_connection_cap_v2, enforced fail closed under the dev rules).
+        Principal = { AWS = "arn:aws:iam::005097885195:role/aa-tripplanner-dev-lambda-exec" }
+        Action    = "sts:AssumeRole"
+        Condition = {
+          StringEquals = { "sts:ExternalId" = local.tp_external_id }
         }
       }
     ]

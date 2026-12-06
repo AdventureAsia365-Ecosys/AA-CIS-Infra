@@ -109,9 +109,10 @@ class Acc1Trust(unittest.TestCase):
 
     def test_the_trust_inventory_acknowledges_both_task_roles(self) -> None:
         [entry] = [a for a in ALLOW["acknowledged"] if a["match"] == "accounts/acc1-bedrock:aws_iam_role.bedrock_invoker"]
-        self.assertEqual(
-            sorted(entry["principal"]),
-            ["arn:*:iam::*:role/aa-cis-dev-ecs-task-role", "arn:*:iam::*:role/aa-crm-dev-ecs-task-role"],
+        # AA-1280 (S306) adds the TripPlanner Lambda role (tests/test_aa1280_tripplanner_acc1.py).
+        self.assertLessEqual(
+            {"arn:*:iam::*:role/aa-cis-dev-ecs-task-role", "arn:*:iam::*:role/aa-crm-dev-ecs-task-role"},
+            set(entry["principal"]),
         )
 
 

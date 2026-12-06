@@ -536,12 +536,13 @@ resource "aws_lambda_function" "tripplanner_assembly" {
   }
 
   environment {
-    variables = {
+    # AA-1280: + the acc1 hop's env when tripplanner_llm_acc1_enabled (tripplanner_llm_acc1.tf; empty map when off).
+    variables = merge({
       ENVIRONMENT                  = var.environment
       TRIPPLANNER_DATABASE_URL_ARN = aws_secretsmanager_secret.tripplanner_db.arn
       BEDROCK_REGION               = var.aws_region
       BEDROCK_ACCT_PRIMARY         = var.bedrock_acct_primary
-      # acc3 is the only satellite (AA-998: the acc1 fallback env is gone).
+      # acc3: the satellite of the BEDROCK_ACCT_PRIMARY connection; acc1 (AA-1280) comes from local.tp_llm_acc1_env.
       BEDROCK_ROLE_NAME_PRIMARY   = "AA3-Bedrock-Invoker"
       BEDROCK_EXTERNAL_ID_PRIMARY = "aa296-satellite-bedrock-acc3"
       # No ADVISOR_NOTIFY_EMAIL: the advisor e-mail is sent by AA-Booking (bk_notify_email, AA-811 S238).
@@ -563,7 +564,7 @@ resource "aws_lambda_function" "tripplanner_assembly" {
       TP_LEAD_CRM_PULL_ENABLED = "true"
       TP_M2M_ISSUER            = "https://${var.m2m_pool_endpoint}"
       TP_M2M_CRM_CLIENT_ID     = var.m2m_crm_client_id
-    }
+    }, local.tp_llm_acc1_env)
   }
 
   tags = local.tp_tags
