@@ -521,6 +521,10 @@ Rollback (always works from the management account, RCPs never bind it):
 then fix in a PR; the plan guard refuses the detach as a Terraform change, so a revert apply is dispatched with
 `allow_guarded=true` and an `allow_reason`. For the TLS widening the same command with the `aa-rcp-enforce-tls` ID
 takes the whole TLS RCP off; a revert of `rcp.tf` puts back the five-service version.
+**After a hand detach, no other apply of this root may run until the fix PR is merged:** the attachment is still in
+the state and in `rcp_ou_policies`, so any routine apply would quietly attach the policy again (the plan guard refuses
+deletes, not creates). The fix PR first removes `"aa-rcp-org-identity"` (or the TLS policy) from
+`rcp_ou_policies.nonprod`; after a refresh its plan is a no-op for the attachment.
 
 ## 8. After the organization trail runs
 
