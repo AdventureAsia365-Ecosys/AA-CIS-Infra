@@ -21,7 +21,7 @@ runs in the management account, because SCPs do not apply there.
 |---|---|
 | `organization.tf` | The organization (created by apply 1), OUs `Transitional` / `NonProd` / `Prod` / `Suspended`, member accounts (invited ones imported, prod created), centralized root access |
 | `scp.tf` + `policies/*.json.tftpl` | 3 SCPs, attached to `NonProd` / `Prod` / `Suspended`; `Transitional` carries SCP 1 only (`scp.tf` header says why); never the root |
-| `rcp.tf` + `policies/rcp-enforce-tls.json.tftpl` | RCP `aa-rcp-enforce-tls` (deny requests without TLS to S3, STS, KMS, Secrets Manager, SQS resources), attached to `Transitional` and `NonProd` only (S300, §7a) |
+| `rcp.tf` + `policies/rcp-*.json.tftpl` | RCP `aa-rcp-enforce-tls` (deny requests without TLS to S3, STS, KMS, Secrets Manager, SQS, ECR, Logs, SNS, Cognito user pool resources), attached to `Transitional` and `NonProd` (S300, S306, §7a); RCP `aa-rcp-org-identity` (only principals of the organization reach S3, SQS, KMS, Secrets Manager and `sts:AssumeRole`, with the exemptions of §7c), attached to `NonProd` only (S306, AA-1278, §7c) |
 | `tag_policy.tf` | Tag policy `aa-tag-policy-core`, report only, generated from `tools/terraform/tag_policy.json`, attached to the root (S300, §7a) |
 | `ai_opt_out.tf` | AI services opt-out policy `aa-ai-services-opt-out` (every AI service opted out, no child override), attached to the root (S303, OC-027, §7b) |
 | `org_member_access.tf` | Role `aa-org-member-access`: from an Identity Center `AA-Admin` session into `OrganizationAccountAccessRole` of the member accounts (S273); bootstrap object, applied locally |
@@ -191,6 +191,7 @@ resource; after the console click, `data.aws_ssoadmin_instances` reads it.
 | 2. Identity Center | Same day: `identity_center_enabled = true`, `sso_users` with the tech lead in group `admins` | No change on the organization when the trusted access check is clean (`sso.amazonaws.com` is now declared); 3 groups, 4 permission sets + 4 policy attachments, 2 assignments (management: `AA-Admin`, `AA-Billing`), 1 user + 1 membership per entry; 0 to destroy | Identity Center, Users, the tech lead, Reset password, send an e-mail. The tech lead signs in, registers MFA and opens the management account as `AA-Admin`. Then point `aa-mgmt` at that session (`aws configure sso`, role `AA-Admin`) and **delete the `AA-Bootstrap` role** |
 | 3. Each invited account | After it accepted the invitation (§6), with `ou = "transitional"`. **Local only**, with `MGMT_TFVARS` set again in the same step (§6 step 6) | 1 to import (the account), 1 in-place change (`parent_id`: root to `Transitional`), its budget, monitor, subscription and assignments; the `aa-org-member-access` inline policy is added (count 0 to 1) when no pending ID was set, which is why a CI apply cannot run it (an account that was in `org_access_pending_account_ids` gives no policy change); 0 to destroy | Developers and admins see the account in the access portal; §7 test 4 shows `Transitional` with `FullAWSAccess` + `aa-scp-deny-leave-close`; a Drift run by hand reads "In sync" |
 | 3a. RCP and tag policy (S300) | Any time after apply 3; the nonprod account may sit in `Transitional`. **CI apply** (Terraform Apply Dev, `root = management`, `org` approval): no IAM object, so the CI apply role can make it; a local §4 apply works too | **5 to add, 1 to change, 0 to destroy**: `aws_organizations_organization.this` in place (`enabled_policy_types` gains `RESOURCE_CONTROL_POLICY` and `TAG_POLICY`), `aws_organizations_policy.rcp["aa-rcp-enforce-tls"]`, `aws_organizations_policy_attachment.rcp["aa-rcp-enforce-tls:transitional"]` and `["aa-rcp-enforce-tls:nonprod"]`, `aws_organizations_policy.tag`, `aws_organizations_policy_attachment.tag_root`. In the same in-place change `aws_service_access_principals` gains `tagpolicies.tag.amazonaws.com` (AWS turns it on with the tag policy type; declared so the next plan does not switch it off) and loses nothing (trusted access check above) | §7a checks; the trusted access check above then lists `tagpolicies.tag.amazonaws.com`, and the next plan of this root shows no change |
+| 3c. Widened TLS RCP + org-identity RCP (S306, AA-1278) | Any time after 3a, with the nonprod account in `NonProd`. **CI apply** (Terraform Apply Dev, `root = management`, `org` approval): no IAM object; a local §4 apply works too | **2 to add, 1 to change, 0 to destroy** (local plan S306): `aws_organizations_policy.rcp["aa-rcp-enforce-tls"]` in place (actions gain `ecr:*`, `logs:*`, `sns:*`, `cognito-idp:*`; condition `BoolIfExists` becomes `Bool`; description), `aws_organizations_policy.rcp["aa-rcp-org-identity"]`, `aws_organizations_policy_attachment.rcp["aa-rcp-org-identity:nonprod"]`. The same PR changes `accounts/aa365` (bronze bucket policy, Access Analyzer archive rules): that root's own apply, order free | §7c checks; the next plan of this root shows no change |
 | 3b. AI services opt-out policy (S303, OC-027) | Any time after 3a. **CI apply** (Terraform Apply Dev, `root = management`, `org` approval): no IAM object; a local §4 apply works too | **2 to add, 2 to change, 0 to destroy** (local plan S303): `aws_organizations_organization.this` in place (`enabled_policy_types` gains `AISERVICES_OPT_OUT_POLICY`; `aws_service_access_principals` unchanged), `aws_organizations_policy.ai_opt_out`, `aws_organizations_policy_attachment.ai_opt_out_root`, and `aws_s3_bucket_policy.trail` shown as `known after apply` (its policy document reads the organization, so any in-place organization change defers the read; the statements come out the same) | §7b checks; the next plan of this root shows no change |
 | 4. Move to its OU | After the checks of §6 step 6 (one quiet week, region inventory clean, bootstrap applies done or the admin profile exempted): set `ou` to `nonprod` | 1 in-place change (`parent_id`) | The SCP tests in §7 |
 | 5. Prod account | At go-live (ADR 0018): add `prod` with `account_id = null`, a new root e-mail, `ou = "prod"` | 1 account to create, its budget, monitor, subscription, assignments, and the `aa-org-member-access` policy gains the new account (a role policy write: local apply, §11) | Account in OU Prod; `OrganizationAccountAccessRole` exists in it |
@@ -398,14 +399,14 @@ cost 0 USD.
 
 | Policy | Type | What it does | Attached to |
 |---|---|---|---|
-| `aa-rcp-enforce-tls` | RCP | Denies every request without TLS (`aws:SecureTransport = false`) to S3, STS, KMS, Secrets Manager and SQS resources of the member accounts, whoever the caller is. AWS example "Restrict access to only HTTPS connections to your resources", cut to these five services | OUs `Transitional` and `NonProd` (`rcp_ou_policies` in `rcp.tf`); not the root, not `Prod` yet |
+| `aa-rcp-enforce-tls` | RCP | Denies every request without TLS (`aws:SecureTransport = false`) to S3, STS, KMS, Secrets Manager and SQS resources of the member accounts, whoever the caller is; since S306 (AA-1278) also ECR, CloudWatch Logs, SNS and Cognito user pools, with `Bool` instead of `BoolIfExists` (same plain-HTTP requests; a request without the key is not denied). AWS example "Restrict access to only HTTPS connections to your resources" | OUs `Transitional` and `NonProd` (`rcp_ou_policies` in `rcp.tf`); not the root, not `Prod` yet |
+| `aa-rcp-org-identity` | RCP | S306 (AA-1278): §7c | OU `NonProd` only |
 | `aa-tag-policy-core` | Tag policy | Key spelling and allowed values of the tagging standard (the eight mandatory keys with their values; `Issue` = `AA-*`, `Severity`, `Mutable`). **Report only**: no `enforced_for`, so it blocks nothing; the Terraform tag guard stays the gate | Organization root (every account, the management account included) |
 
 Enabling the RCP type makes AWS attach `RCPFullAWSAccess` to the root, every OU and every account. It allows
 everything, cannot be detached and is not in Terraform, so plans never show it. RCPs, like SCPs, never apply to the
-management account or to service-linked roles. A "deny access from outside the organization" RCP is not here: it needs
-exemptions for web-identity (GitHub Actions) and SAML (Identity Center) sessions, AWS log delivery and Cognito, and is
-a follow-up (AA-1004).
+management account or to service-linked roles. The "deny access from outside the organization" RCP came in S306 with
+its own exemptions (§7c).
 
 Apply: row 3a of §4. Checks after it (read only; one line each; IDs are placeholders):
 
@@ -470,6 +471,65 @@ Billing user guide, "Transfer billing management to external accounts", Importan
 `app_tag_anomaly_monitors_enabled` stays false (creating the per-App monitors would only add silent monitors), and the
 cost alerts that still work are the budgets (pro forma figures) and the CIS daily AWS bill job. Revisit if the billing
 model changes (the transfer ends, or the reseller offers anomaly alerts for our usage).
+
+## 7c. Org-identity RCP (S306, AA-1278)
+
+`aa-rcp-org-identity` (`policies/rcp-org-identity.json.tftpl`, about 0.9k characters minified) is the AWS
+data-perimeter sample with the exemptions the S300 inventory found. Three Deny statements:
+
+| Statement | Actions | Denies when |
+|---|---|---|
+| `EnforceOrgIdentitiesS3` | `s3:*` | the caller is not a principal of this organization (`aws:PrincipalOrgID`), not the ELB log-delivery account of us-west-1 (`aws:PrincipalAccount`, from `data.aws_elb_service_account`; it writes the ALB access logs), and not an AWS service principal |
+| `EnforceOrgIdentities` | `sqs:*`, `kms:*`, `secretsmanager:*`, `sts:AssumeRole`, `sts:SetContext` | the caller is not a principal of this organization and not an AWS service principal |
+| `EnforceConfusedDeputyProtection` | `s3:*`, `sqs:*`, `kms:*`, `secretsmanager:*`, `sts:*` | an AWS service principal acts for an account outside the organization (`aws:SourceOrgID`, only when `aws:SourceAccount` is present) |
+
+Left out on purpose:
+
+- STS web-identity and SAML calls (`AssumeRoleWithWebIdentity`, `AssumeRoleWithSAML`, `TagSession`,
+  `SetSourceIdentity`): GitHub Actions OIDC and Identity Center requests carry no `aws:PrincipalOrgID`. The sessions
+  they create are member-account principals and pass the policy (the AWS Control Tower CT.STS.PV.1 list).
+- Cognito user pools (sign-in calls are anonymous), AWS Sign-In, SNS (e-mail confirm links are anonymous), Logs, ECR
+  and the other newer RCP services.
+- Calls from a member account to a resource outside the organization (the Bedrock invoker role of the LLM serving
+  account, the cost reader roles): the RCPs of the account that owns the resource apply, not these.
+
+The same change removes the bronze bucket statement for the Bedrock batch role of an account outside the organization
+(`modules/s3`; Batch has been closed by its kill switch since AA-642). Reopening Batch needs a batch role inside the
+organization or a reviewed exemption here first.
+
+Apply: row 3c of §4. Checks after it (read only; one line each; IDs are placeholders):
+
+1. Attachments: `aws organizations list-policies-for-target --target-id <nonprod-ou-id> --filter RESOURCE_CONTROL_POLICY --profile aa-mgmt --region us-east-1`
+   lists `RCPFullAWSAccess`, `aa-rcp-enforce-tls` and `aa-rcp-org-identity`; the same call for `<transitional-ou-id>`
+   lists only the first two.
+2. Nothing broke, at once: the app health and ready endpoints; one CI run that assumes a nonprod role (any Terraform
+   Plan, an app deploy); an Identity Center sign-in into the nonprod account (`aws sts get-caller-identity --profile aa365-sso`);
+   a presigned download (§7a check 3, the `https://` half); a staff Cognito sign-in.
+3. Over the next 24 h, CloudTrail of the nonprod account shows no denial that names a resource control policy:
+   `aws cloudtrail lookup-events --start-time <apply time> --profile aa365-sso --region us-west-1 --query "Events[?contains(CloudTrailEvent, 'resource control policy')].[EventTime,EventName,EventSource]" --output table`
+   and the same command with `--region us-east-1` (calls to the global STS endpoint, such as an `sts:AssumeRole`
+   the policy denies, are logged there). Pass no `--max-results`: it is the API page size, and setting it by hand
+   turns off the CLI's automatic paging, so the filter would see only the newest page and miss an older denial.
+   The filter matches the denial text itself, so no `ReadOnly` split is needed. lookup-events covers management
+   events; S3 object reads and writes are data events, so check 4 covers them.
+4. Deliveries keep arriving: the newest object under `alb-access-logs/` of the diagnostics ALB-log bucket, and the
+   newest object of the account's CloudTrail bucket, are younger than the apply (`aws s3api list-objects-v2 --bucket <bucket> --prefix <prefix> --query "sort_by(Contents,&LastModified)[-1].LastModified" --profile aa365-sso --region us-west-1`).
+5. Access Analyzer, after the `accounts/aa365` apply of the same change: archive rules act on new findings only, so
+   run the rule once over the existing ones
+   (`aws accessanalyzer apply-archive-rule --analyzer-arn <analyzer-arn> --rule-name identity-center-admin-permission-set --profile aa365-sso --region us-west-1`),
+   then `aws accessanalyzer list-findings-v2 --analyzer-arn <analyzer-arn> --filter '{"status":{"eq":["ACTIVE"]}}' --profile aa365-sso --region us-west-1`
+   shows 0 ACTIVE findings; the bronze batch finding turns RESOLVED after the next scan.
+
+Rollback (always works from the management account, RCPs never bind it):
+`aws organizations detach-policy --policy-id <aa-rcp-org-identity-id> --target-id <nonprod-ou-id> --profile aa-mgmt --region us-east-1`
+(the policy ID is in `terraform output rcp_ids`, or `aws organizations list-policies --filter RESOURCE_CONTROL_POLICY`),
+then fix in a PR; the plan guard refuses the detach as a Terraform change, so a revert apply is dispatched with
+`allow_guarded=true` and an `allow_reason`. For the TLS widening the same command with the `aa-rcp-enforce-tls` ID
+takes the whole TLS RCP off; a revert of `rcp.tf` puts back the five-service version.
+**After a hand detach, no other apply of this root may run until the fix PR is merged:** the attachment is still in
+the state and in `rcp_ou_policies`, so any routine apply would quietly attach the policy again (the plan guard refuses
+deletes, not creates). The fix PR first removes `"aa-rcp-org-identity"` (or the TLS policy) from
+`rcp_ou_policies.nonprod`; after a refresh its plan is a no-op for the attachment.
 
 ## 8. After the organization trail runs
 

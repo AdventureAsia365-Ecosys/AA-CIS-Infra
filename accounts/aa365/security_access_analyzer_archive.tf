@@ -12,8 +12,14 @@
 #   - 1 role of the organization's IAM Identity Center permission set AdministratorAccess (trusts the AWSSSO SAML
 #     provider). Created and owned by Identity Center, not by this repo; it cannot be removed here.
 #   - 1 statement of the bronze bucket policy for the Bedrock batch-inference service role of the LLM account
-#     (modules/s3, AA-399/AA-606): GetObject/PutObject on the batch-input/ and batch-output/ prefixes and a
-#     prefix-limited ListBucket. The former statement for the retired account is already RESOLVED (AA-998).
+#     (modules/s3, AA-399/AA-606). AA-1278 (S306) removed that statement (and its archive rule): the finding turns
+#     RESOLVED after the apply. The former statement for the retired account is RESOLVED too (AA-998).
+#
+# AA-1278 (S306) triage of the 2 ACTIVE findings left after the account joined the AA organization (01/12/2026): the
+# roles of the AA organization's Identity Center permission sets AA-Admin and AA-Developer
+# (role/aws-reserved/sso.amazonaws.com/us-west-1/AWSReservedSSO_<set>_<suffix>), trusting the account's AWSSSO SAML
+# provider with sts:AssumeRoleWithSAML + sts:TagSession, no condition. Identity Center (management account) creates
+# and owns them; they are the intended human way in. Archived by the rule identity_center_permission_sets below.
 #
 # Why explicit resource lists and not "any role trusted by the OIDC provider": the analyzer cannot see the subject
 # claim, so a new OIDC role with a loose trust (repo:*, a branch wildcard) would look identical. Each new OIDC role
@@ -48,8 +54,11 @@ locals {
     aws_iam_role.website_deploy[*].arn,            # AA-Website, environment dev, ref main (AA-1192; once the repo id is set)
   )
 
-  # The bucket-policy principal of modules/s3 (AllowBedrockBatch*Acc3).
-  sec_aa_bronze_batch_principal = "arn:aws:iam::${local.bedrock_acct_primary}:role/aa3-bedrock-batch-inference-role"
+  # AA-1278: the Identity Center permission sets of the AA organization whose roles in this account are archived. A
+  # role of any other permission set (or of another organization's Identity Center, which the old reseller's
+  # AdministratorAccess set was) stays ACTIVE, so a new way in is never silent. Keep in step with the permission sets
+  # assigned to this account in accounts/management/identity_center.tf.
+  sec_aa_identity_center_permission_sets = ["AA-Admin", "AA-Developer"]
 }
 
 resource "aws_accessanalyzer_archive_rule" "github_oidc_roles" {
@@ -81,8 +90,10 @@ resource "aws_accessanalyzer_archive_rule" "github_oidc_roles" {
   }
 }
 
-# Identity Center: only the AdministratorAccess permission set seen in the triage. A new permission set assigned to
-# this account (another name) still raises a finding, so a new way in is never silent.
+# Identity Center: only the permission sets listed in local.sec_aa_identity_center_permission_sets, and only their
+# SAML trust. The rule name is kept from S256 (a rename replaces the rule); its filter changes in place. Since the
+# account joined the AA organization the roles sit under the region path (.../sso.amazonaws.com/us-west-1/), which the
+# S256 filter (the reseller's AdministratorAccess set, now RESOLVED) did not match.
 resource "aws_accessanalyzer_archive_rule" "identity_center_admin" {
   analyzer_name = aws_accessanalyzer_analyzer.external.analyzer_name
   rule_name     = "identity-center-admin-permission-set"
@@ -94,36 +105,11 @@ resource "aws_accessanalyzer_archive_rule" "identity_center_admin" {
 
   filter {
     criteria = "resource"
-    contains = ["role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdministratorAccess_"]
+    contains = [for ps in local.sec_aa_identity_center_permission_sets : "role/aws-reserved/sso.amazonaws.com/us-west-1/AWSReservedSSO_${ps}_"]
   }
 
   filter {
     criteria = "principal.Federated"
     contains = [":saml-provider/AWSSSO_"]
-  }
-}
-
-resource "aws_accessanalyzer_archive_rule" "bronze_bedrock_batch" {
-  analyzer_name = aws_accessanalyzer_analyzer.external.analyzer_name
-  rule_name     = "bronze-bedrock-batch-satellite"
-
-  filter {
-    criteria = "resourceType"
-    eq       = ["AWS::S3::Bucket"]
-  }
-
-  filter {
-    criteria = "resource"
-    eq       = [module.s3.bronze_bucket_arn]
-  }
-
-  filter {
-    criteria = "principal.AWS"
-    eq       = [local.sec_aa_bronze_batch_principal]
-  }
-
-  filter {
-    criteria = "isPublic"
-    eq       = ["false"]
   }
 }

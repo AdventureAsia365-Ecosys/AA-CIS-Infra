@@ -201,39 +201,11 @@ resource "aws_s3_bucket_policy" "bronze" {
           Bool = { "aws:SecureTransport" = "false" }
         }
       },
-      # AA-399 — cross-account access for the acc3 Bedrock Batch inference
-      # service role (account acc3, accounts/acc3-bedrock/batch.tf),
-      # scoped to the batch prefixes only. AA-998: the acc1 statements
-      # (AllowBedrockBatchCrossAccountAccess / AllowBedrockBatchListBucket,
-      # principal acc1 aa-bedrock-batch-inference-role) are removed; they
-      # must be gone before that role is destroyed (S3 rejects a later
-      # PutBucketPolicy that names a principal which no longer exists).
-      {
-        Sid       = "AllowBedrockBatchCrossAccountAccessAcc3"
-        Effect    = "Allow"
-        Principal = { AWS = "arn:aws:iam::786888028788:role/aa3-bedrock-batch-inference-role" }
-        Action    = ["s3:GetObject", "s3:PutObject"]
-        Resource = [
-          "${aws_s3_bucket.bronze.arn}/batch-input/atom-decompose/*",
-          "${aws_s3_bucket.bronze.arn}/batch-output/atom-decompose/*",
-          # AA-606 — S1-rewrite writer batch prefixes (acc3 is the primary Batch account).
-          "${aws_s3_bucket.bronze.arn}/batch-input/s1-rewrite/*",
-          "${aws_s3_bucket.bronze.arn}/batch-output/s1-rewrite/*"
-        ]
-      },
-      {
-        Sid       = "AllowBedrockBatchListBucketAcc3"
-        Effect    = "Allow"
-        Principal = { AWS = "arn:aws:iam::786888028788:role/aa3-bedrock-batch-inference-role" }
-        Action    = ["s3:ListBucket"]
-        Resource  = aws_s3_bucket.bronze.arn
-        Condition = {
-          StringLike = { "s3:prefix" = [
-            "batch-input/atom-decompose/*", "batch-output/atom-decompose/*",
-            "batch-input/s1-rewrite/*", "batch-output/s1-rewrite/*"
-          ] }
-        }
-      }
+      # AA-1278 (S306): the AA-399 / AA-606 statements that let the Bedrock batch-inference service role of the
+      # LLM account (outside the AA organization) read and write batch-input/ and batch-output/ are removed. Batch
+      # has been closed by its kill switch since AA-642 (last objects 17/07/2026) and the organization's identity
+      # RCP (accounts/management/rcp.tf) denies callers from outside the organization anyway. Reopening Batch needs
+      # a batch role inside the organization or a reviewed RCP exemption first.
       ],
       # AA-844: the photos CDN (accounts/aa365/photos_cdn.tf) reads photos/* through its origin
       # access control. GetObject only, no ListBucket, so a missing key is a 403, not a listing;
