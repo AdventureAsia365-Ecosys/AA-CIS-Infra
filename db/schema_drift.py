@@ -21,6 +21,19 @@ Classes:
 A child of an unmanaged or missing relation (its columns, indexes, …) is folded into the relation, and a relation
 of an unmanaged or missing schema into the schema, so one lost CREATE TABLE is one finding.
 
+Owner rules that take objects out of the comparison before it runs (db/schema_drift_decisions.json, AA-1266):
+  runtime_partitions  {parent, pattern, owner, ref, reason}: partitions an owner function creates and drops at run
+              time (crm.audit_ensure_partitions() / crm.audit_drop_expired_partitions(), CRM 007). Which months exist
+              depends on the day a database ran it, so the live set and the replay's set never agree and neither is
+              drift. A relation of either dump is left out (with its children and privilege rows) when it is a
+              partition (is_partition), its name matches `pattern` (fnmatch) and `parent` is a partitioned table of
+              the same dump; a parent that is missing or not partitioned keeps every partition in the comparison.
+              Counted in counts.runtime_partitions (live, replay).
+  masks       {id, attr, pattern, owner, ref, reason}: a regular expression replaced by `<masked>` in one attribute of
+              one object (id as drift.json prints it) on both sides before the compare, for a definition a migration
+              builds from its apply time (bk-076 writes now() into trip_cases_channel_chk). Equal after masking = no
+              finding; anything else in the attribute still differs. Counted in counts.masked.
+
 Every unmanaged / missing / changed finding carries:
   owner        the owner of its schema (run_migration.OWNER_DIRS, mirror of db/owners.yaml), or '-' (public, …)
   explained_by the replay files that FAILED (or ran partly) and whose DDL would have made this difference (S251:
@@ -50,6 +63,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -136,11 +150,87 @@ def privileges(dump: dict) -> dict:
 
 
 def load_decisions(path: str | None) -> list:
+    return list(_load(path).get("decisions", []))
+
+
+def load_rules(path: str | None) -> dict:
+    """The owner rules applied before the compare: {"runtime_partitions": [...], "masks": [...]}."""
+    data = _load(path)
+    return {"runtime_partitions": list(data.get("runtime_partitions", [])), "masks": list(data.get("masks", []))}
+
+
+def _load(path: str | None) -> dict:
     if not path or not os.path.exists(path):
-        return []
+        return {}
     with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    return list(data.get("decisions", []))
+        return json.load(f)
+
+
+MASK_TOKEN = "<masked>"
+
+
+def rule_problems(rules: dict) -> list:
+    """Pure: what is wrong with the owner rules (a missing field, a pattern that does not compile)."""
+    problems = []
+    for r in rules.get("runtime_partitions", []):
+        if not all(r.get(k) for k in ("parent", "pattern", "owner", "ref", "reason")) or "." not in r["parent"]:
+            problems.append(f"runtime_partitions {r!r}: needs parent (schema.table), pattern, owner, ref, reason")
+    for m in rules.get("masks", []):
+        if not all(m.get(k) for k in ("id", "attr", "pattern", "owner", "ref", "reason")):
+            problems.append(f"masks {m!r}: needs id, attr, pattern, owner, ref, reason")
+            continue
+        try:
+            re.compile(m["pattern"])
+        except re.error as e:
+            problems.append(f"masks {m['id']}: pattern does not compile ({e})")
+    return problems
+
+
+def runtime_partitions(dump: dict, rules: list) -> list:
+    """Pure: 'schema.name' of every relation of `dump` a runtime_partitions rule covers (sorted)."""
+    rels = dump.get("relations") or {}
+    out = []
+    for r in rules:
+        schema, parent = str(r.get("parent", "")).split(".", 1) if "." in str(r.get("parent", "")) else ("", "")
+        mine = rels.get(schema) or {}
+        if (mine.get(parent) or {}).get("kind") != "partitioned table":
+            continue
+        for name, rel in mine.items():
+            if name != parent and rel.get("is_partition") and fnmatch.fnmatchcase(name, r.get("pattern", "")):
+                out.append(f"{schema}.{name}")
+    return sorted(set(out))
+
+
+def without_relations(dump: dict, quals: list) -> dict:
+    """Pure: a copy of `dump` without the named relations (the input is left as it is)."""
+    if not quals:
+        return dump
+    out = dict(dump)
+    rels = {s: dict(r) for s, r in (dump.get("relations") or {}).items()}
+    for q in quals:
+        schema, name = q.split(".", 1)
+        rels.get(schema, {}).pop(name, None)
+    out["relations"] = rels
+    return out
+
+
+def apply_masks(lo: dict, ro: dict, masks: list) -> int:
+    """Masks the named attribute of the named object on both sides, in place; returns how many objects became equal."""
+    equal = 0
+    for m in masks:
+        oid, attr = m.get("id"), m.get("attr")
+        if oid not in lo or oid not in ro:
+            continue
+        (lk, ls, lp, la), (rk, rs, rpar, ra) = lo[oid], ro[oid]
+        if la.get(attr) == ra.get(attr) or attr not in la or attr not in ra:
+            continue
+        pat = re.compile(m["pattern"])
+        la, ra = dict(la), dict(ra)
+        la[attr], ra[attr] = pat.sub(MASK_TOKEN, str(la[attr])), pat.sub(MASK_TOKEN, str(ra[attr]))
+        lo[oid], ro[oid] = (lk, ls, lp, la), (rk, rs, rpar, ra)
+        if la == ra:
+            equal += 1
+    return equal
 
 
 def find_decision(decisions: list, cls: str, oid: str) -> dict | None:
@@ -225,11 +315,17 @@ def _ddl_explains(ddl: dict, kind: str, schema: str, rel: str, child: str) -> bo
     return False
 
 
-def diff(live: dict, replay: dict, results: dict | None = None, decisions: list | None = None) -> dict:
+def diff(live: dict, replay: dict, results: dict | None = None, decisions: list | None = None,
+         rules: dict | None = None) -> dict:
     decisions = decisions or []
     results = results or {}
+    rules = rules or {}
     gaps = [i for i in results.get("items", []) if i.get("status") in ("failed", "partial")]
+    parts = {"live": runtime_partitions(live, rules.get("runtime_partitions", [])),
+             "replay": runtime_partitions(replay, rules.get("runtime_partitions", []))}
+    live, replay = without_relations(live, parts["live"]), without_relations(replay, parts["replay"])
     lo, ro = objects(live), objects(replay)
+    masked = apply_masks(lo, ro, rules.get("masks", []))
     found = {c: [] for c in CLASSES}
     folded = {"unmanaged": set(), "missing": set()}
     # Parents first (schema, relation, then children), so children of a missing / unmanaged parent fold into it.
@@ -283,6 +379,8 @@ def diff(live: dict, replay: dict, results: dict | None = None, decisions: list 
     counts["only_mentioned_by_replay_gap"] = sum(1 for cls in CLASSES for f in found[cls] if f["mentioned_by"])
     counts["privileges"] = len(priv)
     counts["decided"] = sum(1 for cls in CLASSES for f in found[cls] if f["decision"])
+    counts["runtime_partitions"] = {k: len(v) for k, v in parts.items()}
+    counts["masked"] = masked
     rc = results.get("counts") or {}
     fp_src = json.dumps({cls: [(f["id"], f.get("diff"), f["decision"]) for f in found[cls] if not f["explained_by"]]
                          for cls in CLASSES}, sort_keys=True, default=str)
@@ -301,6 +399,8 @@ def diff(live: dict, replay: dict, results: dict | None = None, decisions: list 
                    "gap_roots": results.get("gap_roots", []), "backfilled": results.get("backfilled", [])},
         **found,
         "privileges": priv,
+        "runtime_partitions": parts,
+        "rule_problems": rule_problems(rules),
     }
 
 
@@ -344,6 +444,17 @@ def render_markdown(d: dict, heading: str = "##") -> list:
              f"`db/schema_drift_decisions.json`; `drift.json` in the workflow artifact has every finding. Report "
              f"only: a finding fails nothing, and findings a replay gap explains do not move the drift fingerprint.")
     L.append("")
+    rp_counts = c.get("runtime_partitions") or {}
+    if rp_counts.get("live") or rp_counts.get("replay") or c.get("masked"):
+        L.append(f"Left out by owner rules (`runtime_partitions`, `masks` in the decisions file): run-time partitions "
+                 f"{rp_counts.get('live', 0)} on Dev / {rp_counts.get('replay', 0)} in the replay (an owner function "
+                 f"creates and drops them by month); {c.get('masked', 0)} definition(s) equal once the apply-time "
+                 f"literal is masked.")
+        L.append("")
+    for problem in d.get("rule_problems") or []:
+        L.append(f"- owner rule problem: {_cell(problem, 200)}")
+    if d.get("rule_problems"):
+        L.append("")
     roots = [g for g in r.get("gap_roots") or [] if g.get("root")]
     fills = [n for n in r.get("notes") or [] if n.startswith(("role gap", "owner gap"))]
     if roots or fills:
@@ -414,6 +525,9 @@ def summary_lines(d: dict) -> list:
          f"(unmanaged {c.get('unmanaged_unexplained', '?')}, only named by a failed file "
          f"{c.get('only_mentioned_by_replay_gap', '?')})"),
         f"- privilege differences (informational): {c['privileges']}",
+        (f"- left out by owner rules: run-time partitions {(c.get('runtime_partitions') or {}).get('live', 0)} live / "
+         f"{(c.get('runtime_partitions') or {}).get('replay', 0)} replay, masked definitions {c.get('masked', 0)}"
+         + (f", rule problems {len(d.get('rule_problems') or [])}" if d.get("rule_problems") else "")),
         f"- fingerprint `{d['fingerprint'][:12]}`",
     ]
 
@@ -431,7 +545,7 @@ def main(argv: list | None = None) -> int:
     live = json.loads(Path(args.live).read_text(encoding="utf-8"))
     replay = json.loads(Path(args.replay).read_text(encoding="utf-8"))
     results = json.loads(Path(args.replay_results).read_text(encoding="utf-8")) if args.replay_results else {}
-    d = diff(live, replay, results, load_decisions(args.decisions))
+    d = diff(live, replay, results, load_decisions(args.decisions), load_rules(args.decisions))
     if args.out:
         Path(args.out).write_text(json.dumps(d, indent=1, sort_keys=True, default=str), encoding="utf-8")
     if args.markdown:

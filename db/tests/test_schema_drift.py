@@ -231,6 +231,108 @@ class Diff(unittest.TestCase):
         self.assertNotEqual(sd.diff(live, dump())["fingerprint"], explained["fingerprint"])   # unexplained: counts
 
 
+def with_partitions(d, months, parent_kind="partitioned table"):
+    """A crm schema with a partitioned parent and one partition per month (fixture names)."""
+    d = copy.deepcopy(d)
+    d["schemas"].append({"schema": "crm", "owner": "crm_owner", "grants": []})
+    rel = {"kind": parent_kind, "owner": "crm_owner", "columns": [{"name": "at", "type": "timestamptz",
+                                                                   "not_null": True}],
+           "indexes": [], "constraints": [], "policies": [], "triggers": [], "grants": [], "column_grants": []}
+    d["relations"]["crm"] = {"demo_log": rel}
+    for m in months:
+        part = copy.deepcopy(rel)
+        part["kind"], part["is_partition"] = "table", True
+        part["policies"] = [{"policy": "tenant_isolation", "permissive": "PERMISSIVE", "roles": ["crm_app"],
+                             "cmd": "ALL", "qual": "true", "with_check": None}]
+        d["relations"]["crm"][f"demo_log_p{m}"] = part
+    return d
+
+
+PARTS = {"runtime_partitions": [{"parent": "crm.demo_log", "pattern": "demo_log_p[0-9][0-9][0-9][0-9][0-9][0-9]",
+                                 "owner": "crm", "ref": "AA-1", "reason": "fixture"}]}
+
+
+class OwnerRules(unittest.TestCase):
+    """AA-1266: run-time partitions and apply-time literals are not drift."""
+
+    def test_runtime_partitions_are_left_out_on_both_sides(self):
+        live = with_partitions(dump(), ["202611", "202612", "202701"])
+        replay = with_partitions(dump(), ["202701", "202702"])
+        before = sd.diff(live, replay)
+        self.assertEqual(sorted(f["id"] for f in before["unmanaged"]),
+                         ["relation crm.demo_log_p202611", "relation crm.demo_log_p202612"])
+        self.assertEqual([f["id"] for f in before["missing"]], ["relation crm.demo_log_p202702"])
+        d = sd.diff(live, replay, rules=PARTS)
+        self.assertEqual((d["counts"]["unmanaged"], d["counts"]["missing"], d["counts"]["changed"]), (0, 0, 0))
+        self.assertEqual(d["counts"]["runtime_partitions"], {"live": 3, "replay": 2})
+        self.assertFalse([p for p in d["privileges"] if "demo_log_p" in p["id"]])
+        self.assertEqual(d["runtime_partitions"]["replay"], ["crm.demo_log_p202701", "crm.demo_log_p202702"])
+        # the next month's set moves nothing
+        later = sd.diff(with_partitions(dump(), ["202612", "202701", "202702"]),
+                        with_partitions(dump(), ["202703"]), rules=PARTS)
+        self.assertEqual(d["fingerprint"], later["fingerprint"])
+        self.assertIn("run-time partitions 3 on Dev / 2 in the replay", "\n".join(sd.render_markdown(d)))
+
+    def test_the_parent_stays_compared(self):
+        live = with_partitions(dump(), ["202611"])
+        replay = with_partitions(dump(), ["202611"])
+        replay["relations"]["crm"]["demo_log"]["columns"][0]["type"] = "date"
+        d = sd.diff(live, replay, rules=PARTS)
+        self.assertEqual([f["id"] for f in d["changed"]], ["column crm.demo_log.at"])
+
+    def test_no_partitioned_parent_keeps_every_relation(self):
+        live = with_partitions(dump(), ["202611"], parent_kind="table")
+        d = sd.diff(live, dump(), rules=PARTS)
+        self.assertEqual([f["id"] for f in d["unmanaged"]], ["schema crm"])
+        self.assertEqual(d["counts"]["runtime_partitions"], {"live": 0, "replay": 0})
+
+    def test_a_plain_table_with_a_matching_name_is_still_drift(self):
+        live = with_partitions(dump(), [])
+        live["relations"]["crm"]["demo_log_p202699"] = copy.deepcopy(live["relations"]["shared"]["job"])
+        replay = with_partitions(dump(), [])
+        d = sd.diff(live, replay, rules=PARTS)
+        self.assertEqual([f["id"] for f in d["unmanaged"]], ["relation crm.demo_log_p202699"])
+
+    MASK = {"masks": [{"id": "constraint booking.demo_cases demo_cases_cutoff_chk", "attr": "definition",
+                       "pattern": ("'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\\+00'"
+                                   "::timestamp with time zone"),
+                       "owner": "booking", "ref": "AA-1", "reason": "fixture"}]}
+
+    def _cases(self, cutoff, channel="b2b"):
+        d = dump()
+        d["relations"]["booking"]["demo_cases"] = {
+            "kind": "table", "owner": "bk_owner", "columns": [], "indexes": [], "policies": [], "triggers": [],
+            "grants": [], "column_grants": [], "constraints": [{
+                "constraint": "demo_cases_cutoff_chk", "type": "c",
+                "definition": f"CHECK (((channel = '{channel}'::text) OR (created_at < '{cutoff}'::timestamp with "
+                              "time zone)))"}]}
+        return d
+
+    def test_mask_hides_only_the_apply_time_literal(self):
+        live, replay = self._cases("2026-11-29 03:16:22+00"), self._cases("2026-12-05 12:42:33+00")
+        self.assertEqual(len(sd.diff(live, replay)["changed"]), 1)
+        d = sd.diff(live, replay, rules=self.MASK)
+        self.assertEqual((d["counts"]["changed"], d["counts"]["masked"]), (0, 1))
+        other = sd.diff(live, self._cases("2026-12-05 12:42:33+00", channel="b2c"), rules=self.MASK)
+        self.assertEqual([f["id"] for f in other["changed"]],
+                         ["constraint booking.demo_cases demo_cases_cutoff_chk"])
+        self.assertIn(sd.MASK_TOKEN, other["changed"][0]["diff"]["definition"]["live"])
+        self.assertEqual(other["counts"]["masked"], 0)
+
+    def test_rule_problems(self):
+        self.assertEqual(sd.rule_problems(PARTS), [])
+        self.assertEqual(sd.rule_problems(self.MASK), [])
+        bad = {"runtime_partitions": [{"parent": "demo_log", "pattern": "x"}],
+               "masks": [{"id": "x", "attr": "definition", "pattern": "(", "owner": "o", "ref": "r", "reason": "w"}]}
+        self.assertEqual(len(sd.rule_problems(bad)), 2)
+
+    def test_the_repo_rules_are_valid_and_cover_the_crm_audit_partitions(self):
+        rules = sd.load_rules(str(Path(__file__).resolve().parent.parent / "schema_drift_decisions.json"))
+        self.assertEqual(sd.rule_problems(rules), [])
+        self.assertIn("crm.audit_event", [r["parent"] for r in rules["runtime_partitions"]])
+        self.assertIn("constraint booking.trip_cases trip_cases_channel_chk", [m["id"] for m in rules["masks"]])
+
+
 class Render(unittest.TestCase):
     def test_reference_gets_the_section_only_with_drift(self):
         live = dump()

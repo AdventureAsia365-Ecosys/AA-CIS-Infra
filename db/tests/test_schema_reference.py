@@ -306,8 +306,10 @@ class RlsGuardSectionTest(unittest.TestCase):
         self.assertIn("## RLS catalogue guard (X2)", md)
         self.assertIn("RLS catalogue guard: ", md)
         # The fixture grants booking catalog USAGE/SELECT (allowlisted contract) and shared.job columns to
-        # booking (not allowlisted: a cis object to a booking role).
-        self.assertIn("| g | `catalog.*:booking` | 1 | contract: catalog.* views for Booking (CIS 225, 228) |", md)
+        # booking (not allowlisted: a cis object to a booking role). AA-1266: the catalog contract is the owners.yaml
+        # row (db/rls_grant_registry.json), whose reason replaces the rules file's hand entry.
+        self.assertIn("| g | `catalog.*:booking` | 1 | contract (owners.yaml cis consumer_grants): USAGE, SELECT on "
+                      "catalog.* (schema + views) (225, 228) |", md)
         self.assertIn("- [g] `shared.job.id:booking`: cis object to booking role: SELECT", md)
         self.assertNotIn("### Violations\n\n- none", md)
 

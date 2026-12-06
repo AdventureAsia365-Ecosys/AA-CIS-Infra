@@ -349,6 +349,14 @@ line) prints the plan the task would follow.
   every owner. An entry the PR adds is not checked (`--base`, the rules file at the PR's base commit): its object
   reaches Dev only with Migration Apply. Order for a new entry: the rules copy may merge before or after the apply;
   merged before, the nightly run is red on that entry until the apply has run and a newer DB Schema Dump exists.
+- **Rule g from owners.yaml** (AA-1266): the Dev checks (`gen_schema_reference.py`, `check_rls_allowlist.py`) use the
+  rules file's ALLOWLIST plus one rule g entry per `contract` row of `owners.yaml` `consumer_grants` / `owner_grants`
+  (`db/rls_grant_registry.py`; a relation grant also allowlists USAGE on its schema; functions are not in the dump;
+  `grandfathered` rows give nothing, so a revoked read granted back is a violation). A cross-owner grant is declared
+  once, in `owners.yaml`; then `python3 db/rls_grant_registry.py --write` refreshes the committed
+  `db/rls_grant_registry.json` (the checks run without PyYAML; `test_rls_grant_registry.py` fails when the file is out
+  of date). These entries are never stale (the isolation probe checks contract grants on Dev); the hand rule g entries
+  of the rules file still are, and the CIS CI replay keeps reading the rules file alone.
 - Exit codes: 2 sha256 mismatch, 3 not registered, 4 lint error, 5 destructive without snapshot,
   6 PostgreSQL error (lock or statement timeout prints a hint), 7 apply refused because a job
   table is busy or a rerun wave is open, 8 role refused, 9 ownership post-check failed (or the
@@ -518,7 +526,14 @@ ON_ERROR_STOP rolls the whole file back) that raises unless the session has `aa_
 (only the replay sets them, only for these files), `run_migration.lint` refuses any file with its marker, and DB
 Migrate's path rule cannot select it (`db/tests/test_replay_baseline.py`). The replay's master has BYPASSRLS: it
 stands in for what `rds_superuser` gives the RDS master (reading FORCE RLS tables unfiltered, which 239 / 244 check).
-Regenerate: `python3 db/gen_replay_baseline.py schema.json` (`--check` compares). `gen_schema_reference.py --drift drift.json` renders the *Schema drift* section and
+Baseline 007 (AA-1266) replays the rights the TripPlanner runtime role got by hand with the role (USAGE, DML on the
+tp-001 tables, default privileges FOR ROLE aa_cis_admin), right before tp-003, so tp-021 / tp-026 / tp-034 run.
+Regenerate: `python3 db/gen_replay_baseline.py schema.json` (`--check` compares; `--only <file>` renders one file).
+Two more owner rules in the decisions file act before the compare (AA-1266): `runtime_partitions` leaves out, on both
+sides, the partitions an owner function creates and drops by month (`crm.audit_event_pYYYYMM`, CRM 007) while their
+partitioned parent exists, and `masks` replaces an apply-time literal in one named definition on both sides
+(bk-076 writes now() into `booking.trip_cases` `trip_cases_channel_chk`); both are counted in the section, never
+findings. `gen_schema_reference.py --drift drift.json` renders the *Schema drift* section and
 a `drift-fingerprint` marker (in the `publish` job, which holds the App token and no AWS credential); a changed drift
 fingerprint opens the root PR like a structural change. Findings a replay gap explains (`explained_by`) are left out of
 the fingerprint, so replay noise alone opens no PR (they stay in the section). The drift job and its steps are

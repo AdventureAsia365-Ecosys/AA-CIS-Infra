@@ -15,7 +15,9 @@ gives, because a later file needs or checks its effect: sprint S7's row level se
 header; 239 checks it), raw_sources.file_hash (123's header; 123 indexes it), and the two archived one-off scripts
 of the AA-Ecosys root repo docs/archive/2026/ (G3 DROP of acp_shared.unknown_ledger, 16/09/2026; AA-603 DROP of the
 N7/N8 tables, 21/09/2026; 244 checks the RLS tables that are left). CIS migration 281 codifies the same end state
-for a database built from the files alone (D2).
+for a database built from the files alone (D2). A fifth (AA-1266) replays the rights the TripPlanner runtime role
+got by hand when it was created (USAGE, DML on the tp-001 tables, default privileges FOR ROLE aa_cis_admin), which
+tp-003 / tp-004 / tp-011 rely on and tp-013 restates for tp_owner; tp-021 checks their effect on tripplanner.outbox.
 
 What it is NOT. Never a migration: it is not under db/migrations/, DB Migrate cannot select it (its path regex),
 run_migration.lint refuses any file carrying BASELINE_MARKER, and every file begins with a guard that raises unless
@@ -38,6 +40,9 @@ How the shape is chosen (per object, in SPEC; the reason is written into the fil
 Usage (regenerate after a SPEC change or to refresh from a newer live dump; the output is deterministic):
   python3 db/gen_replay_baseline.py schema.json                # writes db/replay_baseline/
   python3 db/gen_replay_baseline.py schema.json --check        # exit 1 when a committed file differs
+  python3 db/gen_replay_baseline.py schema.json --only replay_baseline/007_x.sql   # one file (keeps the others' dump
+                                                                                  # date; a file with only `sql`
+                                                                                  # objects reads no live shape)
 Standard library only.
 """
 from __future__ import annotations
@@ -82,6 +87,13 @@ LEAD_LOST = ("Lost lineage: these objects were created on Dev by the AA-ACP-App 
 LEAD_HAND = ("Hand DDL on Dev that no migration holds; the script that ran it is kept in the AA-Ecosys root repo "
              "(docs/archive/2026/), and the replay needs its effect at the date it ran (a later file's guard checks "
              "that state). CIS migration 281 codifies the same end state for a database built from the files alone.")
+
+LEAD_TP_ROLE = ("Hand DDL on Dev that no migration holds: the TripPlanner runtime role `tripplanner` was created by "
+                "hand in September 2026 (the replay bootstraps it from the live dump: no file creates it), and its "
+                "rights with it: USAGE on schema tripplanner, DML on the tp-001 tables and default privileges FOR "
+                "ROLE aa_cis_admin IN SCHEMA tripplanner. No tp- file codifies them; from tp-013 on the default "
+                "privileges are FOR ROLE tp_owner. Without them the replay stops at tp-021 (role tripplanner cannot "
+                "UPDATE tripplanner.outbox.redacted_at), and tp-026 and tp-034 fail behind it.")
 
 SPEC = [
     {
@@ -226,6 +238,31 @@ SPEC = [
                     "244, 2026-10, checks the ENABLE-only RLS tables and these are not among them)."},
         ],
     },
+    {
+        "file": "replay_baseline/007_tripplanner_runtime_grants.sql",
+        "before": "tp-003",
+        "lead": LEAD_TP_ROLE,
+        "title": "the TripPlanner runtime role's rights, granted by hand with the role (September 2026)",
+        "objects": [
+            {"sql": ["GRANT USAGE ON SCHEMA tripplanner TO tripplanner;",
+                     "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA tripplanner TO tripplanner;",
+                     "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA tripplanner TO tripplanner;"],
+             "why": "The Lambdas read and write the tp-001 tables (customers, sessions, trip_drafts, trip_events and "
+                    "its BIGSERIAL sequence) and no tp- file grants them: tp-011 says 'role tripplanner already has "
+                    "table DML on sessions'; the live dump shows SELECT, INSERT, UPDATE, DELETE on each and USAGE "
+                    "on the schema. Granted on every table and sequence tp-001 left in the schema, the shape the "
+                    "default privileges below give every later one."},
+            {"sql": ["ALTER DEFAULT PRIVILEGES FOR ROLE aa_cis_admin IN SCHEMA tripplanner\n"
+                     "    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO tripplanner;",
+                     "ALTER DEFAULT PRIVILEGES FOR ROLE aa_cis_admin IN SCHEMA tripplanner\n"
+                     "    GRANT USAGE, SELECT ON SEQUENCES TO tripplanner;"],
+             "why": "tp-003 and tp-004: 'Created by aa_cis_admin: the default privileges on schema tripplanner "
+                    "already grant the tripplanner Lambda role SELECT/INSERT/UPDATE/DELETE on new tables (no GRANT "
+                    "needed)'. tp-013 restates exactly these two rows FOR ROLE tp_owner ('the rows that exist FOR "
+                    "ROLE aa_cis_admin, restated') and revokes them. They are why the live role holds UPDATE on "
+                    "tripplanner.outbox (tp-008 grants only SELECT, INSERT), which tp-021 and tp-026 check."},
+        ],
+    },
 ]
 
 
@@ -366,10 +403,17 @@ def main(argv: list | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("live", help="live dump JSON (db/schema_dump.py, the DB Schema Dump artifact)")
     p.add_argument("--check", action="store_true", help="compare with the committed files instead of writing")
+    p.add_argument("--only", action="append", default=[], help="render only this SPEC file (repeatable)")
     args = p.parse_args(argv)
     live = json.loads(Path(args.live).read_text(encoding="utf-8"))
+    unknown = sorted(set(args.only) - {e["file"] for e in SPEC})
+    if unknown:
+        print(f"--only {unknown}: not a SPEC file", file=sys.stderr)
+        return 2
     bad = 0
     for entry in SPEC:
+        if args.only and entry["file"] not in args.only:
+            continue
         text = render(entry, live)
         path = DB_DIR / entry["file"]
         if args.check:

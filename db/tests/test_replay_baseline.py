@@ -146,6 +146,47 @@ class ReplayReadsItOnlyThere(unittest.TestCase):
         self.assertEqual(rels.index("baseline/replay_baseline/002_y.sql") + 1, rels.index("cis/011_b.sql"))
 
 
+class TripPlannerRuntimeGrants(unittest.TestCase):
+    """AA-1266: the TripPlanner runtime role's hand grants run right before tp-003, after tp-003 has moved."""
+
+    FILE = "replay_baseline/007_tripplanner_runtime_grants.sql"
+
+    def test_placed_right_before_tp_003_after_its_replay_order_move(self):
+        data = json.loads((DB / "schema_drift_decisions.json").read_text(encoding="utf-8"))
+        live = [mig("149", "2026-09-20"), mig("tp-001", "2026-10-11 06:13", "backfill: tp-001"),
+                mig("tp-002", "2026-10-11 06:13", "backfill: tp-002"),
+                mig("tp-003", "2026-10-11 06:13", "backfill: tp-003"), mig("179", "2026-09-29 06:00"),
+                mig("tp-007", "2026-10-11 06:13")]
+        order = rp.plan_order(live, {"cis": ["149_a.sql", "179_b.sql"],
+                                     "tripplanner": ["001_a.sql", "002_b.sql", "003_c.sql", "007_d.sql"]})
+        moves = [fx for fx in data["replay_order"] if set(fx.get("keys", [])) & {"tp-001", "tp-002", "tp-003"}]
+        self.assertEqual(rp.apply_order_fixes(order, moves), [])
+        entry = [b for b in data["baseline"] if b["file"] == self.FILE]
+        self.assertEqual(rp.add_baseline(order, entry, {}), [])
+        rels = [it.rel for it in order["items"]]
+        at = rels.index(f"baseline/{self.FILE}")
+        self.assertEqual(rels[at + 1], "tripplanner/003_c.sql")
+        self.assertLess(rels.index("tripplanner/001_a.sql"), at)          # the tp-001 tables exist by then
+        self.assertLess(at, rels.index("cis/179_b.sql"))
+
+    def test_grants_the_role_and_the_master_default_privileges_only(self):
+        text = (DB / self.FILE).read_text(encoding="utf-8")
+        body = [st.code for st in rm.split_statements(text)][2:-1]
+        self.assertEqual(len(body), 5)
+        # split_statements upper-cases its `code` view
+        self.assertTrue(all(st.startswith(("GRANT ", "ALTER DEFAULT PRIVILEGES FOR ROLE AA_CIS_ADMIN IN SCHEMA "
+                                           "TRIPPLANNER ")) for st in body), body)
+        self.assertTrue(all(st.endswith("TO TRIPPLANNER") for st in body), body)
+        self.assertNotRegex(text, r"(?i)\b(create|drop|alter) (table|role|schema)\b")
+
+    def test_only_renders_the_named_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dump_path = Path(tmp, "live.json")
+            dump_path.write_text(json.dumps({"generated_at": "2026-12-05T12:40:03+00:00"}), encoding="utf-8")
+            self.assertEqual(gb.main([str(dump_path), "--check", "--only", self.FILE]), 0)
+            self.assertEqual(gb.main([str(dump_path), "--check", "--only", "replay_baseline/999_none.sql"]), 2)
+
+
 class LegacyOrderFixes(unittest.TestCase):
     LIVE = [mig("030", "2026-05-20"), mig("031", "2026-05-20 01:00"), mig("032", "2026-05-21")]
     SOURCES = {"cis": ["019_social.sql", "021_hitl.sql", "030_audit.sql", "031_s3.sql", "032_harness.sql"]}
