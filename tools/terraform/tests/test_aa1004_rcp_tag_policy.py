@@ -3,8 +3,9 @@
 What they hold:
   - organization.tf enables SERVICE_CONTROL_POLICY, RESOURCE_CONTROL_POLICY and TAG_POLICY, and declares the
     trusted access that enabling TAG_POLICY turns on (tagpolicies.tag.amazonaws.com).
-  - rcp.tf: the TLS RCP is attached to the OUs Transitional and NonProd only (never the root), lists only the five
-    services RCPs launched with, and its template is a single Deny on aws:SecureTransport = false.
+  - rcp.tf: the TLS RCP is attached to the OUs Transitional and NonProd only (never the root), lists the nine
+    services of AA-1278 (the five RCPs launched with + ecr, logs, sns, cognito-idp), and its template is a single Deny
+    on aws:SecureTransport = false. The org-identity RCP of AA-1278 has its own test (test_aa1278_rcp_identity.py).
   - tag_policy.tf: report only (no enforced_for anywhere), generated from tools/terraform/tag_policy.json (every
     mandatory key is in it), attached to the organization root.
   - no account ID, organization ID or e-mail address in the new files.
@@ -71,6 +72,9 @@ def test_rcp_attached_to_transitional_and_nonprod_only():
     ou_map = _locals_map(rcp, "rcp_ou_policies")
     ous = set(re.findall(r"^\s*([a-z]+)\s*=", ou_map, re.M)) - {"rcp_ou_policies"}
     assert ous == {"transitional", "nonprod"}
+    for ou in ("transitional", "nonprod"):
+        m = re.search(rf"^\s*{ou}\s*=\s*\[([^\]]*)\]", ou_map, re.M)
+        assert m and '"aa-rcp-enforce-tls"' in m.group(1), ou
     assert "root_id" not in rcp, "no RCP is attached to the organization root"
     assert 'type        = "RESOURCE_CONTROL_POLICY"' in rcp
 
@@ -79,13 +83,17 @@ def test_rcp_services_and_template():
     rcp = _strip_comments(_read(MGMT, "rcp.tf"))
     services = re.search(r"actions\s*=\s*jsonencode\(\[([^\]]*)\]\)", rcp)
     assert services, "action list not found"
-    assert set(re.findall(r'"([a-z0-9-]+):\*"', services.group(1))) == {"s3", "sts", "kms", "secretsmanager", "sqs"}
+    assert set(re.findall(r'"([a-z0-9-]+):\*"', services.group(1))) == {
+        "s3", "sts", "kms", "secretsmanager", "sqs", "ecr", "logs", "sns", "cognito-idp",
+    }
 
     doc = json.loads(_read(MGMT, "policies", "rcp-enforce-tls.json.tftpl").replace("${actions}", '["s3:*"]'))
     assert len(doc["Statement"]) == 1
     st = doc["Statement"][0]
     assert st["Effect"] == "Deny" and st["Principal"] == "*" and st["Resource"] == "*"
-    assert st["Condition"] == {"BoolIfExists": {"aws:SecureTransport": "false"}}
+    # AA-1278: "Bool", not "BoolIfExists": the same plain-HTTP requests match, and a request without the key (a
+    # service-internal path of the newer services) is not denied.
+    assert st["Condition"] == {"Bool": {"aws:SecureTransport": "false"}}
 
 
 def test_tag_policy_report_only_from_the_standard_at_root():

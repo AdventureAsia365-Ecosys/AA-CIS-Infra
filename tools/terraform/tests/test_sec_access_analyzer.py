@@ -102,10 +102,24 @@ class ArchiveRuleTest(unittest.TestCase):
     def test_other_rules_are_narrow(self):
         sso = ARCHIVE.split('resource "aws_accessanalyzer_archive_rule" "identity_center_admin"', 1)[1]
         sso = sso.split("\nresource ", 1)[0]
-        self.assertIn("AWSReservedSSO_AdministratorAccess_", sso)
-        bronze = ARCHIVE.split('resource "aws_accessanalyzer_archive_rule" "bronze_bedrock_batch"', 1)[1]
-        for needle in ('"principal.AWS"', "module.s3.bronze_bucket_arn", '"isPublic"', 'eq       = ["false"]'):
-            self.assertIn(needle, bronze)
+        # AA-1278: the AA organization's permission sets, by exact name, under the Identity Center role path, and only
+        # their SAML trust (principal.Federated).
+        for needle in ("local.sec_aa_identity_center_permission_sets",
+                       "role/aws-reserved/sso.amazonaws.com/us-west-1/AWSReservedSSO_${ps}_",
+                       '"principal.Federated"', ":saml-provider/AWSSSO_"):
+            self.assertIn(needle, sso)
+        sets = re.search(r"sec_aa_identity_center_permission_sets\s*=\s*\[([^\]]*)\]", ARCHIVE)
+        self.assertIsNotNone(sets)
+        self.assertEqual(re.findall(r'"([^"]+)"', sets.group(1)), ["AA-Admin", "AA-Developer"])
+        self.assertNotIn("*", sets.group(1))
+
+    def test_no_rule_for_the_removed_bronze_batch_statement(self):
+        # AA-1278: the bronze statement for the Bedrock batch role outside the organization is gone (modules/s3), so
+        # its archive rule is gone too; a statement that comes back raises an ACTIVE finding again.
+        self.assertNotIn('"bronze_bedrock_batch"', ARCHIVE)
+        bronze = (ROOT / "modules" / "s3" / "main.tf").read_text(encoding="utf-8")
+        self.assertNotIn("bedrock-batch-inference-role", bronze)
+        self.assertNotIn("AllowBedrockBatch", bronze)
 
 
 class IamChangeRuleTest(unittest.TestCase):
