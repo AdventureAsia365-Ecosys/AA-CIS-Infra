@@ -92,6 +92,7 @@
       "Sid": "DenyEventsInExtraRegionsExceptRuleAndTarget",
       "Effect": "Deny",
       "NotAction": [
+        "bedrock:*",
         "events:DeleteRule",
         "events:DescribeRule",
         "events:DisableRule",
