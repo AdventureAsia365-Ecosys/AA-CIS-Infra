@@ -506,8 +506,12 @@ Apply: row 3c of §4. Checks after it (read only; one line each; IDs are placeho
    Plan, an app deploy); an Identity Center sign-in into the nonprod account (`aws sts get-caller-identity --profile aa365-sso`);
    a presigned download (§7a check 3, the `https://` half); a staff Cognito sign-in.
 3. Over the next 24 h, CloudTrail of the nonprod account shows no denial that names a resource control policy:
-   `aws cloudtrail lookup-events --lookup-attributes AttributeKey=ReadOnly,AttributeValue=false --start-time <apply time> --max-results 50 --profile aa365-sso --region us-west-1 --query "Events[?contains(CloudTrailEvent, 'resource control policy')].[EventTime,EventName,EventSource]" --output table`
-   (and the same with `AttributeValue=true`; lookup-events covers management events; S3 object reads and writes are data events, so check 4 covers them).
+   `aws cloudtrail lookup-events --start-time <apply time> --profile aa365-sso --region us-west-1 --query "Events[?contains(CloudTrailEvent, 'resource control policy')].[EventTime,EventName,EventSource]" --output table`
+   and the same command with `--region us-east-1` (calls to the global STS endpoint, such as an `sts:AssumeRole`
+   the policy denies, are logged there). Pass no `--max-results`: it is the API page size, and setting it by hand
+   turns off the CLI's automatic paging, so the filter would see only the newest page and miss an older denial.
+   The filter matches the denial text itself, so no `ReadOnly` split is needed. lookup-events covers management
+   events; S3 object reads and writes are data events, so check 4 covers them.
 4. Deliveries keep arriving: the newest object under `alb-access-logs/` of the diagnostics ALB-log bucket, and the
    newest object of the account's CloudTrail bucket, are younger than the apply (`aws s3api list-objects-v2 --bucket <bucket> --prefix <prefix> --query "sort_by(Contents,&LastModified)[-1].LastModified" --profile aa365-sso --region us-west-1`).
 

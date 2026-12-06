@@ -11,6 +11,7 @@ What they hold (the exemptions of the S300 inventory, so a later edit cannot qui
   - The org ID comes from the organization resource; no account ID, org ID or e-mail in the files.
   - The identity RCP is attached to NonProd only (never the root, never Transitional), and the minified policy stays
     under the 5,120-character limit.
+  - The README §7c CloudTrail watch pages through every event (no --max-results) and also runs in us-east-1.
 
 Offline: reads the .tf and template files; no Terraform, no AWS. Run from the repo root:
 python3 -m pytest -p no:cacheprovider -q tools/terraform/tests/test_aa1278_rcp_identity.py
@@ -177,3 +178,16 @@ def test_no_ids_or_emails():
         assert not ACCOUNT_ID.search(text), path
         assert not ORG_ID.search(text), path
         assert not EMAIL.search(text), path
+
+
+def test_runbook_cloudtrail_watch_pages_and_covers_global_sts():
+    """§7c check 3 must see every denial since the apply: no hand-set --max-results (it turns off CLI paging, so the
+    filter sees one page only) and a us-east-1 run too (global-endpoint STS calls are logged there)."""
+    readme = _read(os.path.join(MGMT, "README.md"))
+    section = readme[readme.index("## 7c."):readme.index("## 8.")]
+    lookups = [line for line in section.splitlines() if "aws cloudtrail lookup-events" in line]
+    assert lookups, "§7c lost its CloudTrail watch"
+    for line in lookups:
+        assert "--max-results" not in line, line
+        assert "resource control policy" in line, line
+    assert "--region us-east-1" in section
