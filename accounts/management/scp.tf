@@ -58,7 +58,11 @@ locals {
     # condition the Bedrock cross-Region inference SCP guidance uses).
     # One exception (S304): in var.events_extra_regions (us-east-2) only the EventBridge rule and target actions are
     # allowed, for the nonprod account's root sign-in forwarder (accounts/aa365 security_baseline.tf, S274: AWS records a
-    # root console sign-in in us-east-1, us-east-2 or us-west-2). Every other service and EventBridge feature stays denied.
+    # root console sign-in in us-east-1, us-east-2 or us-west-2). Every other service and EventBridge feature stays denied,
+    # except Bedrock (S306, AA-1280): that statement leaves bedrock:* to the Bedrock statement, because a "us."
+    # cross-Region inference request is authorized again in the destination region it is routed to (us-east-2 among
+    # them); denying it there refused every acc2 chat model through its us. profile from 05/12 (the CRM draft fallback).
+    # Bedrock without an inference profile stays denied in us-east-2 by the Bedrock statement.
     "aa-scp-region-allowlist" = {
       description = "Deny regions outside the allow-list; global services, Bedrock cross-Region inference and the us-east-2 EventBridge root sign-in forwarder exempt (AA-1004)."
       content = templatefile("${path.module}/policies/scp-region-allowlist.json.tftpl", {

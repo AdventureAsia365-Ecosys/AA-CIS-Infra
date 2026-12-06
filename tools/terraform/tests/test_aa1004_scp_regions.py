@@ -83,5 +83,36 @@ class ScpRegionFitTest(unittest.TestCase):
         self.assertEqual(self.events_extra, ["us-east-2"])
 
 
+    def test_only_the_bedrock_statement_decides_bedrock(self):
+        """S306 (AA-1280): a "us." cross-Region inference request is authorized again in the region it is routed to
+        (us-east-2 among them). Any statement other than the Bedrock one that denied bedrock:* in a region refused every
+        acc2 chat model through its us. profile from 05/12 (statement 3, events exception). Render the policy and
+        check that every other Deny leaves bedrock:* out."""
+        tpl = (MGMT / "policies" / "scp-region-allowlist.json.tftpl").read_text(encoding="utf-8")
+        events_regions = list(dict.fromkeys(self.allowed + self.events_extra))
+        rendered = (
+            tpl.replace("${allowed_regions}", json.dumps(self.allowed))
+            .replace("${events_regions}", json.dumps(events_regions))
+            .replace("${events_extra_regions}", json.dumps(self.events_extra))
+        )
+        policy = json.loads(rendered)
+        bedrock_sid = "DenyBedrockOutsideRegionsExceptInferenceProfiles"
+        sids = [st["Sid"] for st in policy["Statement"]]
+        self.assertIn(bedrock_sid, sids)
+        for st in policy["Statement"]:
+            if st["Effect"] != "Deny" or st["Sid"] == bedrock_sid:
+                continue
+            if "NotAction" in st:
+                self.assertIn("bedrock:*", st["NotAction"], f"{st['Sid']} denies Bedrock: leave it to {bedrock_sid}")
+            else:
+                actions = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
+                self.assertFalse(
+                    any(a == "*" or a.startswith("bedrock:") for a in actions),
+                    f"{st['Sid']} denies Bedrock: leave it to {bedrock_sid}",
+                )
+        bedrock = next(st for st in policy["Statement"] if st["Sid"] == bedrock_sid)
+        self.assertEqual(bedrock["Condition"]["Null"], {"bedrock:InferenceProfileArn": "true"})
+
+
 if __name__ == "__main__":
     unittest.main()
