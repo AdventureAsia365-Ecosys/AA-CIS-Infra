@@ -9,6 +9,10 @@ Input: the format-2 JSON of db/schema_dump.py (the latest successful DB Schema D
 owner's objects: the CIS CI replay builds the CIS migrations only, so it checks the CIS-side entries alone
 (AA-CIS-App tests/integration/test_rls_catalogue_guard.py).
 
+Rule g entries generated from db/owners.yaml (db/rls_grant_registry.py, AA-1266) are part of the allowlist but never
+stale here: owners.yaml declares them and the isolation probe checks the contract grants on Dev. A hand entry of the
+rules file that duplicates one of them is not reported either; remove it in the CIS file when convenient.
+
 On a pull request (--base, the rules file at the PR's base commit): an entry the PR ADDS is not checked. It names an
 object of a migration that reaches Dev only after the copy and Migration Apply, so the latest dump cannot hold it yet
 (review S284). Entries already on the base are checked as usual.
@@ -31,6 +35,7 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import rls_catalogue_rules as rls  # noqa: E402
+import rls_grant_registry  # noqa: E402
 
 CANONICAL = "AA-CIS-App tests/integration/rls_catalogue_rules.py"
 COPY = "db/rls_catalogue_rules.py"
@@ -40,7 +45,7 @@ def stale_entries(dump: dict, allowlist: Optional[dict] = None,
                   base: Optional[dict] = None) -> list[tuple[str, str]]:
     """(rule, key) of every allowlist entry that matches no finding of the dump. With `base` (the allowlist before the
     change), an entry that is not in `base` is left out: the change adds it, its object is not on Dev yet."""
-    stale = rls.check(dump, allowlist).stale
+    stale = rls_grant_registry.check(dump, base=allowlist).stale
     if base is None:
         return list(stale)
     return [(r, k) for r, k in stale if k in base.get(r, {})]
@@ -100,7 +105,8 @@ def main(argv: Optional[list[str]] = None, out=sys.stdout) -> int:
         if annotate:
             print(f"::error file={COPY}::{msg}", file=out)
     n = sum(len(v) for v in rls.ALLOWLIST.values())
-    print(f"{n} allowlist entry(ies), {len(stale)} stale", file=out)
+    print(f"{n} allowlist entry(ies), {len(stale)} stale (plus {len(rls_grant_registry.load())} rule g entry(ies) "
+          "from owners.yaml, not stale-checked)", file=out)
     return 1 if stale else 0
 
 
