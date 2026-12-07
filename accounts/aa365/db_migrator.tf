@@ -230,7 +230,17 @@ resource "aws_ecs_task_definition" "db_migrate" {
   execution_role_arn       = aws_iam_role.db_migrate_execution.arn
   task_role_arn            = aws_iam_role.db_migrate_task.arn
 
-  container_definitions = jsonencode([{
+  # AA-1173 (S307, ecs_readonly_rootfs.tf): with local.db_migrate_readonly_root the container runs on a read-only root
+  # filesystem and /tmp is a bind volume (task ephemeral storage). migrator-task.sh copies the whole revision, volumes
+  # included, and only swaps the image.
+  dynamic "volume" {
+    for_each = local.db_migrate_readonly_root ? toset(["tmp"]) : toset([])
+    content {
+      name = volume.value
+    }
+  }
+
+  container_definitions = jsonencode([merge({
     name      = local.db_migrate_container
     image     = "${module.ecs.ecr_repository_url}:latest" # placeholder; S12 swaps in the api's image per run
     essential = true
@@ -249,7 +259,7 @@ resource "aws_ecs_task_definition" "db_migrate" {
         "awslogs-stream-prefix" = local.db_migrate_container
       }
     }
-  }])
+  }, local.db_migrate_readonly_root_container...)])
 
   tags = merge(local.shared_tags, { Name = "${local.db_migrate_family}-task", Component = "db" })
 

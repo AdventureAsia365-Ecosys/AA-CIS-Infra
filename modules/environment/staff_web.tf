@@ -288,8 +288,10 @@ resource "aws_ecs_task_definition" "staff_web" {
   }
 
   # AA-1060: the Booking admin task carries the WordPress test site sidecar while test_wp_enabled is on (test_wp.tf).
+  # AA-1173 (S307, ecs_readonly_rootfs.tf): local.readonly_root_staff_web adds the read-only root and its tmpfs mounts to
+  # the admin container only (never to the sidecar).
   container_definitions = jsonencode(concat([
-    {
+    merge({
       name         = each.value.container
       image        = "${aws_ecr_repository.staff_web[each.key].repository_url}:bootstrap"
       essential    = true
@@ -313,7 +315,7 @@ resource "aws_ecs_task_definition" "staff_web" {
         startPeriod = 30
       }
       stopTimeout = 20
-    }
+    }, local.readonly_root_staff_web[each.key]...)
   ], each.key == local.test_wp_host_app ? local.test_wp_container_definitions : []))
 
   tags = merge(local.staff_web_tags, { App = each.value.app_tag })

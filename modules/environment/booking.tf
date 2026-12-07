@@ -358,7 +358,15 @@ resource "aws_ecs_task_definition" "booking" {
   execution_role_arn       = aws_iam_role.booking_ecs_execution.arn
   task_role_arn            = aws_iam_role.booking_ecs_task.arn
 
-  container_definitions = jsonencode([{
+  # AA-1173 (S307, ecs_readonly_rootfs.tf): the ECS Exec agent volumes while the read-only root switch is on.
+  dynamic "volume" {
+    for_each = local.readonly_root.booking_api ? toset(local.readonly_root_exec_volumes) : toset([])
+    content {
+      name = volume.value
+    }
+  }
+
+  container_definitions = jsonencode([merge({
     name         = local.bk_container
     image        = "${aws_ecr_repository.booking.repository_url}:bootstrap"
     essential    = true
@@ -421,7 +429,7 @@ resource "aws_ecs_task_definition" "booking" {
       startPeriod = 30
     }
     stopTimeout = 30
-  }])
+  }, local.readonly_root_booking_api...)])
 
   tags = local.bk_tags
 }

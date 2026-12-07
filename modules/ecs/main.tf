@@ -827,6 +827,30 @@ resource "aws_ecr_lifecycle_policy" "api" {
   })
 }
 
+# ── AA-1173 (S307): read-only root filesystem ──────────────────
+# accounts/aa365 ecs_readonly_rootfs.tf has the why and the rollout. The CIS image runs as root (no USER), so Fargate bind
+# volumes (task ephemeral storage, created root:root 0755) are writable for it. Runtime write paths of the image
+# (docs/implementation-notes/AA-1173.md, S307): /tmp only (tempfile: upload spools of python-multipart, the xlsx
+# uploads, delivery range snapshots, tenant backup exports; ECS exec scripts and tools/ecs/ecsx_runner.py). A failed
+# __pycache__ write under /app is ignored by Python. The SSM agent of ECS Exec writes /var/lib/amazon and
+# /var/log/amazon.
+locals {
+  readonly_root_volumes = ["tmp", "ecs-exec-var-lib-amazon", "ecs-exec-var-log-amazon"]
+
+  readonly_root_container = {
+    readonlyRootFilesystem = true
+    mountPoints = [
+      { sourceVolume = "tmp", containerPath = "/tmp", readOnly = false },
+      { sourceVolume = "ecs-exec-var-lib-amazon", containerPath = "/var/lib/amazon", readOnly = false },
+      { sourceVolume = "ecs-exec-var-log-amazon", containerPath = "/var/log/amazon", readOnly = false },
+    ]
+  }
+
+  # Merged into each container definition: empty while the switch is off (same JSON as before, no new revision).
+  api_readonly_root    = [for c in [local.readonly_root_container] : c if var.readonly_root_filesystem_api]
+  worker_readonly_root = [for c in [local.readonly_root_container] : c if var.readonly_root_filesystem_worker]
+}
+
 # ── Task Definition ───────────────────────────────────────────
 resource "aws_ecs_task_definition" "api" {
   family                   = "${local.name_prefix}-api"
@@ -837,7 +861,14 @@ resource "aws_ecs_task_definition" "api" {
   execution_role_arn       = aws_iam_role.ecs_execution.arn
   task_role_arn            = aws_iam_role.ecs_task.arn
 
-  container_definitions = jsonencode([{
+  dynamic "volume" {
+    for_each = var.readonly_root_filesystem_api ? toset(local.readonly_root_volumes) : toset([])
+    content {
+      name = volume.value
+    }
+  }
+
+  container_definitions = jsonencode([merge({
     name         = "api"
     image        = "${aws_ecr_repository.api.repository_url}:latest"
     essential    = true
@@ -908,7 +939,7 @@ resource "aws_ecs_task_definition" "api" {
     # min measured 24/09) — it only lets it be marked `interrupted` cleanly instead of SIGKILLed.
     # Clean shutdowns exit in ~0.1s, so this does not slow normal deploys.
     stopTimeout = 90
-  }])
+  }, local.api_readonly_root...)])
 
   tags = merge(var.tags, { Name = "${local.name_prefix}-api-task" })
 }
@@ -1028,7 +1059,14 @@ resource "aws_ecs_task_definition" "worker" {
   execution_role_arn       = aws_iam_role.ecs_execution.arn
   task_role_arn            = aws_iam_role.ecs_task.arn
 
-  container_definitions = jsonencode([{
+  dynamic "volume" {
+    for_each = var.readonly_root_filesystem_worker ? toset(local.readonly_root_volumes) : toset([])
+    content {
+      name = volume.value
+    }
+  }
+
+  container_definitions = jsonencode([merge({
     name      = "worker"
     image     = "${aws_ecr_repository.api.repository_url}:latest"
     essential = true
@@ -1085,7 +1123,7 @@ resource "aws_ecs_task_definition" "worker" {
     # The worker drains by releasing running jobs back to the queue on SIGTERM (shared.jobs.worker
     # shutdown). 120s = Fargate max, comfortably over the loop's grace_seconds (20s) + release.
     stopTimeout = 120
-  }])
+  }, local.worker_readonly_root...)])
 
   tags = merge(var.tags, { Name = "${local.name_prefix}-worker-task", Component = "worker" })
 }

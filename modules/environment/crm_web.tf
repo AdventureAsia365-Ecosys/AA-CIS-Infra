@@ -301,7 +301,15 @@ resource "aws_ecs_task_definition" "crm_web" {
     cpu_architecture        = "ARM64"
   }
 
-  container_definitions = jsonencode([{
+  # AA-1173 (S307, ecs_readonly_rootfs.tf): the ECS Exec agent volumes while the read-only root switch is on.
+  dynamic "volume" {
+    for_each = local.readonly_root.crm_web ? toset(local.readonly_root_exec_volumes) : toset([])
+    content {
+      name = volume.value
+    }
+  }
+
+  container_definitions = jsonencode([merge({
     name         = local.crm_web_container
     image        = "${aws_ecr_repository.crm_web.repository_url}:bootstrap"
     essential    = true
@@ -341,7 +349,7 @@ resource "aws_ecs_task_definition" "crm_web" {
       startPeriod = 20
     }
     stopTimeout = 20
-  }])
+  }, local.readonly_root_crm_web...)])
 
   tags = local.crm_web_tags
 }

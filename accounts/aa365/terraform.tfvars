@@ -153,6 +153,14 @@ org_access_adopt_existing_role = false
 test_wp_enabled          = false
 test_wp_service_attached = false
 
+# AA-1173 follow-up (S307, ecs_readonly_rootfs.tf): read-only root filesystem per ECS workload (Prowler
+# ecs_task_definitions_containers_readonly_access). Rollout one PR at a time: the Booking api is the canary (tmpfs /tmp
+# + ECS Exec volumes); the other workloads follow once its deploy, health, ECS exec and logs are checked. A key set
+# back to false (and an apply) is the rollback; the next deploy of that app copies the writable revision.
+ecs_readonly_root_filesystem = {
+  booking_api = true
+}
+
 # AA-1092 (S278 audit M24, pre-PII): the shared REGIONAL web ACL (modules/waf) on the CIS and Booking REST API stages,
 # where WAF sees the real client IP: per-IP RateLimit1000 for api-cis / api-booking (NAT egress scoped out), the API
 # hosts scoped out of GeoBlock. No new ACL and no new rule (no fixed fee): about 0.60 USD per million requests
