@@ -154,9 +154,11 @@ test_wp_enabled          = false
 test_wp_service_attached = false
 
 # AA-1173 follow-up (S307, ecs_readonly_rootfs.tf): read-only root filesystem per ECS workload (Prowler
-# ecs_task_definitions_containers_readonly_access). Rollout one PR at a time: the Booking api is the canary (tmpfs /tmp
-# + ECS Exec volumes); the other workloads follow once its deploy, health, ECS exec and logs are checked. A key set
-# back to false (and an apply) is the rollback; the next deploy of that app copies the writable revision.
+# ecs_task_definitions_containers_readonly_access). Stage 1 was the Booking api canary (tmpfs /tmp + ECS Exec volumes,
+# checked live: deploy, health, ECS exec, logs). Stage 2 (S308) turns on the others one app per PR, in this order:
+# CIS api + worker, CRM api + web, CIS admin, Booking admin, TripPlanner web, DB Migrate (last: its next run uses the
+# new revision at once). Each other switch reaches its task at the next deploy of its app. A key set back to false
+# (and an apply) is the rollback; the next deploy of that app copies the writable revision.
 ecs_readonly_root_filesystem = {
   booking_api = true
 }
