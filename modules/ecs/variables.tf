@@ -422,3 +422,15 @@ variable "bedrock_invoke_providers" {
     error_message = "bedrock_invoke_providers are lower-case provider prefixes of Bedrock model ids (e.g. cohere), at least one."
   }
 }
+
+variable "readonly_root_filesystem_api" {
+  description = "AA-1173 (S307): true runs the api container with a read-only root filesystem, a bind volume at /tmp and the two ECS Exec agent volumes (accounts/aa365 ecs_readonly_rootfs.tf, key cis_api). False renders the task definition exactly as before."
+  type        = bool
+  default     = false
+}
+
+variable "readonly_root_filesystem_worker" {
+  description = "AA-1173 (S307): the same for the worker container (key cis_worker)."
+  type        = bool
+  default     = false
+}

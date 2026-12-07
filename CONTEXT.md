@@ -436,6 +436,16 @@ accounts/
                                    reads evidence/ (ecs_read_compliance_evidence). Layout and writer:
                                    tools/compliance/seal.py; reader: AA-CIS-App api/services/compliance_store.py.
                                    < $0.05/month)
+    ecs_readonly_rootfs.tf        (AA-1173 follow-up, S307: var.ecs_readonly_root_filesystem, one switch per ECS workload
+                                   (cis_api, cis_worker, booking_api, cis_admin, booking_admin, crm_api, crm_web,
+                                   tripplanner_web, db_migrate; a missing key = false = the task definition renders as
+                                   before). On: the main container runs with readonlyRootFilesystem and writable scratch
+                                   mounts per image: bind volumes at /tmp for the root-run CIS image and DB Migrate,
+                                   tmpfs (Fargate, default mode 1777) at /tmp and /app/.next/cache for the uid 10001
+                                   images, bind volumes at /var/lib/amazon + /var/log/amazon for the ECS Exec agent.
+                                   modules/ecs reads cis_api / cis_worker, modules/environment ecs_readonly_rootfs.tf
+                                   the app keys, db_migrator.tf db_migrate. Reaches a task at the next deploy of that
+                                   app (services ignore task_definition); rollback = the key back to false. 0 USD)
     docs_reader.tf                (AA-898: GitHub OIDC role aa-cis-<env>-docs-sync, trusted only by the root repo
                                    AA-Ecosys on refs/heads/master (immutable subject), ListBucket on docs-reader/ +
                                    Put/Delete on docs-reader/* + Get on docs-reader/manifest.json only (AA-1132: the
@@ -607,6 +617,10 @@ accounts/
                                    FARGATE_SPOT), two target-group alarms; security group sg-crm-web (ALB -> 3000, not
                                    admitted by RDS); the API deploy role also deploys it (crm_app.tf). The
                                    EXTERNAL cis-portal client is gone (AA-1134); the e2e mailbox rule takes the CRM e2e users of tools/identity/crm_e2e_users.json)
+    ecs_readonly_rootfs.tf        (AA-1173 follow-up, S307: the module side of the root switch map
+                                   var.ecs_readonly_root_filesystem: the merge fragments for the Booking api, CRM api /
+                                   web, the two staff frontends and the TripPlanner web; the WordPress test sidecar is
+                                   never switched. Write-path inventory per image: docs/implementation-notes/AA-1173.md)
     staff_web.tf                  (AA-911, root ADR 0019 d23 + S271 amendment: the two staff frontends on
                                    ECS, ONE SERVICE PER APP. Per app key cis / booking: ECR, family and service aa-cis-<env>-admin /
                                    aa-booking-<env>-admin (IMMUTABLE ECR, git-SHA tags; Fargate ARM64 256/512, one container cis-admin :3000 /

@@ -229,7 +229,8 @@ resource "aws_ecs_task_definition" "tripplanner_web" {
     cpu_architecture        = "ARM64"
   }
 
-  container_definitions = jsonencode([{
+  # AA-1173 (S307, ecs_readonly_rootfs.tf): local.readonly_root_tp_web adds the read-only root and its tmpfs mounts.
+  container_definitions = jsonencode([merge({
     name         = local.tp_web_container
     image        = "${aws_ecr_repository.tripplanner_web.repository_url}:bootstrap"
     essential    = true
@@ -253,7 +254,7 @@ resource "aws_ecs_task_definition" "tripplanner_web" {
       startPeriod = 30
     }
     stopTimeout = 20
-  }])
+  }, local.readonly_root_tp_web...)])
 
   tags = local.tp_web_tags
 }

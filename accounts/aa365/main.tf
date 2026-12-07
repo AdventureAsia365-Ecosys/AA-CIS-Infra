@@ -178,6 +178,10 @@ module "ecs" {
   sg_api_id    = aws_security_group.cis_api.id
   sg_worker_id = aws_security_group.cis_worker.id
 
+  # AA-1173 (S307): read-only root filesystem switches (ecs_readonly_rootfs.tf).
+  readonly_root_filesystem_api    = lookup(var.ecs_readonly_root_filesystem, "cis_api", false)
+  readonly_root_filesystem_worker = lookup(var.ecs_readonly_root_filesystem, "cis_worker", false)
+
   target_group_arn = module.alb.target_group_arn
 
   # AA-874 S5: the TLS + AUTH replication group (modules/elasticache), the only CIS cache since S6 removed the
