@@ -166,6 +166,7 @@ ecs_readonly_root_filesystem = {
   cis_worker  = true
   crm_api     = true
   crm_web     = true
+  cis_admin   = true
 }
 
 # AA-1092 (S278 audit M24, pre-PII): the shared REGIONAL web ACL (modules/waf) on the CIS and Booking REST API stages,
