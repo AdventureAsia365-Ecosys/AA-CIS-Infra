@@ -161,6 +161,8 @@ test_wp_service_attached = false
 # (and an apply) is the rollback; the next deploy of that app copies the writable revision.
 ecs_readonly_root_filesystem = {
   booking_api = true
+  cis_api     = true
+  cis_worker  = true
 }
 
 # AA-1092 (S278 audit M24, pre-PII): the shared REGIONAL web ACL (modules/waf) on the CIS and Booking REST API stages,
