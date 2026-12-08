@@ -631,19 +631,14 @@ def test_record_always_points_at_the_distribution_after_the_vercel_retirement():
 
 
 def test_no_cognito_client_url_on_a_vercel_host():
-    # Every app client's callback / sign-out URLs (identity_client_urls default); the tripplanner client keeps the
-    # public host and local dev only.
+    # Every app client's callback / sign-out URLs (identity_client_urls default). AA-1275 removed the EXTERNAL
+    # tripplanner client and its URLs (the traveller sign-in is retired): no URL on the TripPlanner host is left.
     block = _block_after(IDENTITY_VARS, IDENTITY_VARS.index('variable "identity_client_urls"'))
     urls = re.findall(r'"(https?://[^"]+)"', _code(block))
     assert urls, "no client URL parsed"
     assert not [u for u in urls if "vercel.app" in u], "a Cognito client still allows a vercel.app URL"
-    tp = _code(_block_after(IDENTITY_VARS, IDENTITY_VARS.index('"tripplanner" = {')))
-    assert re.findall(r'"(https?://[^"]+)"', tp) == [
-        "https://tripplanner.lumiguides.it.com/auth/callback",
-        "http://localhost:3003/auth/callback",
-        "https://tripplanner.lumiguides.it.com/",
-        "http://localhost:3003/",
-    ]
+    assert '"tripplanner" = {' not in _code(block)
+    assert not [u for u in urls if "tripplanner." in u or "localhost:3003" in u]
 
 
 def test_switch_window_closed_ttl_300():

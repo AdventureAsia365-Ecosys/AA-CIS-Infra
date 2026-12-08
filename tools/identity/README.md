@@ -45,6 +45,22 @@ fails `tools/identity/tests/test_e2e_identity_fence.py`. The order of the pilot 
 then this tool) is in the root runbook `docs/ops/runbooks/pilot-agency-onboarding.md`, section "Pilot day". Undo, only
 if the pilot is called off: `aws cognito-idp admin-enable-user` per user, by hand.
 
+## EXTERNAL pool review: `external_pool_review.py` (AA-1275)
+
+Read only (Describe / List calls only; `tools/identity/tests/test_external_pool_review.py` pins the call list). The
+DRY RUN before the AA-1275 apply that closes self sign-up on the EXTERNAL pool, and the read-back after it. Prints the
+pool's `allow_admin_create_user_only`, MFA, deletion protection, pre sign-up trigger and estimated user count, the app
+client names and identity providers, then the users as counts only: by status, enabled, creation path (read from the
+status), e-mail class (`e2e_mailbox`, `staff_domain`, `platform_domain`, `public_webmail`, `other`) and creation month.
+No address, username or `sub` is printed. Verdict: `closed` (admin-create only and no client left), `admin_only` (the
+flag is on, a client is left), `open`.
+
+| Command | What it does |
+|---|---|
+| `$PY tools/identity/external_pool_review.py` | The review as text. Exit 0. |
+| `$PY tools/identity/external_pool_review.py --json` | The same as one JSON document on stdout. |
+| `$PY tools/identity/external_pool_review.py --expect-closed` | After the apply: exit 1 unless the verdict is `closed`. |
+
 ## IAM users without MFA: `iam_user_mfa_check.py` (AA-1111, S295 audit SA-85)
 
 Read only. Lists the IAM users of one account with `console_login`, `mfa_devices`, `active_access_keys` and a

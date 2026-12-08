@@ -90,7 +90,7 @@ variable "identity_ses_enabled" {
 }
 
 variable "identity_external_native_signup_enabled" {
-  description = "Let the EXTERNAL pre sign-up trigger accept native (email code) self sign-up on the traveller clients. Needs identity_ses_enabled AND identity_waf_enabled (both enforced by preconditions on the EXTERNAL pool). Off by default (AA-854): Phase 0/1 is staff only, and public self sign-up should sit behind the WAF rate rules (identity_waf_enabled, S241 D-19 quote first) so a script cannot burn the SES reputation that staff email codes share."
+  description = "Let the EXTERNAL pre sign-up trigger accept native (email code) self sign-up on the traveller clients, with the TripPlanner BFF's sign-up proof key (tripplanner/<env>/cognito-signup-proof-key). Needs identity_ses_enabled AND identity_waf_enabled (both enforced by preconditions on the EXTERNAL pool). Off by default (AA-854). AA-1275: the EXTERNAL pool is admin-create only (allow_admin_create_user_only = true, identity.tf) and has no traveller client, so this flag no longer opens any sign-up; it only keeps the proof key and the trigger env. Dev still sets true until the clean-up that turns it off: that apply deletes the proof key, which changes two bootstrap policies (the plan role's read list and the apply boundary, cicd_split.tf local.tf_plan_secret_arns), so it is a local admin apply, followed by a TripPlanner Deploy Web Dev (the web task stops mapping TP_COGNITO_SIGNUP_PROOF_KEY)."
   type        = bool
   default     = false
 }
@@ -157,7 +157,7 @@ variable "identity_facebook_api_version" {
 
 # ── App client URLs ──────────────────────────────────────────────────────────
 variable "identity_client_urls" {
-  description = "Callback and sign-out URLs per app client key (cis-admin, booking-staff, breakglass, crm-staff, academy-web, booking-customer, tripplanner). Hosts follow the S237 hostname decision (AA-818); they need not resolve yet. Paths are placeholders until each app implements its callback route. cis-admin and booking-staff point at the staff hosts aa-cis. and booking., served by ECS since AA-911 (the aa-booking-admin.vercel.app URLs and the Preview-only clients cis-admin-preview / booking-staff-preview of S246 went with the Vercel retirement, S272); breakglass stays production-only; the EXTERNAL cis-portal client and its URLs were removed in AA-1134 (the CRM web signs in on the PARTNER pool since AA-979 P2b); crm-staff (AA-939) points at the AA-Partner staff console on the agency host portal.lumiguides.it.com (AA-1019); academy-web (AA-1105) points at the AA Academy host academy.lumiguides.it.com (/academy/auth/callback, /academy/signed-out); booking-customer stays on localhost until its frontend host is chosen; tripplanner points at the public host tripplanner.lumiguides.it.com only (the aa-tripplanner.vercel.app URLs went with the TripPlanner Vercel retirement, AA-1038, S272)."
+  description = "Callback and sign-out URLs per app client key (cis-admin, booking-staff, breakglass, crm-staff, academy-web). Hosts follow the S237 hostname decision (AA-818); they need not resolve yet. Paths are placeholders until each app implements its callback route. cis-admin and booking-staff point at the staff hosts aa-cis. and booking., served by ECS since AA-911 (the aa-booking-admin.vercel.app URLs and the Preview-only clients cis-admin-preview / booking-staff-preview of S246 went with the Vercel retirement, S272); breakglass stays production-only; the EXTERNAL cis-portal client and its URLs were removed in AA-1134 (the CRM web signs in on the PARTNER pool since AA-979 P2b); crm-staff (AA-939) points at the AA-Partner staff console on the agency host portal.lumiguides.it.com (AA-1019); academy-web (AA-1105) points at the AA Academy host academy.lumiguides.it.com (/academy/auth/callback, /academy/signed-out); the EXTERNAL booking-customer and tripplanner clients and their URLs were removed in AA-1275 (the B2C customer app and the traveller sign-in are retired, AA-1046 / AA-1115; EXTERNAL has no client)."
   type = map(object({
     callback_urls = list(string)
     logout_urls   = list(string)
@@ -189,19 +189,6 @@ variable "identity_client_urls" {
       # cookie is scoped to /academy/auth, so the callback must be on academy.; local dev port 3005 (the CRM web).
       callback_urls = ["https://academy.lumiguides.it.com/academy/auth/callback", "http://localhost:3005/academy/auth/callback"]
       logout_urls   = ["https://academy.lumiguides.it.com/academy/signed-out", "http://localhost:3005/academy/signed-out"]
-    }
-    "booking-customer" = {
-      callback_urls = ["http://localhost:3002/auth/callback"]
-      logout_urls   = ["http://localhost:3002/"]
-    }
-    "tripplanner" = {
-      # AA-908 (S250): the public host tripplanner.lumiguides.it.com (CloudFront -> the ECS service
-      # aa-tripplanner-<env>-web since AA-1038); localhost:3003 for local dev. The guest cookie (__Host-tp_guest) is
-      # host-only, so the callback must land on the host where sign-in started. The aa-tripplanner.vercel.app URLs went
-      # with the Vercel retirement (AA-1038, S272): this client is public (PKCE, no secret), so a callback on a
-      # vercel.app name nobody holds any more would hand authorization codes to whoever claims it.
-      callback_urls = ["https://tripplanner.lumiguides.it.com/auth/callback", "http://localhost:3003/auth/callback"]
-      logout_urls   = ["https://tripplanner.lumiguides.it.com/", "http://localhost:3003/"]
     }
   }
 }

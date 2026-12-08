@@ -13,9 +13,11 @@
 # WHAT THIS FILE ADDS:
 #   - 2 user pools on the Essentials plan, deletion protection ACTIVE (decision 1):
 #       aa-workforce-<env>  staff + break-glass; admin-create only; MFA OPTIONAL (TOTP, break-glass only)
-#       aa-external-<env>   tenant users + travellers; self sign-up gated per client by the trigger; MFA OFF
-#   - app clients (decision 2): workforce cis-admin / booking-staff / breakglass (confidential), external
-#     booking-customer / tripplanner (public, PKCE). The external cis-portal client (confidential) was removed in
+#       aa-external-<env>   tenant users + travellers; admin-create only since AA-1275 (no self sign-up); MFA OFF
+#   - app clients (decision 2): workforce cis-admin / booking-staff / breakglass (confidential). EXTERNAL has no
+#     client since AA-1275: booking-customer (the B2C half of AA-Booking, retired by AA-1046) and tripplanner (the
+#     traveller sign-in, retired by AA-1115; root ADR 0019 d11: travellers are guests) were removed with the pool's
+#     self sign-up. The external cis-portal client (confidential) was removed in
 #     AA-1134: its last user, the CRM web before AA-939, signs in on the partner pool since AA-979 P2b. The Preview-only
 #     cis-admin-preview / booking-staff-preview (AA-911 D-1, root ADR 0006a A11) were deleted with their Vercel
 #     Preview hosts (AA-911 Vercel retirement, S272, root ADR 0006a A13)
@@ -70,7 +72,7 @@
 #     requires the app client to be able to write every mapped attribute. CAUTION: the
 #     allowed_oauth_scopes below only limit tokens from the OAuth /token endpoint. AWS: "A token
 #     from Amazon Cognito API sign-in only contains the scope aws.cognito.signin.user.admin", and
-#     ALLOW_USER_AUTH lets anyone holding a public client id (booking-customer, tripplanner) sign in
+#     ALLOW_USER_AUTH lets anyone holding a public client id (booking-customer, tripplanner until AA-1275) sign in
 #     through the API and call UpdateUserAttributes with whatever the client may write. Once
 #     email_verified is client-writable, a traveller may be able to mark an arbitrary email as
 #     verified, which ADR 0006 decision 6 (linking, lead merge) trusts. All social IdP variables
@@ -218,23 +220,20 @@ locals {
       idps   = ["COGNITO"], writes = ["name"], self_service = false
     }
   }
-  id_external_clients = {
-    # AA-1134: no "cis-portal" client any more (its last user, the CRM web, left it at AA-979 P2b; the CRM API refuses
-    # its tokens). Tenant people sign in on the PARTNER pool (identity_partner.tf, root ADR 0006b).
-    "booking-customer" = {
-      secret = false, access_minutes = 60, refresh_hours = 720
-      idps   = local.id_ext_idps_traveller, writes = (local.id_ext_google || local.id_facebook) ? local.id_federated_writes : ["name"]
-    }
-    "tripplanner" = {
-      secret = false, access_minutes = 60, refresh_hours = 720
-      idps   = local.id_ext_idps_traveller, writes = (local.id_ext_google || local.id_facebook) ? local.id_federated_writes : ["name"]
-    }
-  }
+  # AA-1275: no EXTERNAL client any more. AA-1134 removed "cis-portal" (its last user, the CRM web, left it at AA-979
+  # P2b; tenant people sign in on the PARTNER pool, identity_partner.tf, root ADR 0006b). AA-1275 removed the two
+  # traveller clients: "booking-customer" (the B2C half of AA-Booking, retired by AA-1046) and "tripplanner" (the
+  # TripPlanner traveller sign-in, retired by AA-1115; root ADR 0019 d11: travellers are guests). Both were public
+  # clients nobody called, and a public client id is all the SignUp / InitiateAuth API needs. A new EXTERNAL client
+  # needs a decision of its own (who signs in, through which app) and its key in identity_client_urls; entry shape:
+  #   "<key>" = { secret = false, access_minutes = 60, refresh_hours = 720, idps = local.id_ext_idps_traveller,
+  #               writes = (local.id_ext_google || local.id_facebook) ? local.id_federated_writes : ["name"] }
+  id_external_clients = {}
 
   # Client NAMES (not ids) go into the EXTERNAL trigger env: ids would create a Terraform cycle.
-  # Empty since AA-1134 (cis-portal removed): the trigger then refuses every sign-up outside the traveller clients.
+  # Both empty since AA-1275: the trigger refuses every self or federated sign-up (admin create stays allowed).
   id_portal_client_names    = []
-  id_traveller_client_names = ["${local.idext_name}-booking-customer", "${local.idext_name}-tripplanner"]
+  id_traveller_client_names = []
 
   id_workforce_env = {
     ALLOWED_EMAIL_DOMAIN = lower(var.identity_staff_email_domain)
@@ -530,9 +529,13 @@ resource "aws_cognito_user_pool" "external" {
   }
   auto_verified_attributes = ["email"]
 
-  # Self sign-up allowed at pool level; the pre sign-up trigger decides per app client.
+  # AA-1275: admin-create only. Nothing signs people up on this pool any more (the traveller sign-in and the B2C
+  # customer app are retired, tenant people live on the PARTNER pool), so the public SignUp API answers
+  # NotAuthorizedException for every client and the managed-login /signup page is gone, before the pre sign-up
+  # trigger is even asked. Re-opening self sign-up is a decision of its own (root ADR 0006 decision 5, ADR 0019 d11),
+  # not a tfvars flip: identity_external_native_signup_enabled no longer opens anything (see its description).
   admin_create_user_config {
-    allow_admin_create_user_only = false
+    allow_admin_create_user_only = true
   }
 
   account_recovery_setting {
@@ -581,9 +584,10 @@ resource "aws_cognito_user_pool" "external" {
   tags = merge(local.id_tags, { Pool = "external", DataClassification = "restricted" })
 
   # The native sign-up gate is enforced, not a silent AND (AA-854 review): public self sign-up on
-  # booking-customer / tripplanner without the WAF rate rules would let a script burn MAU and the
+  # a traveller client without the WAF rate rules would let a script burn MAU and the
   # SES reputation that staff email codes share (ADR 0006 Costs); without SES the flag would be
-  # ignored without notice.
+  # ignored without notice. Since AA-1275 the pool is admin-create only and has no traveller client, so the flag
+  # opens nothing; the preconditions stay for the day a decision brings a traveller client back.
   lifecycle {
     precondition {
       condition     = !var.identity_external_native_signup_enabled || var.identity_waf_enabled
@@ -1037,6 +1041,8 @@ resource "aws_cognito_managed_login_branding" "external" {
 #   traveller's sign-in plus hourly refresh). It is kept on purpose as the backstop if the key leaks; the residual
 #   (calls spread over many client addresses can fill one egress address's global counter) is in the AA-908 notes.
 #   Who may sign up at all is decided by the pre sign-up trigger, not here: identity_traveller_signup_proof below.
+#   AA-1275: the BFF sign-in is retired (AA-TripPlanner-Web AA-1115) and the EXTERNAL pool is admin-create only with no
+#   client, so no request carries the header any more; the rule and the key stay until a WAF clean-up removes them.
 # CI sign-ins (AA-CIS-App e2e-cognito.yml / ui-smoke.yml smoke-staff, AA-Partner e2e-dev.yml) are browser
 # sign-ins through managed login on GitHub-hosted runners: about 3-4 scoped POSTs and fewer than 10
 # requests on the pool domain per sign-in (the page assets come from Cognito's CloudFront hosts, which
@@ -1319,6 +1325,8 @@ resource "aws_secretsmanager_secret_version" "identity_traveller_bff" {
 # A key of its own, not the WAF header value above: that value is visible in the web ACL definition and in sampled
 # requests. Read by the TripPlanner web task as TP_COGNITO_SIGNUP_PROOF_KEY (AA-1038). Guarded types like the BFF key
 # (allow_guarded=true on the first CI apply; the ARN is in local.tf_plan_secret_arns, bootstrap: local MFA apply).
+# AA-1275: dead since the pool is admin-create only (SignUp never reaches the trigger); it leaves with
+# identity_external_native_signup_enabled = false (a local admin apply: see that variable's description).
 # Rotate: -replace=random_password.identity_traveller_signup_proof[0], then redeploy the web service; triggers re-read the
 # secret within 5 minutes (sign-ups in between fail closed with "sign-up unavailable").
 resource "random_password" "identity_traveller_signup_proof" {
