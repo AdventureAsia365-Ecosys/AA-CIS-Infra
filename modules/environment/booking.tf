@@ -398,6 +398,9 @@ resource "aws_ecs_task_definition" "booking" {
       # only, GET /booking/ops/checks (the job check registry the CIS alerts catalogue reads with the staff member's own
       # token); every staff route keeps accepting the booking-staff client alone. Not a secret (a client id).
       { name = "COGNITO_CIS_ADMIN_CLIENT_ID", value = var.cognito_workforce_cis_admin_client_id },
+      # AA-1389 (root ADR 0025 decision 6): the CRM staff console client, accepted by GET /booking/workqueue/v1/counts
+      # only (the CRM Today relay). Set explicitly: the app's Dev default applies in dev / test / local only.
+      { name = "COGNITO_CRM_STAFF_CLIENT_ID", value = var.cognito_workforce_crm_staff_client_id },
       # AA-1093 (S279): the bk_tenant_erase kill switch (booking_variables.tf); "false" unless an approved erasure runs.
       { name = "TENANT_ERASE_APPLY_ENABLED", value = var.booking_tenant_erase_apply_enabled },
       # AA-1158 part 2: the alias of the supplier bank account key (booking_supplier_bank.tf); the app wraps each bank

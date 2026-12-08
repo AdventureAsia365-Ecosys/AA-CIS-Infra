@@ -376,7 +376,8 @@ resource "aws_api_gateway_integration" "learn" {
 # the gateway's 403, the FastAPI route answers 405 behind it), exactly one resource, no proxy: the route class
 # `workqueue` has one path. NONE at the gateway: FastAPI (api/core/workqueue_identity.py) verifies the booking-staff /
 # crm-staff token and answers 401 / 403 itself. Its own method throttle (aws_api_gateway_method_settings.
-# workqueue_throttle below). No cache cluster (no-store, ADR 0025 6.5).
+# workqueue_throttle below), caching off there, and a plan-time precondition that the stage has no cache cluster
+# (no-store, ADR 0025 6.5, threat T8).
 resource "aws_api_gateway_resource" "workqueue" {
   rest_api_id = aws_api_gateway_rest_api.this.id
   parent_id   = aws_api_gateway_rest_api.this.root_resource_id
@@ -869,6 +870,17 @@ resource "aws_api_gateway_method_settings" "workqueue_throttle" {
     logging_level          = var.enable_execution_logging ? "INFO" : "OFF"
     data_trace_enabled     = false
     metrics_enabled        = false
+    # ADR 0025 6.5 / threat T8: counts are per person and per token, never cached at the edge (no-store end to end).
+    caching_enabled = false
+  }
+
+  lifecycle {
+    # T8 (the "Infra asserts no edge or API Gateway cache" control): a stage cache cluster would let one person's
+    # counts answer another's request if any method ever turned caching on; refuse it at plan time.
+    precondition {
+      condition     = !coalesce(aws_api_gateway_stage.dev.cache_cluster_enabled, false)
+      error_message = "AA-1389 (root ADR 0025 T8): the CIS API stage must have no cache cluster; /workqueue/v1/counts answers per person."
+    }
   }
 
   depends_on = [aws_api_gateway_method_settings.content_throttle]
