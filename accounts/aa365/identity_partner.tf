@@ -154,6 +154,8 @@ resource "aws_cognito_user_pool" "partner" {
     source_arn            = local.id_ses_enabled ? local.id_ses_identity_arn : null
     from_email_address    = local.id_ses_enabled ? var.identity_ses_from_address : null
     configuration_set     = local.id_ses_enabled ? local.id_ses_config_set["external"] : null
+    # AA-1384 (D16): a reply to an agency member's sign-in or invitation e-mail reaches the agency role mailbox.
+    reply_to_email_address = local.id_ses_enabled && var.identity_ses_reply_to_partner != "" ? var.identity_ses_reply_to_partner : null
   }
 
   # No custom attributes (ADR 0006 decision 1) and no triggers: no self sign-up to gate, no group or claim to add

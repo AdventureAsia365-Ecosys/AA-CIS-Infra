@@ -112,6 +112,33 @@ variable "identity_ses_from_address" {
   default     = "Adventure Asia <no-reply@lumiguides.it.com>"
 }
 
+# AA-1384 (S308, business owner decision D16): the role mailbox a reply to a Cognito e-mail (sign-in code, invitation)
+# reaches. WORKFORCE = staff sign-in and security mail -> the technical mailbox; PARTNER = agency members -> the agency
+# mailbox. EXTERNAL (travellers) is not a D16 role: no Reply-To. Same defaults as the app setting
+# cis.platform.mail_role_mailboxes (CIS 529); Cognito reads its e-mail configuration from the pool, not from an app,
+# so this one value is Terraform configuration. Empty = no Reply-To header. Used only when identity_ses_enabled = true.
+variable "identity_ses_reply_to_workforce" {
+  description = "Reply-To of the WORKFORCE (staff) Cognito e-mail: the technical role mailbox (D16). Empty = none. One plain address, never a sign-in."
+  type        = string
+  default     = "admin@adventure.asia"
+
+  validation {
+    condition     = var.identity_ses_reply_to_workforce == "" || can(regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$", var.identity_ses_reply_to_workforce))
+    error_message = "identity_ses_reply_to_workforce must be empty or one plain e-mail address."
+  }
+}
+
+variable "identity_ses_reply_to_partner" {
+  description = "Reply-To of the PARTNER (agency members) Cognito e-mail: the agency role mailbox (D16). Empty = none. One plain address, never a sign-in."
+  type        = string
+  default     = "sales@adventure.asia"
+
+  validation {
+    condition     = var.identity_ses_reply_to_partner == "" || can(regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$", var.identity_ses_reply_to_partner))
+    error_message = "identity_ses_reply_to_partner must be empty or one plain e-mail address."
+  }
+}
+
 variable "identity_ses_configuration_set_workforce" {
   description = "Override for the WORKFORCE SES configuration set (separate bounce/complaint tracking from EXTERNAL, ADR 0006 Costs). Empty = ses.tf stream \"workforce\" (aa-email-<env>-workforce). Used only when identity_ses_enabled = true."
   type        = string

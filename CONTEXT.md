@@ -953,8 +953,13 @@ Every new `*.lumiguides.it.com` record goes into this zone, not into the Nameche
 `bounce.lumiguides.it.com`, configuration sets `aa-email-dev-{workforce,external,transactional}`
 (Cognito pools use the first two, apps the third). The CIS task role, the Booking task role and the
 TripPlanner Lambda exec role may `ses:SendEmail` only as that From address (`ses:FromAddress`) and
-only through the transactional set. The account is in the SES sandbox until the production-access
-request (console, human) is granted.
+only through the transactional set. Production access is granted (checked S308: sending enabled, out of the sandbox).
+**Role mailboxes (AA-1384, business owner decision D16):** system mail keeps that From and answers to a role mailbox of
+the company domain through Reply-To (technical admin@, agency sales@, supplier info@; the apps read the admin setting
+`cis.platform.mail_role_mailboxes` / `crm.platform.mail_role_mailboxes`, and in prod a blind copy of agency and
+supplier mail). Reply-To and Bcc addresses need no SES identity and no IAM change, so the company domain is not an SES
+identity and no app may send From it. The WORKFORCE and PARTNER Cognito pools set `reply_to_email_address` from
+`identity_ses_reply_to_workforce` (admin@) / `identity_ses_reply_to_partner` (sales@) in `identity_variables.tf`.
 
 **Private DB hostname (AA-829, S248):** `db_dns.tf` adds a private hosted zone `<env>.internal`
 associated with the one VPC and a CNAME `db.<env>.internal` (TTL 60) to the RDS endpoint address
