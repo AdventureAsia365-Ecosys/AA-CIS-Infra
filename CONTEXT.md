@@ -1105,7 +1105,11 @@ makes CI Terraform Plan fail with 403.
   account, subscriptions and entitlements; same scope) on the stage default. `/learn/{learn_proxy+}` (AA-1105, root
   ADR 0022, same shape, HTTP_PROXY to `/learn/{learn_proxy}`) serves `learn.http.v1`, the AA Academy learning API
   (`/learn/v1/*` with a WORKFORCE `academy-web` token checked by the CIS app; `/learn/public/v1/*` the public, app
-  rate-limited certificate verify view) on the stage default. Per-IP login limits and per-user backoff are in
+  rate-limited certificate verify view) on the stage default. `/workqueue/v1/counts` (AA-1389, root ADR 0025
+  decision 6, three explicit resources, GET only, NONE at the gateway, HTTP_PROXY to `/workqueue/v1/counts`) serves
+  `workqueue.counts.v1` to the Booking and CRM Today relays (booking-staff / crm-staff WORKFORCE tokens checked by the
+  CIS app) with its own method throttle 20 / 40 (`workqueue_throttle_*`, one shared bucket, accepted T12). The CRM
+  task gets `COGNITO_BOOKING_STAFF_CLIENT_ID` for its `workqueue` route class (`crm_app.tf`). Per-IP login limits and per-user backoff are in
   the CIS app (`api/core/login_throttle.py`). The login and content overrides keep detailed metrics off where they
   would be new (~0.30 USD per metric-month). The WAF on the REST stages stays deferred (S241: on when customer
   sign-up opens); reusing the existing ALB web ACL would cost ~0.60 USD per million requests inspected, no new ACL
