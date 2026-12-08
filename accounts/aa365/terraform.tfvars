@@ -161,11 +161,13 @@ test_wp_service_attached = false
 # new revision at once). Each other switch reaches its task at the next deploy of its app. A key set back to false
 # (and an apply) is the rollback; the next deploy of that app copies the writable revision.
 ecs_readonly_root_filesystem = {
-  booking_api = true
-  cis_api     = true
-  cis_worker  = true
-  crm_api     = true
-  crm_web     = true
+  booking_api   = true
+  cis_api       = true
+  cis_worker    = true
+  crm_api       = true
+  crm_web       = true
+  cis_admin     = true
+  booking_admin = true
 }
 
 # AA-1092 (S278 audit M24, pre-PII): the shared REGIONAL web ACL (modules/waf) on the CIS and Booking REST API stages,
