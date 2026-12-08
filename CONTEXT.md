@@ -250,16 +250,21 @@ accounts/
                                    retirement, S272), groups, trigger Lambdas in
                                    lambda_src/identity_triggers + tests; SES (ses.tf identity) on,
                                    EXTERNAL native sign-up, WAF and custom domains gated by
-                                   variables, default off — AA-854; Dev tfvars turn the WAF and
-                                   traveller native sign-up on (AA-908; the TripPlanner BFF's passwordless
-                                   SignUp, accepted by the pre sign-up trigger only with the BFF's HMAC
-                                   proof, key tripplanner/dev/cognito-signup-proof-key): one web ACL on the WORKFORCE, EXTERNAL and PARTNER pools,
+                                   variables, default off — AA-854. AA-1275: every pool is admin-create
+                                   only (tools/terraform/tests/test_aa1275_no_self_sign_up.py) and EXTERNAL
+                                   has no app client (booking-customer and tripplanner removed: the B2C app
+                                   and the traveller sign-in are retired, AA-1046 / AA-1115), so the public
+                                   SignUp API is closed; the Dev flag identity_external_native_signup_enabled
+                                   still reads true and opens nothing (it keeps the BFF sign-up proof key
+                                   tripplanner/dev/cognito-signup-proof-key until a local admin clean-up
+                                   apply turns it off); read-only review: tools/identity/external_pool_review.py.
+                                   Dev tfvars turn the WAF on (AA-908): one web ACL on the WORKFORCE, EXTERNAL and PARTNER pools,
                                    per-IP limits on the sign-up/sign-in API calls and on managed-login form
                                    posts (not /oauth2/*), the TripPlanner BFF's API calls (header value =
                                    secret tripplanner/dev/cognito-bff-key) counted per traveller address
                                    (X-AA-Traveller-IP) instead, alarm
                                    aa-identity-dev-waf-blocked; managed login branding: one style
-                                   per WORKFORCE and per EXTERNAL client, for_each over each client
+                                   per WORKFORCE and per EXTERNAL client (none left since AA-1275), for_each over each client
                                    resource — a managed-login-v2 client without a style answers 403
                                    on /login; tools/terraform/managed_login_branding.py in
                                    managed-login-branding.yml fails CI on a gap, AA-935 S249)

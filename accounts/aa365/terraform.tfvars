@@ -104,11 +104,12 @@ cis_ops_alert_email = "nghieppham@adventure.asia"
 # AA-908 (S250): the shared Cognito web ACL with the rate rules on the WORKFORCE, EXTERNAL and PARTNER pools
 # (about $9/month: $5 ACL + 4 rules; Nghiep's go in the S250 pre-approval).
 identity_waf_enabled = true
-# AA-908 S4/S5 (S250, option b): traveller native sign-up on, for the TripPlanner BFF's passwordless SignUp
-# (email code only, root ADR 0006 decisions 1 and 4; no password is ever sent). The pre sign-up trigger allows it
-# on the traveller clients only (tripplanner, booking-customer), and only with the BFF's signed proof in
-# ValidationData (identity.tf identity_traveller_signup_proof): a direct public-API SignUp with a password and the
-# managed-login /signup page are refused.
+# AA-908 S4/S5 (S250, option b) turned traveller native sign-up on for the TripPlanner BFF's passwordless SignUp.
+# AA-1275 closed it: the BFF sign-in is retired (AA-1115), the EXTERNAL pool is admin-create only and its two
+# traveller clients are gone (identity.tf), so this flag opens nothing. It stays true only so this change needs no
+# bootstrap apply: false deletes the BFF sign-up proof key, which edits two bootstrap policies (cicd_split.tf
+# local.tf_plan_secret_arns). The clean-up is false + a local admin apply + a TripPlanner Deploy Web Dev
+# (implementation note AA-1275, "Follow-up").
 identity_external_native_signup_enabled = true
 
 # AA-945 (S252): Google OAuth client stored in crm/dev/mail-oauth; map it into the CRM task as MAIL_OAUTH.
