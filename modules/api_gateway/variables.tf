@@ -104,6 +104,18 @@ variable "content_throttle_burst_limit" {
   default     = null
 }
 
+variable "workqueue_throttle_rate_limit" {
+  description = "AA-1389: requests per second on GET /workqueue/v1/counts (root ADR 0025 6.5), one bucket for all callers"
+  type        = number
+  default     = 20
+}
+
+variable "workqueue_throttle_burst_limit" {
+  description = "AA-1389: burst on GET /workqueue/v1/counts"
+  type        = number
+  default     = 40
+}
+
 variable "disable_execute_api_endpoint" {
   description = "AA-1185: switch off the default execute-api endpoint of this REST API (clients use the custom domain only). Part of the deployment trigger hash: the setting takes effect only when the stage is updated."
   type        = bool

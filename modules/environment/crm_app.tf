@@ -139,6 +139,9 @@ locals {
     { name = "COGNITO_CIS_ADMIN_CLIENT_ID", value = var.cognito_workforce_cis_admin_client_id },
     { name = "COGNITO_BREAKGLASS_CLIENT_ID", value = var.cognito_workforce_breakglass_client_id },
     { name = "COGNITO_CRM_STAFF_CLIENT_ID", value = var.cognito_workforce_crm_staff_client_id },
+    # AA-1389 (root ADR 0025 decision 6): the Booking staff client, accepted by the CRM route class `workqueue` only
+    # (GET /crm/workqueue/v1/counts, the Booking Today relay); every other class answers it 403 wrong_audience.
+    { name = "COGNITO_BOOKING_STAFF_CLIENT_ID", value = var.cognito_workforce_booking_staff_client_id },
     { name = "COGNITO_PARTNER_ISSUER", value = var.cognito_partner_issuer },
     { name = "COGNITO_PARTNER_WEB_CLIENT_ID", value = var.cognito_partner_web_client_id },
     { name = "COGNITO_PARTNER_POOL_ID", value = var.cognito_partner_pool_id },
