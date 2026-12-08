@@ -62,7 +62,12 @@ def test_pool_keeps_mfa_required_and_no_self_service_recovery():
 
 
 def test_crm_api_gains_no_password_action_and_the_alert_still_watches_admin_password_calls():
-    code = _code(PARTNER)
-    assert "cognito-idp:AdminSetUserPassword" not in code.replace('"AdminSetUserPassword"', "")
-    assert '"AdminSetUserPassword"' in code
-    assert "cognito-idp:ChangePassword" not in code
+    # Scoped to the CRM API task-role policy and the admin-bypass alert, so another policy in the file cannot make
+    # this pass or fail by accident.
+    task = _code(_resource(PARTNER, "aws_iam_role_policy", "crm_ecs_task_partner_pool"))
+    actions = set(re.findall(r'"cognito-idp:([A-Za-z]+)"', task))
+    assert actions == {"AdminCreateUser", "ListUsers", "AdminDisableUser", "AdminUserGlobalSignOut", "AdminDeleteUser"}
+    assert not any("Password" in a or "MFA" in a for a in actions)
+    alert = _code(_resource(PARTNER, "aws_cloudwatch_event_rule", "identity_partner_admin_bypass"))
+    for event in ("AdminSetUserPassword", "AdminResetUserPassword", "AdminSetUserMFAPreference"):
+        assert f'"{event}"' in alert, event
