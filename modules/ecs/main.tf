@@ -834,6 +834,10 @@ resource "aws_ecr_lifecycle_policy" "api" {
 # uploads, delivery range snapshots, tenant backup exports; ECS exec scripts and tools/ecs/ecsx_runner.py). A failed
 # __pycache__ write under /app is ignored by Python. The SSM agent of ECS Exec writes /var/lib/amazon and
 # /var/log/amazon.
+# S308 check: no library of the image writes under HOME (/root) at run time (sentry-sdk and langfuse buffer in memory;
+# xlsxwriter and python-multipart spool to tempfile, i.e. /tmp). An ECS exec script runs with cwd /app: it must write
+# under /tmp only. Known writer outside /tmp: services/eval/regression.py --capture-itinerary-baseline (on-demand
+# Eval Regression workflow) writes services/eval/baselines/ and fails with EROFS; follow-up in the CIS repo.
 locals {
   readonly_root_volumes = ["tmp", "ecs-exec-var-lib-amazon", "ecs-exec-var-log-amazon"]
 

@@ -13,6 +13,11 @@
 #   - Next.js standalone servers (staff_web.tf, crm_web.tf, tripplanner_web.tf): /app/.next/cache (image optimizer,
 #     fetch / ISR data cache; a failed write there is caught by Next and served from memory, the mount keeps the disk
 #     cache working) and /tmp (libraries, ECS exec scripts on the CRM web).
+#     S308 check (Next 16.4 file-system-cache.js): the regenerated HTML / RSC of an ISR page (TripPlanner home,
+#     destination and tour pages, `revalidate`) is written under /app/.next/server, which no mount can cover without
+#     hiding the built pages. Next puts the new page in its memory cache first, then the disk write fails with EROFS
+#     and Next logs one warning "Failed to update prerender cache" per revalidation; pages stay correct. The app-side
+#     fix is `experimental.isrFlushToDisk = false` in the TripPlanner next.config (no disk write at all).
 # Services with ECS Exec (Booking api, CRM api, CRM web) also get bind volumes at /var/lib/amazon and /var/log/amazon:
 # the SSM agent always runs as root and writes there.
 # The WordPress test sidecar of the Booking admin task (test_wp.tf) is left as it is: test-only, off outside a window.
