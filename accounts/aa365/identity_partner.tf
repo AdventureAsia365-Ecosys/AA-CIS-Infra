@@ -8,7 +8,8 @@
 #     admin_only, e-mail change only after verification, MFA REQUIRED ("ON") with TOTP (authenticator app), a
 #     length-only password policy (14+, no character classes) and one-day temporary passwords (S294);
 #   - one confidential app client, partner-web (the AA-Partner CRM web on the partner host): authorization code +
-#     PKCE, scopes openid email profile, ALLOW_USER_AUTH only, refresh-token rotation, the same settings as the EXTERNAL
+#     PKCE, scopes openid email profile (+ aws.cognito.signin.user.admin for the Your password step-up only, AA-1276,
+#     root ADR 0006f), ALLOW_USER_AUTH only, refresh-token rotation, the same settings as the EXTERNAL
 #     cis-portal client it replaces (30 min access / 168 h refresh: the CRM web session lasts 7 days);
 #   - managed login v2 on a prefix domain (always) and the custom domain partner-auth.<zone> (with
 #     identity_custom_domains_enabled, the ADR's "one more per region", 3 of the 4 allowed) on its OWN us-east-1
@@ -83,8 +84,11 @@ locals {
   idpartner_tags = merge(local.id_tags, { Pool = "partner", Issue = "AA-939" })
 
   # ADR 0006b decision 6: one interactive client for the AA-Partner web. Lifetimes as cis-portal (crm_web.tf).
+  # AA-1276 (root ADR 0006f): self_service = the client may hand out aws.cognito.signin.user.admin, which the CRM web
+  # asks for only on the step-up sign-in of Settings > Your password (prompt=login + a server auth_time check; the
+  # tokens stay sealed in a path-scoped cookie of the web server). The everyday CRM session keeps openid email profile.
   idpartner_clients = {
-    "partner-web" = { access_minutes = 30, refresh_hours = 168 }
+    "partner-web" = { access_minutes = 30, refresh_hours = 168, self_service = true }
   }
 
   idpartner_custom_host = var.identity_partner_custom_domain
@@ -177,7 +181,7 @@ resource "aws_cognito_user_pool_client" "partner" {
   generate_secret                      = true
   allowed_oauth_flows                  = ["code"]
   allowed_oauth_flows_user_pool_client = true
-  allowed_oauth_scopes                 = ["openid", "email", "profile"]
+  allowed_oauth_scopes                 = each.value.self_service ? ["openid", "email", "profile", "aws.cognito.signin.user.admin"] : ["openid", "email", "profile"]
   explicit_auth_flows                  = ["ALLOW_USER_AUTH"]
   supported_identity_providers         = ["COGNITO"]
   callback_urls                        = var.identity_partner_client_urls[each.key].callback_urls
@@ -202,6 +206,14 @@ resource "aws_cognito_user_pool_client" "partner" {
 
   read_attributes  = ["email", "email_verified", "name"]
   write_attributes = ["name"]
+
+  lifecycle {
+    # AA-1276: only the CRM web, which has the Your password page, holds the self-service scope (root ADR 0006f).
+    precondition {
+      condition     = !each.value.self_service || each.key == "partner-web"
+      error_message = "AA-1276: only partner-web may hand out aws.cognito.signin.user.admin on the partner pool (root ADR 0006f)."
+    }
+  }
 }
 
 resource "aws_cognito_user_pool_domain" "partner_prefix" {

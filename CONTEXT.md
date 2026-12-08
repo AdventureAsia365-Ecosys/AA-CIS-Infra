@@ -279,8 +279,10 @@ accounts/
                                    override, api/core/m2m_auth.py)
     identity_partner.tf           (AA-939, root ADR 0006b d1/d5/d6: PARTNER pool aa-partner-dev — agency
                                    people, admin-create only, MFA required (TOTP; passkeys when the provider
-                                   supports the factor configuration), client partner-web + managed login style,
-                                   prefix domain + custom domain partner-auth. on its own us-east-1 cert; the CRM
+                                   supports the factor configuration), client partner-web + managed login style
+                                   (AA-1276, root ADR 0006f: partner-web alone may hand out
+                                   aws.cognito.signin.user.admin, asked for only on the CRM web's Your password
+                                   step-up sign-in), prefix domain + custom domain partner-auth. on its own us-east-1 cert; the CRM
                                    task role's pool allow-list (AdminCreateUser, ListUsers, AdminDisableUser,
                                    AdminUserGlobalSignOut; S263 ADR 0006b A1: AdminDeleteUser for the clean-up of
                                    never-signed-in accounts) + ses_send; alerts: pool config change outside
