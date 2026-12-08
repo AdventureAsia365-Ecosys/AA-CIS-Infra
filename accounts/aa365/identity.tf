@@ -482,6 +482,8 @@ resource "aws_cognito_user_pool" "workforce" {
     source_arn            = local.id_ses_enabled ? local.id_ses_identity_arn : null
     from_email_address    = local.id_ses_enabled ? var.identity_ses_from_address : null
     configuration_set     = local.id_ses_enabled ? local.id_ses_config_set["workforce"] : null
+    # AA-1384 (D16): a reply to a staff sign-in code reaches the technical role mailbox (identity_variables.tf).
+    reply_to_email_address = local.id_ses_enabled && var.identity_ses_reply_to_workforce != "" ? var.identity_ses_reply_to_workforce : null
   }
 
   lambda_config {
