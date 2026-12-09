@@ -1,6 +1,14 @@
 # =============================================================================
 # AA-873 PR 2 of 3 (S255) — CloudTrail hardening: KMS key, multi-region trail, versioned + Object Lock bucket.
 #
+# S309 (ops calendar OC-102, AA-1004): the trail aa-cis-dev-trail (aws_cloudtrail.main) is gone; the organization
+# trail aa-org-trail of the management account logs this account (accounts/management/README.md §8). Everything in
+# this file STAYS: the key decrypts the log files already written, and versioning + Object Lock keep every object
+# locked for 365 days after its last write. The two key-policy statements for CloudTrail still name
+# local.cloudtrail_trail_arn; with no trail of that ARN they grant nothing, and a rollback (re-adding the trail)
+# needs them unchanged. Remove the key and the bucket together once the last object's retention has ended. The text
+# below is the S255 record of how the hardening was applied.
+#
 # Live state read 28/10/2026 (root audit docs/audits/2026-10-28-S255-finops-security/ §7): trail aa-cis-dev-trail is
 # single-region, global service events on, log file validation on, SSE-S3 only (no KMS), no CloudWatch Logs,
 # management events read + write. Its bucket has versioning OFF and Object Lock OFF.

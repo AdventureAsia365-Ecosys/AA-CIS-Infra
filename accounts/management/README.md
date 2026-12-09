@@ -540,6 +540,13 @@ deletes, not creates). The fix PR first removes `"aa-rcp-org-identity"` (or the 
   old bucket until its Object Lock retention
   ends. The plan guard refuses every `aws_cloudtrail` delete (§11), so dispatch that apply with
   `allow_guarded=true` and `allow_reason` naming this step.
+- Done in code in S309 (ops calendar OC-102): `aws_cloudtrail.main` is removed from `accounts/aa365`; its bucket,
+  bucket policy, lifecycle, versioning, Object Lock and KMS key stay (`observability.tf` CloudTrail header). The
+  EventBridge rules of that account (`identity_alerts.tf`, `security_baseline.tf`, `security_sso_signin.tf`) keep
+  working on the organization trail: AWS places a copy of an organization trail in every member account and Region,
+  and EventBridge needs a trail in the account that is logging management events (read + write here). After the
+  apply, check one monitored call still raises its alert (`docs/runbooks/oc-102-account-trail-removal.md`); if it
+  does not, re-add the trail from git history and apply (a create passes the plan guard).
 - Later, optional: delete the root credentials of invited accounts through centralized root access, once their root
   e-mail is confirmed as company-owned.
 
@@ -565,7 +572,7 @@ deletes, not creates). The fix PR first removes `"aa-rcp-org-identity"` (or the 
 | Organizations, Identity Center, SCPs, RCP, tag and AI services opt-out policies, budgets without actions, Cost Anomaly Detection | 0 |
 | KMS key of the trail | 1 |
 | Trail bucket (management events, a few GB a year) | under 0.5 |
-| Second copy of the nonprod account's management events, from the accept until its own trail is removed (§8) | about 17-53 per 30 days (estimate) |
+| Second copy of the nonprod account's management events, from the accept until its own trail is removed (§8; removed in S309, OC-102) | about 17-53 per 30 days (estimate); 0 after the removal |
 | **Total** | **about 1-2.5; about 19-56 while the second copy runs** |
 
 The second copy (S298 estimate, not billed data): the first copy of management events per account and region is

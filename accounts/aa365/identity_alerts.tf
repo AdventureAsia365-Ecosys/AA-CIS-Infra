@@ -18,8 +18,10 @@
 #   2. EventBridge rule on the default bus: CloudTrail management events for the secret
 #      (GetSecretValue / PutSecretValue, plus the calls that could bypass or weaken the guard) ->
 #      SNS aws_sns_topic.alerts (e-mail). GetSecretValue is a READ-ONLY management event, which a
-#      rule only receives in state ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS. Source: the
-#      existing trail (observability.tf aws_cloudtrail.main, management events read + write).
+#      rule only receives in state ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS. Source: a trail logging
+#      management events read + write in this account: since S309 (OC-102) the organization trail aa-org-trail
+#      (management account, its copy in every member account and Region); the account's own trail
+#      aws_cloudtrail.main was removed then (observability.tf CloudTrail header).
 #      CloudTrail -> EventBridge adds a few minutes of delay.
 #   3. aws_sns_topic_policy for aws_sns_topic.alerts: the topic had only the AWS default policy
 #      (read live 18/10/2026: one __default_statement_ID, no KMS). That statement is reproduced
@@ -337,8 +339,8 @@ resource "aws_sns_topic_policy" "alerts" {
 # itself worth an e-mail.
 #
 # AdminCreateUser is a WRITE management event, so the default state ENABLED receives it (the
-# read-only-events state above is only needed for GetSecretValue). Same trail (aws_cloudtrail.main,
-# us-west-1, the pool's region), same SNS topic; the topic policy statement
+# read-only-events state above is only needed for GetSecretValue). Same trail (the organization trail aa-org-trail
+# since S309 OC-102, which logs us-west-1, the pool's region), same SNS topic; the topic policy statement
 # AllowIdentityEventBridgeRules already allows rule/aa-identity-dev-*, and the CI apply role's
 # EventBridgeIdentityRuleManage already covers rule/aa-identity-* (no new grant, no MFA apply).
 # Cost: $0/month (no events expected).

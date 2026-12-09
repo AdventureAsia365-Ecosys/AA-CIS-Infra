@@ -259,13 +259,22 @@ resource "aws_budgets_budget" "per_app_monthly" {
 }
 
 # -----------------------------------------------------------------------------
-# AA-286 — CloudTrail
-# Multi-region since AA-873 PR 2 (S255; single-region us-west-1 before), SSE-KMS
-# with aws_kms_key.cloudtrail, bucket versioned with Object Lock GOVERNANCE 365 days
-# (security_cloudtrail.tf). Bucket policy built via aws_iam_policy_document
-# (no hardcoded ARNs — the trail ARN is built from vars, same deterministic-
-# ARN pattern the root module already uses in `locals` to break the
-# ECS <-> Step Functions cycle).
+# AA-286 — CloudTrail log bucket of the account's former own trail
+# The account's own trail (aws_cloudtrail.main, name local.cloudtrail_trail_name) was removed in S309 (ops calendar
+# OC-102, AA-1004; accounts/management/README.md §8): the organization trail aa-org-trail of the management account
+# logs this account (multi-region, management events read + write, log file validation) since the account joined
+# the organization on 01/12/2026, and it is the trail that now feeds the CloudTrail events of the EventBridge rules
+# (identity_alerts.tf, security_baseline.tf, security_sso_signin.tf, identity_partner.tf). AWS creates a copy of an
+# organization trail in every member account and Region, and EventBridge needs "a trail that is currently logging
+# management events" in the account (AWS CloudTrail User Guide, CloudTrail integration with Amazon EventBridge).
+#
+# What stays, on purpose: this bucket, its policy, its lifecycle, versioning, Object Lock GOVERNANCE 365 days and
+# the KMS key (security_cloudtrail.tf). Every log object stays locked for 365 days after its write and the key is
+# needed to read them; the lifecycle only cleans up replaced versions. The bucket policy and the key policy still
+# name local.cloudtrail_trail_arn: no trail of that ARN exists any more, so those statements grant nothing, and
+# keeping them makes a rollback one resource (re-add aws_cloudtrail.main from git history and apply; a create
+# passes the plan guard). Delete the bucket, its policy and the key in a later change, once the last object's
+# retention has ended (about one year after S309).
 # -----------------------------------------------------------------------------
 
 locals {
@@ -373,20 +382,6 @@ data "aws_iam_policy_document" "cloudtrail_logs" {
 resource "aws_s3_bucket_policy" "cloudtrail_logs" {
   bucket = aws_s3_bucket.cloudtrail_logs.id
   policy = data.aws_iam_policy_document.cloudtrail_logs.json
-}
-
-resource "aws_cloudtrail" "main" {
-  name           = local.cloudtrail_trail_name
-  s3_bucket_name = aws_s3_bucket.cloudtrail_logs.id
-
-  is_multi_region_trail         = true # AA-873 PR 2 (S255): was false. First copy of management events is free in every region
-  include_global_service_events = true
-  enable_log_file_validation    = true
-  kms_key_id                    = aws_kms_key.cloudtrail.arn # AA-873 PR 2 (S255): SSE-KMS, key in security_cloudtrail.tf
-
-  tags = merge(local.shared_tags, { Issue = "AA-286", Component = "security" })
-
-  depends_on = [aws_s3_bucket_policy.cloudtrail_logs, time_sleep.wait_for_iam_propagation]
 }
 
 # -----------------------------------------------------------------------------
