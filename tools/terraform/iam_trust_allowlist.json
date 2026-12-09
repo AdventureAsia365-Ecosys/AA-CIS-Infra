@@ -3,6 +3,7 @@
   "version": 1,
   "services": [
     "apigateway.amazonaws.com",
+    "backup.amazonaws.com",
     "bedrock.amazonaws.com",
     "chatbot.amazonaws.com",
     "ec2.amazonaws.com",

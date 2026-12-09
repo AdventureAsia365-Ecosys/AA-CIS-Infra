@@ -272,6 +272,103 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert "above the 30-day backup ceiling" in capsys.readouterr().err
 
 
+# --- AWS Backup plans (AA-1269) -----------------------------------------------------------------------------------------
+
+PLAN = """
+variable "copy_days" {
+  type    = number
+  default = %(copy_default)s
+}
+resource "aws_backup_plan" "weekly" {
+  name = "demo-weekly"
+  rule {
+    rule_name         = "weekly-copy"
+    target_vault_name = "demo-source"
+    schedule          = "cron(0 5 ? * SUN *)"
+%(rule_lifecycle)s
+%(copy)s
+  }
+  lifecycle {
+    precondition {
+      condition     = true
+      error_message = "demo"
+    }
+  }
+}
+"""
+RULE_LIFECYCLE = """
+    lifecycle {
+      delete_after = %s
+    }
+"""
+COPY = """
+    copy_action {
+      destination_vault_arn = "arn:demo:vault"
+%s
+    }
+"""
+COPY_LIFECYCLE = """
+      lifecycle {
+        delete_after = %s
+      }
+"""
+
+
+def _plan_check(tmp_path, *, rule_days="1", copy_days="var.copy_days", copy_default="14", copy=True):
+    root, reg = _repo(tmp_path)
+    text = PLAN % {
+        "copy_default": copy_default,
+        "rule_lifecycle": RULE_LIFECYCLE % rule_days if rule_days is not None else "",
+        "copy": (COPY % (COPY_LIFECYCLE % copy_days if copy_days is not None else "")) if copy else "",
+    }
+    path = tmp_path / "accounts" / "demo" / "backup.tf"
+    path.write_text(textwrap.dedent(text), encoding="utf-8")
+    return g.static_violations(root, reg)[0]
+
+
+def test_backup_plan_within_ceiling_passes(tmp_path):
+    assert _plan_check(tmp_path) == []
+
+
+@pytest.mark.parametrize("kw,where_part", [
+    ({"rule_days": "45"}, "rule weekly-copy"),
+    ({"copy_default": "35"}, "copy_action #0"),
+    ({"copy_days": "60"}, "copy_action #0"),
+])
+def test_backup_plan_window_above_ceiling(tmp_path, kw, where_part):
+    v = _plan_check(tmp_path, **kw)
+    assert _kinds(v) == ["backup-plan"]
+    assert where_part in v[0].where and "above the 30-day backup ceiling" in v[0].detail
+
+
+@pytest.mark.parametrize("kw,where_part", [
+    ({"rule_days": None}, "rule weekly-copy"),
+    ({"copy_days": None}, "copy_action #0"),
+])
+def test_backup_plan_without_lifecycle_keeps_forever(tmp_path, kw, where_part):
+    # The copy's lifecycle must not count for the rule, nor the rule's for the copy.
+    v = _plan_check(tmp_path, **kw)
+    assert _kinds(v) == ["backup-plan"] and where_part in v[0].where and "forever" in v[0].detail
+
+
+def test_backup_plan_rule_without_copy(tmp_path):
+    assert _plan_check(tmp_path, copy=False) == []
+
+
+def test_backup_plan_unresolvable_window_fails_closed(tmp_path):
+    v = _plan_check(tmp_path, copy_days="local.nowhere")
+    assert _kinds(v) == ["backup-plan"] and "must read a number" in v[0].detail
+
+
+def test_repo_backup_plan_is_read():
+    # AA-1269: the weekly cross-region RDS copy is the repo's AWS Backup plan; the guard must see both windows.
+    mods = g.load_modules(REPO_ROOT)
+    reg = g.load_registry(g.DEFAULT_REGISTRY)
+    assert g.backup_plan_violations(mods, reg) == []
+    text = open(os.path.join(REPO_ROOT, "accounts", "aa365", "rds_backup_dr.tf"), encoding="utf-8").read()
+    assert len(re.findall(r"(?m)^\s*delete_after\s*=", text)) == 2
+
+
 # --- live (fake runner) ------------------------------------------------------------------------------------------------
 
 class FakeAws:
@@ -340,10 +437,18 @@ def test_live_one_day_of_lag_is_allowed():
     (FakeAws(log_days=365), "live-log"),
     (FakeAws(log_days=None), "live-log"),
     (FakeAws(plans=[{"id": "p1", "name": "daily", "rules": [{"rule": "r", "days": 90}]}]), "live-backup"),
+    (FakeAws(plans=[{"id": "p1", "name": "dr", "rules": [{"rule": "r", "days": 1, "copies": [None]}]}]), "live-backup"),
+    (FakeAws(plans=[{"id": "p1", "name": "dr", "rules": [{"rule": "r", "days": 1, "copies": [45]}]}]), "live-backup"),
 ])
 def test_live_violations(aws, kind):
     v, _, _ = _live(aws)
     assert _kinds(v) == [kind]
+
+
+def test_live_backup_plan_copy_within_ceiling():
+    plans = [{"id": "p1", "name": "dr", "rules": [{"rule": "r", "days": 1, "copies": [14]}]}]
+    v, counts, _ = _live(FakeAws(plans=plans))
+    assert v == [] and counts["backup_plans"] == 1
 
 
 def test_live_unversioned_bucket_needs_no_rule():

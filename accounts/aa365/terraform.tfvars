@@ -192,3 +192,8 @@ crm_job_retention_dry_run = "false"
 # AA-873 G7 (S309, tech lead approved 09/12/2026): GuardDuty on now on Dev (~15-20 USD/month, quote in
 # security_guardduty.tf) to measure cost and detection before prod. Read get-usage-statistics after 7 days.
 guardduty_enabled = true
+
+# AA-1269 (S309 decision D7, option A, tech lead approved 09/12/2026, about 1-2 USD/month, quote in rds_backup_dr.tf):
+# weekly AWS Backup copy of aa-cis-dev-db to us-west-2, copies kept 14 days. Needs the bootstrap apply of
+# aws_iam_policy.tf_apply_crm (cicd_crm.tf, BackupDr* grants) before the CI apply.
+rds_backup_dr_enabled = true
