@@ -38,6 +38,11 @@
 # configuration sets and receipt rules (SESIdentityManage, SESReceiptRuleManage), ACM, Route 53,
 # CloudFront distributions + cache / headers policies (PhotosCdnCloudFront), budgets, ELB target groups
 # and listener rules on the CIS ALB, ECS (AmazonECS_FullAccess), logs (CloudWatchFullAccess).
+#
+# AA-1269 (S309): also the AWS Backup grants of the weekly RDS copy to us-west-2 (rds_backup_dr.tf, Sids BackupDr*), for
+# lack of room in cicd_sec.tf (see the statements). Bootstrap before the CI apply that creates the vaults and the plan
+# (terraform.tfvars turns rds_backup_dr_enabled on):
+#   terraform plan / apply -target=aws_iam_policy.tf_apply_crm   (local, aa365-sso, from main after merge)
 # =============================================================================
 
 locals {
@@ -262,6 +267,46 @@ data "aws_iam_policy_document" "tf_apply_crm" {
     sid       = "BedrockGuardrailList"
     actions   = ["bedrock:ListGuardrails"]
     resources = ["*"]
+  }
+
+  # AA-1269 (S309): the weekly RDS copy to the second region (rds_backup_dr.tf): the two vaults aa-cis-dev-rds-dr-*
+  # (us-west-1 and us-west-2), the backup plan and its selection (create, read, update, delete, tags). A plan ARN
+  # carries a generated id, not the name, so the plan and selection verbs take every plan of this region. No
+  # DeleteRecoveryPoint, no vault lock, no vault access policy, no restore: deleting or restoring a copy stays a
+  # person's step (restore drill runbook). iam:PassRole of the backup role (an aa-*-dev-* name) is in IAMRoleManageStack
+  # (cicd_split.tf); the event rules are aa-sec-* (cicd_sec.tf SecEventRuleManage). Not CRM grants: they sit in this
+  # policy only because it has room under the 6,144-character limit of a managed policy and aa-cis-infra-tf-apply-sec
+  # (cicd_sec.tf) does not (about 5,500 characters rendered, 09/12/2026 estimate); the role is at its quota of 10
+  # managed policies, so there is no third one.
+  statement {
+    sid = "BackupDrManage"
+    actions = [
+      "backup:*BackupVault", "backup:*BackupPlan", "backup:*BackupSelection", "backup:ListTags", "backup:TagResource",
+      "backup:UntagResource",
+    ]
+    resources = [
+      "arn:aws:backup:*:${var.account_id}:backup-vault:${local.name_prefix}-rds-dr-*",
+      "arn:aws:backup:${var.aws_region}:${var.account_id}:backup-plan:*",
+    ]
+  }
+
+  # CreateBackupVault mounts the vault storage (no resource-level permission) and uses the vault key, here the AWS
+  # managed key aws/backup of each region, matched by its alias (AWS Backup guide "Backup vault creation and deletion").
+  statement {
+    sid       = "BackupDrVaultStorage"
+    actions   = ["backup-storage:MountCapsule"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "BackupDrVaultKey"
+    actions   = ["kms:CreateGrant", "kms:DescribeKey", "kms:RetireGrant", "kms:Decrypt", "kms:GenerateDataKey"]
+    resources = ["arn:aws:kms:*:${var.account_id}:key/*"]
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "kms:ResourceAliases"
+      values   = ["alias/aws/backup"]
+    }
   }
 }
 

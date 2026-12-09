@@ -20,6 +20,10 @@ Modes:
                                   versions within the ceiling;
                     - log         a listed log group whose retention (module default, or the value a module call
                                   passes) is above the ceiling;
+                    - backup-plan every aws_backup_plan of any folder (no registry entry needed): each rule and each
+                                  copy_action must carry lifecycle { delete_after } within the ceiling (AA-1269: the
+                                  weekly cross-region RDS copy; a rule or copy without a lifecycle keeps its
+                                  recovery points forever);
                     - registry    a store of the registry that the Terraform no longer has, or an exempt S3
                                   prefix (kind s3_prefix) that its bucket's lifecycle no longer filters on.
                     No AWS, no Terraform, stdlib only. CI: the required "Terraform Plan (dev)" check
@@ -30,7 +34,7 @@ Modes:
                     it (age above the ceiling + 1 day of expiry-run lag fails; a hold by a keep- name or
                     aa:retain=keep is a failure too, because it breaks the promise until the tech lead lifts it),
                     the versioning and lifecycle of every listed bucket, the retention of every listed log group,
-                    and every AWS Backup plan rule (DeleteAfterDays). Not run in CI; run it in an audit or after an
+                    and every AWS Backup plan rule and its copy actions (DeleteAfterDays). Not run in CI; run it in an audit or after an
                     apply:
                       python3 tools/terraform/backup_retention_guard.py --live --profile aa365-sso --region us-west-1
 
@@ -72,7 +76,7 @@ LIVE_LAG_DAYS = 1
 @dataclass(frozen=True)
 class Violation:
     where: str
-    kind: str  # rds | snapshot | db-migrate | bucket | log | registry | live-*
+    kind: str  # rds | snapshot | db-migrate | bucket | log | backup-plan | registry | live-*
     detail: str
 
 
@@ -249,6 +253,47 @@ def log_violations(mods: dict, reg: dict) -> list[Violation]:
     return out
 
 
+def _lifecycle_window(mods: dict, mod: Module, where: str, block: str, ceiling: int) -> list[Violation]:
+    """The `lifecycle { delete_after = N }` directly inside one backup rule or copy_action body."""
+    lifecycles = list(_sub_blocks(block, "lifecycle"))
+    expr = _attr(lifecycles[0], "delete_after") if lifecycles else None
+    if expr is None:
+        return [Violation(where, "backup-plan", "no lifecycle { delete_after }: AWS Backup keeps these recovery points "
+                                                "forever")]
+    out = []
+    for w, days, problem in _effective_days(mods, mod, expr, "delete_after"):
+        out += _check_window(where if w == mod.rel else f"{w} -> {where}", days, problem, "backup-plan",
+                             "delete_after", ceiling)
+    return out
+
+
+def backup_plan_violations(mods: dict, reg: dict) -> list[Violation]:
+    """Every rule of every aws_backup_plan, and every copy_action of it, expires its recovery points in time.
+
+    AA-1269: the weekly RDS copy to a second region (accounts/aa365/rds_backup_dr.tf) is a copy of tenant data that the
+    snapshot expiry Lambda never touches ("awsbackup:" snapshots); AWS Backup's own lifecycle is the only thing that
+    removes it, so the guard reads it wherever a plan is declared, without a registry entry.
+    """
+    ceiling, out = reg["ceiling_days"], []
+    for mod in mods.values():
+        for f, text in sorted(mod.texts.items()):
+            for name, body in _blocks(text, 'resource "aws_backup_plan"'):
+                where = f"{mod.rel}/{f}:aws_backup_plan.{name}"
+                rules = list(_sub_blocks(body, "rule"))
+                if not rules:
+                    out.append(Violation(where, "backup-plan", "no rule block (the guard must read one)"))
+                for i, rule in enumerate(rules):
+                    label = (_attr(rule, "rule_name") or f"#{i}").strip('"')
+                    copies = list(_sub_blocks(rule, "copy_action"))
+                    own = rule
+                    for copy in copies:  # the rule's own lifecycle, not the one of a copy_action
+                        own = own.replace(copy, "{}", 1)
+                    out += _lifecycle_window(mods, mod, f"{where} rule {label}", own, ceiling)
+                    for j, copy in enumerate(copies):
+                        out += _lifecycle_window(mods, mod, f"{where} rule {label} copy_action #{j}", copy, ceiling)
+    return out
+
+
 def exempt_prefix_violations(mods: dict, reg: dict) -> list[Violation]:
     """An exempt S3 prefix (kind s3_prefix) must still be a prefix rule of its bucket's lifecycle.
 
@@ -288,7 +333,7 @@ def static_violations(repo_root: str = REPO_ROOT, registry: str = DEFAULT_REGIST
     mods = load_modules(repo_root)
     out = (rds_violations(mods, reg) + snapshot_violations(repo_root, mods, reg)
            + db_migrate_violations(repo_root, reg) + bucket_violations(mods, reg) + log_violations(mods, reg)
-           + exempt_prefix_violations(mods, reg))
+           + backup_plan_violations(mods, reg) + exempt_prefix_violations(mods, reg))
     return out, {"buckets": len(reg.get("buckets", [])), "log_groups": len(reg.get("log_groups", [])),
                  "ceiling": reg["ceiling_days"], "promise": reg["promise_days"]}
 
@@ -380,12 +425,19 @@ def live_violations(run: AwsRunner, reg: dict, region: str, now: datetime) -> tu
     for plan in plans:
         counts["backup_plans"] += 1
         rules = run(["backup", "get-backup-plan", "--region", region, "--backup-plan-id", plan["id"],
-                     "--query", "BackupPlan.Rules[].{rule:RuleName,days:Lifecycle.DeleteAfterDays}"]) or []
+                     "--query", "BackupPlan.Rules[].{rule:RuleName,days:Lifecycle.DeleteAfterDays,"
+                     "copies:CopyActions[].Lifecycle.DeleteAfterDays}"]) or []
         for r in rules:
             if not r.get("days") or r["days"] > ceiling:
                 out.append(Violation(f"backup-plan:{plan.get('name')}/{r.get('rule')}", "live-backup",
                                      f"recovery points kept {r.get('days') or 'forever'} days, above the "
                                      f"{ceiling}-day ceiling"))
+            # AA-1269: a copy action has its own lifecycle (the copy in the other region); JMESPath gives None for a
+            # copy without one.
+            for j, days in enumerate(r.get("copies") or []):
+                if not days or days > ceiling:
+                    out.append(Violation(f"backup-plan:{plan.get('name')}/{r.get('rule')}/copy#{j}", "live-backup",
+                                         f"copies kept {days or 'forever'} days, above the {ceiling}-day ceiling"))
     return out, counts, notes
 
 
@@ -434,7 +486,7 @@ def main(argv: Optional[list] = None, runner: Optional[AwsRunner] = None, now: O
             violations, counts = static_violations(args.repo_root, registry)
             head = (f"Backup retention (static): ceiling {counts['ceiling']} days, promise {counts['promise']} days; "
                     f"RDS, snapshot expiry, DB Migrate, {counts['buckets']} bucket(s), {counts['log_groups']} log "
-                    "group(s).")
+                    "group(s), every AWS Backup plan.")
             text, code = render(violations, head)
     except InputError as exc:
         text, code = f"Backup retention: ERROR, {exc} (fail closed).", 2
