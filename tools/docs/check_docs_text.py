@@ -30,6 +30,9 @@ retired-phrases  A phrase that describes something retired as if it were live, o
                 archived pages (records keep their words). --scope DIR narrows it (the docs lint runs
                 --scope docs --mode error and the agent files with --mode warn).
 
+llms-repos      (AA-1282) every child repo of the WORKSPACE STRUCTURE tree in .claude/CLAUDE.md is named in
+                docs/llms.txt, the agents' entry page. Always an error.
+
 --all scans every tracked .md file of the repo (minus journals) instead of the check's
 default scope. --scope DIR (repeatable) scans the tracked .md files under DIR instead; the docs
 lint runs `resource-ids --mode error --scope .kiro/specs`: specs ship in the public app repos
@@ -86,6 +89,8 @@ class RetiredPhrase(NamedTuple):
 
 ACC1_TRUTH = ("acc1 serves Bedrock first since S278 (AA-1095); acc3 is the fallback behind it (root ADR 0001a, "
               "Note S278).")
+ROUTE_TRUTH = ("Route control v10/v11 (root ADR 0001a Note S278): Claude models use the Anthropic API first, then "
+               "Bedrock on acc1, then acc3; GPT models use acc1 first, then acc3, then the OpenAI API. Name the family.")
 # Update this list when an ADR retires something that docs keep describing (docs/STYLE.md); derive each entry from
 # CONTEXT.md / CLAUDE.md facts and fix the hits in the same PR.
 RETIRED_PHRASES: list[RetiredPhrase] = [
@@ -126,6 +131,25 @@ RETIRED_PHRASES: list[RetiredPhrase] = [
                   "the CIS portal/ copy was deleted at P2b."),
     RetiredPhrase(re.compile(r"\bbk_inquiry_pull\b"),
                   "The Booking B2C inquiry kinds are retired (AA-1046, root ADR 0019 d8/d11)."),
+    # AA-1282 (S300 audit #10): "chat model calls run on acc1 first" is half the order. Route control v10/v11 (root ADR
+    # 0001a Note S278): Claude = Anthropic API -> acc1 -> acc3; GPT = acc1 -> acc3 -> OpenAI API. Only the calls as a
+    # whole are wrong: "Bedrock LLM calls" or "Bedrock chat runs on acc1 first" (the order among the Bedrock accounts)
+    # is right, and so is a line naming the family or the vendor API (the CRM's Bedrock-only Claude Haiku entry).
+    RetiredPhrase(
+        re.compile(r"(?i)(?<!Bedrock )\b(?:chat[- ]model|chat|LLM|model|AI) calls?\b[^.;|]{0,50}\bacc1 first\b"),
+        ROUTE_TRUTH, history_ok=False,
+        allow=re.compile(r"(?i)Anthropic|Claude|Haiku|Sonnet|Opus|\bGPT|OpenAI|crm_draft_reply|reply drafts?")),
+    # AA-1282: the monthly LLM failover drill ran on 29/11/2026 (S298) and is on the ops calendar since AA-1184.
+    RetiredPhrase(
+        re.compile(r"(?i)failover drill\b[^.;]{0,80}\bnot (?:yet )?(?:scheduled|planned)\b|"
+                   r"\bnot (?:yet )?(?:scheduled|planned)\b[^.;]{0,40}\bfailover drill"),
+        "The monthly LLM failover drill ran on 29/11/2026 (S298) and recurs on the ops calendar "
+        "(docs/ops/calendar.yaml, docs/ops/drills/llm-failover-drill.md).", history_ok=False),
+    # AA-1282: ADR 0009 decision 10 (data scopes per maker, geography and tenant) was accepted on 17/11/2026 (S283).
+    RetiredPhrase(
+        re.compile(r"(?i)\bdecision 10\b[^.;|]{0,60}\b(?:still |is )?Proposed\b"),
+        "ADR 0009 decision 10 is Accepted since 17/11/2026 (S283); the CIS gateway scrubs free-text stages before any "
+        "call (CIS 451).", history_ok=False),
     # RDS backups only: the tenant export prefixes really are kept 7 days (bucket rule exports-expire).
     RetiredPhrase(re.compile(r"(?i)\b(?:7|seven)[- ]days?\b[^.|;]{0,40}\b(?:PITR|(?:automated|RDS) backups?)\b|"
                              r"\b(?:PITR|(?:automated|RDS) backups?)\b[^.|;*]{0,40}\b(?:7|seven)[- ]days?\b"),
@@ -259,6 +283,33 @@ def check_retired_phrases(root: Path, files: list[str]) -> list[Finding]:
     return findings
 
 
+# AA-1282 (S300 audit #10): docs/llms.txt is the agents' entry page; it described three apps while the workspace held
+# five app repos and Infra. Every repo of the WORKSPACE STRUCTURE tree in .claude/CLAUDE.md must appear in it.
+WORKSPACE_FILE = ".claude/CLAUDE.md"
+LLMS_FILE = "docs/llms.txt"
+WORKSPACE_REPO = re.compile(r"[├└]── (AA-[A-Za-z0-9-]+)/")
+
+
+def workspace_repos(text: str) -> list[str]:
+    """The child repo names of the WORKSPACE STRUCTURE tree (`├── AA-CIS-App/ ...`), in order."""
+    return list(dict.fromkeys(WORKSPACE_REPO.findall(text)))
+
+
+def check_llms_repos(root: Path) -> list[Finding]:
+    try:
+        workspace = (root / WORKSPACE_FILE).read_text(encoding="utf-8")
+        llms = (root / LLMS_FILE).read_text(encoding="utf-8")
+    except OSError as exc:
+        return [Finding(LLMS_FILE, 1, "llms.txt repos", f"cannot read {exc.filename}", kind="llms")]
+    repos = workspace_repos(workspace)
+    if not repos:
+        return [Finding(WORKSPACE_FILE, 1, "llms.txt repos", "no `├── AA-<repo>/` line in the WORKSPACE STRUCTURE tree",
+                        kind="llms")]
+    return [Finding(LLMS_FILE, 1, "llms.txt repos", f"{name} is in the workspace ({WORKSPACE_FILE}) but not in "
+                    f"{LLMS_FILE}: name it and link its entry page", kind="llms")
+            for name in repos if not re.search(rf"\b{re.escape(name)}\b", llms)]
+
+
 def _select(root: Path, scope: list[str], explicit: list[str]) -> list[str]:
     files = explicit or list_markdown(scope, root)
     return [f for f in files if f.endswith(".md") and not is_journal(f)]
@@ -266,7 +317,7 @@ def _select(root: Path, scope: list[str], explicit: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("check", choices=["aws-multiline", "resource-ids", "retired-phrases"])
+    parser.add_argument("check", choices=["aws-multiline", "resource-ids", "retired-phrases", "llms-repos"])
     parser.add_argument("files", nargs="*", help="repo-relative files (default: the check's scope)")
     parser.add_argument("--mode", choices=["warn", "error"], default="error")
     parser.add_argument("--block", type=_kinds, default=set(),
@@ -279,7 +330,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_intermixed_args(argv)
     root = args.root.resolve()
 
-    if args.check == "aws-multiline":
+    if args.check == "llms-repos":
+        files = [LLMS_FILE]
+        errors, warnings = check_llms_repos(root), []
+    elif args.check == "aws-multiline":
         files = _select(root, ["."] if args.all else args.scope or AWS_SCOPE, args.files)
         findings = check_aws_multiline(root, files)
         errors, warnings = findings, []

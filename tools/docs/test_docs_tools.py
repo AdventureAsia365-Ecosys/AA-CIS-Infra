@@ -227,6 +227,38 @@ class RetiredPhrasesTest(TempRepo):
         self.assertEqual(self.found("Tenant exports are kept 7 days; the backup's 7 days end first.\n"), [])
         self.assertEqual(self.found("1. ~~**Vercel Preview** secret~~ closed.\n"), [])
 
+    def test_aa1282_phrases_are_flagged(self) -> None:
+        # The S300 audit's stale sources of truth: the whole-call route claim, the unscheduled drill, d10 "Proposed".
+        self.assertEqual(self.found("Chat model calls run on Amazon Bedrock in acc1 first, with acc3 behind it.\n"),
+                         ["Chat model calls run on Amazon Bedrock in acc1 first"])
+        self.assertEqual(self.found("| Monthly failover drill | **Not scheduled** | none |\n"),
+                         ["failover drill | **Not scheduled"])
+        self.assertEqual(self.found("The scope of ADR 0009 decision 10 is still Proposed.\n"),
+                         ["decision 10 is still Proposed"])
+
+    def test_aa1282_phrases_pass_with_todays_fact(self) -> None:
+        # The order among the Bedrock accounts is right; a line naming the family or the vendor API is right.
+        self.assertEqual(self.found("Bedrock chat runs on acc1 first and acc3 behind it.\n"), [])
+        self.assertEqual(self.found("Everything runs on acc2 except the Bedrock LLM calls, which run on acc1 first.\n"),
+                         [])
+        self.assertEqual(self.found("Chat model calls: Claude on the Anthropic API, GPT calls on acc1 first.\n"), [])
+        self.assertEqual(self.found("The failover drill ran on 29/11; the next is scheduled monthly.\n"), [])
+        self.assertEqual(self.found("Decisions 11 and 12 are Proposed; decision 10 is Accepted.\n"), [])
+
+    def test_llms_txt_names_every_workspace_repo(self) -> None:
+        tree = ("├── apps/\n│   ├── AA-Harbour/   → app\n│   └── AA-Lighthouse/ → site\n├── infra/\n"
+                "│   └── AA-Dock-Infra/ → Terraform\n")
+        self.assertEqual(check_docs_text.workspace_repos(tree), ["AA-Harbour", "AA-Lighthouse", "AA-Dock-Infra"])
+        self.write(".claude/CLAUDE.md", "## WORKSPACE STRUCTURE\n" + tree)
+        self.write("docs/llms.txt", "# X\n\n> AA-Harbour and AA-Dock-Infra.\n")
+        messages = [f.message for f in check_docs_text.check_llms_repos(self.root)]
+        self.assertEqual(len(messages), 1)
+        self.assertIn("AA-Lighthouse is in the workspace", messages[0])
+        self.write("docs/llms.txt", "# X\n\n> AA-Harbour, AA-Lighthouse and AA-Dock-Infra.\n")
+        self.assertEqual(self.run_quiet(check_docs_text.main, ["llms-repos", "--root", str(self.root)]), 0)
+        self.write(".claude/CLAUDE.md", "no tree here\n")
+        self.assertEqual(self.run_quiet(check_docs_text.main, ["llms-repos", "--root", str(self.root)]), 1)
+
     def test_scope_narrows_the_retired_check(self) -> None:
         self.write("docs/ops/x.md", "Runs on acc3 only.\n")
         self.write("skill/s/SKILL.md", "Runs on acc3 only.\n")
@@ -406,6 +438,26 @@ class FrontMatterTest(TempRepo):
         out = self.root / "out/freshness.md"
         check_frontmatter.write_report(out, stale, untested, len(pages), dt.date(2027, 1, 1))
         self.assertIn("| OPS-02 | `docs/ops/rollback.md` | 2026-10-19 | 2026-11-18 | 44 |", out.read_text())
+
+    def test_stale_owner_and_legal_drafts_warn(self) -> None:
+        """AA-1282 (S300 audit L6): an owner or legal page left in draft past 60 days is reported; others are not."""
+        pages = [
+            ("docs/guides/harbour-owner.md", {"id": "G-1", "status": "draft", "audience": ["owner"],
+                                              "last_reviewed": "2026-10-01"}),
+            ("docs/legal/lighthouse-terms.md", {"id": "L-1", "status": "draft", "audience": ["engineer"],
+                                                "last_reviewed": "2026-10-01"}),
+            ("docs/legal/fresh-terms.md", {"id": "L-2", "status": "draft", "audience": ["owner"],
+                                           "last_reviewed": "2026-11-20"}),
+            ("docs/guides/harbour-active.md", {"id": "G-2", "status": "active", "audience": ["owner"],
+                                               "last_reviewed": "2026-01-01"}),
+            ("docs/guides/engineer-draft.md", {"id": "G-3", "status": "draft", "audience": ["engineer"],
+                                               "last_reviewed": "2026-01-01"}),
+            ("docs/audits/2026-01-01-old/README.md", {"id": "A-1", "status": "draft", "audience": ["owner"],
+                                                      "last_reviewed": "2026-01-01"}),
+            ("docs/legal/undated.md", {"id": "L-3", "status": "draft", "audience": ["owner"]}),
+        ]
+        drafts = check_frontmatter.stale_drafts(pages, dt.date(2026, 12, 9))
+        self.assertEqual([(r["id"], r["days"]) for r in drafts], [("L-3", None), ("G-1", 69), ("L-1", 69)])
 
 
 class DocslibTest(unittest.TestCase):

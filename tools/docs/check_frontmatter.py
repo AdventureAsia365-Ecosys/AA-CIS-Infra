@@ -7,6 +7,9 @@ Default mode (CI, every docs PR):
   * catalog IDs must be unique (templates excluded, they share placeholder IDs);
   * (AA-1118) every runbook (docs/ops/runbooks/*.md) says whether it was tested: `last_tested` is a date, with
     `tested_where` and `tested_evidence` naming where it ran and what was tested, or the word `untested`;
+  * (AA-1282, the S300 audit L6) a page for the business owner (audience `owner`) or under docs/legal/ still in
+    `draft` with `last_reviewed` older than 60 days is a warning: owner and legal drafts must not go stale silently
+    (read them and set `active`, or review them again). Warning only; never an error;
   * exit 1 on any error.
 
 --freshness-report PATH (weekly schedule, warn-only):
@@ -49,6 +52,11 @@ SCHEMA_PATH = "docs/templates/frontmatter.schema.json"
 SCOPE = ["docs", "CONTEXT.md"]
 DEFAULT_REVIEW_DAYS = 90
 RUNBOOK_TEST_DAYS = 180
+# AA-1282: an owner or legal page left in draft longer than this (by last_reviewed) is a warning. A code constant like
+# the two windows above: the root repo has no admin settings registry (follow-up in docs/implementation-notes/AA-1282.md).
+DRAFT_OWNER_LEGAL_DAYS = 60
+# Dated records (audits) are drafts by nature and are never re-read: left out.
+DRAFT_SKIP_PREFIXES = ("docs/audits/", "docs/sessions/", "docs/archive/", "docs/linear-export/")
 # AA-1118 (S282 audit R12): a runbook states whether it was ever run; null or a missing key is not an answer.
 RUNBOOK_DIR = "docs/ops/runbooks/"
 UNTESTED = "untested"
@@ -201,6 +209,23 @@ def freshness(pages: list[tuple[str, dict]], today: dt.date) -> tuple[list[dict]
     return stale, untested
 
 
+def stale_drafts(pages: list[tuple[str, dict]], today: dt.date) -> list[dict]:
+    """Owner-audience and docs/legal/ pages still `draft` whose last_reviewed is more than DRAFT_OWNER_LEGAL_DAYS old."""
+    out = []
+    for relpath, data in pages:
+        if data.get("status") != "draft" or is_template(relpath) or relpath.startswith(DRAFT_SKIP_PREFIXES):
+            continue
+        if "owner" not in (data.get("audience") or []) and not relpath.startswith("docs/legal/"):
+            continue
+        reviewed = _parse_date(data.get("last_reviewed"))
+        age = (today - reviewed).days if reviewed else None
+        if age is None or age > DRAFT_OWNER_LEGAL_DAYS:
+            out.append({"path": relpath, "id": data.get("id"),
+                        "last_reviewed": reviewed.isoformat() if reviewed else "never", "days": age})
+    out.sort(key=lambda r: -(r["days"] or 10**6))
+    return out
+
+
 def write_report(path: Path, stale: list[dict], untested: list[dict], total: int, today: dt.date) -> None:
     lines = [
         "# Docs freshness report",
@@ -242,6 +267,10 @@ def main(argv: list[str] | None = None) -> int:
     pages, parse_errors = load_pages(root)
     errors = parse_errors + validate(root, pages)
     emit(errors, "error")
+    drafts = stale_drafts(pages, args.today)
+    emit([Finding(r["path"], 1, "Owner or legal draft gone stale",
+                  f"{r['id']}: still draft, last_reviewed {r['last_reviewed']} (over {DRAFT_OWNER_LEGAL_DAYS} days); "
+                  "read it and set status active, or review it again") for r in drafts], "warning")
 
     if args.freshness_report:
         stale, untested = freshness(pages, args.today)
@@ -252,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
               for r in untested], "warning")
         print(f"freshness: {len(pages)} pages, {len(stale)} past review, {len(untested)} runbooks untested")
 
-    print(f"front-matter: {len(pages)} pages checked, {len(errors)} errors")
+    print(f"front-matter: {len(pages)} pages checked, {len(errors)} errors, {len(drafts)} stale owner/legal drafts")
     return 1 if errors else 0
 
 
