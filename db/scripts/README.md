@@ -27,6 +27,9 @@ migration in its owner repo, not a script.
 - **Time limit:** the workflow waits 30 minutes for the task (3 × the ECS waiter). A script that runs longer
   keeps running after the job ends red with "still RUNNING"; split long work (e.g. one sampler snapshot per
   dispatch) instead of looping inside one run.
+- **Files:** the task runs on a read-only root filesystem (AA-1173): only `/tmp` is writable (a bind volume on the
+  task's disk). A temporary file goes under `/tmp` (`tempfile` does that by default); a relative path or anything
+  under `/app` fails with `Read-only file system`. The working directory is `/app`.
 - Standard library + what the CIS api image has (asyncpg, boto3). No app imports. The task role reads
   only the DSN secrets listed in `accounts/aa365/db_migrator.tf` and may put only `db-schema-dump/*`
   in the bronze bucket: a script cannot call Bedrock, read other secrets or write elsewhere.
