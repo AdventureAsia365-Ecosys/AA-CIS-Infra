@@ -192,6 +192,8 @@ crm_job_retention_dry_run = "false"
 # AA-1117 (S309, go-live gate GL-20; tech lead decision sec-Q12 of S295): the Terraform floors of the CRM hard deletes
 # and the audit retention are off on Dev, so the admin switches crm.retention.lifecycle_dry_run and
 # crm.retention.audit_dry_run (maker-checker, Settings page, default on = counts only) are the one gate left.
+# crm_lifecycle has no stop at 2x the previous run's count yet (DM-7.2): until AA-Partner builds it, the lifecycle
+# admin switch goes off only for one live run whose DRY RUN count the tech lead approved, and back on after it.
 crm_lifecycle_dry_run       = "false"
 crm_audit_retention_dry_run = "false"
 
