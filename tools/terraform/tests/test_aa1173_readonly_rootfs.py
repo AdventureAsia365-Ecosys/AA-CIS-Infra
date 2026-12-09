@@ -12,6 +12,7 @@ What must hold:
    bind volume is not writable for them); tmpfs carries no mode / uid / gid option (default 1777), a positive size
    within a small cap, and only allowed options. The root-run CIS image and DB Migrate use bind volumes at /tmp.
 5. The WordPress test sidecar of the Booking admin task is never merged with the switch.
+6. DB Migrate (S309, the last switch) runs without ECS Exec, so its fragment needs no SSM agent paths.
 
 Offline: reads the .tf files; no Terraform, no AWS. Run from the repo root:
     python3 -m pytest -p no:cacheprovider -q tools/terraform/tests/test_aa1173_readonly_rootfs.py
@@ -203,6 +204,23 @@ def test_exec_services_get_the_agent_paths():
         assert "enable_execute_command = false" in _resource(text, "aws_ecs_service", svc), svc
     for svc in ("api", "worker"):
         assert "enable_execute_command = true" in _resource(ECS_MAIN, "aws_ecs_service", svc), svc
+
+
+def test_db_migrate_runs_without_ecs_exec():
+    # AA-1173 (S309): the DB Migrate fragment carries no SSM agent volumes, which is only right while no migrator
+    # run-task turns ECS Exec on (the agent cannot start on a read-only root without /var/lib/amazon and
+    # /var/log/amazon). A run-task that adds the flag must add the agent paths to the fragment first.
+    assert "/var/lib/amazon" not in _local(ROOT_FILE, "db_migrate_readonly_root_container")
+    users = []
+    for d in (ROOT / ".github" / "workflows", ROOT / ".github" / "scripts"):
+        for p in sorted(d.iterdir()):
+            if p.suffix not in (".yml", ".yaml", ".sh"):
+                continue
+            text = p.read_text(encoding="utf-8")
+            if "migrator-task.sh" in text and "ecs run-task" in text:
+                users.append(p.name)
+                assert "enable-execute-command" not in text, p.name
+    assert {"db-migrate.yml", "db-schema-dump.yml", "migration-apply.yml", "job-idle-gate.sh"} <= set(users), users
 
 
 # --- 4. scratch mounts per image user --------------------------------------------------------------------------------
