@@ -153,10 +153,10 @@ class RoleTest(unittest.TestCase):
         self.assertIn('snapshot:awsbackup:*"]', DR)
         self.assertIn("resources = local.rds_dr_vaults", self.stmts["BackupVaults"])
         self.assertIn('"kms:GrantIsForAWSResource"', self.stmts["KmsGrantForAwsResource"])
-        # Resource "*" only for the reads.
+        # Resource "*" only for the reads and CopyFromBackupVault (read side of a copy; the target is BackupVaults).
         for sid, body in self.stmts.items():
             if 'resources = ["*"]' in body:
-                self.assertIn(sid, {"RdsDescribe", "TagRead"})
+                self.assertIn(sid, {"RdsDescribe", "TagRead", "BackupCopyFrom"})
 
 
 class AlertTest(unittest.TestCase):

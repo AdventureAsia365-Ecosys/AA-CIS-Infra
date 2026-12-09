@@ -188,12 +188,13 @@ data "aws_iam_policy_document" "rds_dr_backup" {
     resources = local.rds_dr_vaults
   }
 
-  # The managed policy grants CopyFromBackupVault on "*": the request is authorized on the recovery point (for RDS the
-  # snapshot ARN), so it is scoped to the awsbackup:* snapshots of the two regions here.
+  # As in the managed policy, on "*": the request is authorized on the source recovery point, whose ARN for RDS is the
+  # snapshot ARN rather than a backup recovery-point ARN; a narrower resource risks a failed copy found only live. It
+  # only reads from a vault; where the copy may go is limited by BackupVaults above (CopyIntoBackupVault).
   statement {
     sid       = "BackupCopyFrom"
     actions   = ["backup:CopyFromBackupVault"]
-    resources = local.rds_dr_snapshots
+    resources = ["*"]
   }
 
   statement {
