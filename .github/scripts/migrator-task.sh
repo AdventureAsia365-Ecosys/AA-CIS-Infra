@@ -26,6 +26,8 @@
 #                                       No AWS call (used by prepare and for a local check).
 #   migrator-task.sh check-base         stdin: describe-task-definition JSON; exit 1 with the reasons if it
 #                                       is not the Terraform shape above. No AWS call.
+#   migrator-task.sh invariant          stdin: describe-task-definition JSON; stdout: the fields prepare compares
+#                                       between the base and the registered revision. No AWS call (tests).
 #
 # Needs the job env CLUSTER and SERVICE, AWS credentials (aa-cis-infra-tf-apply: ecs:Register/Deregister/
 # Describe*/List* from AmazonECS_FullAccess, iam:PassRole on aa-*-dev-* from IAMRoleManageStack, ec2:Describe*
@@ -100,11 +102,15 @@ pick_base() {
   fail "no ACTIVE revision of $FAMILY with the :latest placeholder image (X1 S11 Terraform)"
 }
 
-# What must not change between the base revision and the registered one (besides the image).
+# What must not change between the base revision and the registered one (besides the image). AA-1173 (S309): the
+# read-only root filesystem and its scratch mounts (task volumes, container mountPoints / linuxParameters) are part of
+# it, so a per-run copy can never run the image with a writable root while the Terraform revision is read-only.
 invariant() {
   jq -S '.taskDefinition | {family, taskRoleArn, executionRoleArn, networkMode, cpu, memory,
-         requiresCompatibilities, container: (.containerDefinitions[0]
-           | {name, command, secrets, environment, logConfiguration})}'
+         requiresCompatibilities, volumes: (.volumes // []), container: (.containerDefinitions[0]
+           | {name, command, secrets, environment, logConfiguration,
+              readonlyRootFilesystem: (.readonlyRootFilesystem // false), mountPoints: (.mountPoints // []),
+              linuxParameters})}'
 }
 
 prepare() {
@@ -163,5 +169,6 @@ case "${1:-}" in
   deregister) deregister "${2:-}" ;;
   render) render "${2:-}" ;;
   check-base) check_base ;;
-  *) fail "usage: $0 prepare | deregister <arn> | render <image> | check-base" ;;
+  invariant) invariant ;;
+  *) fail "usage: $0 prepare | deregister <arn> | render <image> | check-base | invariant" ;;
 esac

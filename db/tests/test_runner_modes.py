@@ -825,6 +825,56 @@ class MigratorTaskScriptTest(unittest.TestCase):
         want["containerDefinitions"] = [dict(want["containerDefinitions"][0], image=image)]
         self.assertEqual(got, want)
 
+    def _readonly_base(self):
+        """BASE with the AA-1173 switch on, as accounts/aa365/ecs_readonly_rootfs.tf renders it (bind volume /tmp)."""
+        td = json.loads(json.dumps(self.BASE))
+        td["taskDefinition"]["volumes"] = [{"name": "tmp", "host": {}}]
+        td["taskDefinition"]["containerDefinitions"][0].update(
+            readonlyRootFilesystem=True,
+            mountPoints=[{"sourceVolume": "tmp", "containerPath": "/tmp", "readOnly": False}])
+        return td
+
+    def test_render_keeps_the_read_only_root_and_its_volume(self):
+        # AA-1173 (S309): the per-run copy must run read-only like the Terraform revision.
+        base = self._readonly_base()
+        r = self.sh("render", "img:dev-0123abc", stdin=json.dumps(base))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout)
+        self.assertEqual(got["volumes"], base["taskDefinition"]["volumes"])
+        c0 = got["containerDefinitions"][0]
+        self.assertIs(c0["readonlyRootFilesystem"], True)
+        self.assertEqual(c0["mountPoints"], base["taskDefinition"]["containerDefinitions"][0]["mountPoints"])
+        self.assertEqual(self.sh("check-base", stdin=json.dumps(base)).returncode, 0)
+
+    def test_invariant_covers_the_read_only_root(self):
+        # prepare refuses a registered copy whose invariant differs from the base: dropping the read-only root, the
+        # volume or the mount point must change it; the image alone must not.
+        base = self._readonly_base()
+
+        def inv(td):
+            r = self.sh("invariant", stdin=json.dumps(td))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return json.loads(r.stdout)
+
+        want = inv(base)
+        same = json.loads(json.dumps(base))
+        same["taskDefinition"]["containerDefinitions"][0]["image"] = "img:dev-0123abc"
+        self.assertEqual(inv(same), want)
+        drops = {
+            "writable root": lambda t, c: c.pop("readonlyRootFilesystem"),
+            "no volume": lambda t, c: t.update(volumes=[]),
+            "no mount": lambda t, c: c.pop("mountPoints"),
+            "tmpfs added": lambda t, c: c.update(linuxParameters={"tmpfs": [{"containerPath": "/x", "size": 8}]}),
+        }
+        for name, edit in drops.items():
+            with self.subTest(name):
+                td = json.loads(json.dumps(base))
+                edit(td["taskDefinition"], td["taskDefinition"]["containerDefinitions"][0])
+                self.assertNotEqual(inv(td), want)
+        # Switch off (the Terraform shape before AA-1173): missing fields read as their defaults.
+        self.assertEqual(inv(self.BASE)["container"]["readonlyRootFilesystem"], False)
+        self.assertEqual(inv(self.BASE)["volumes"], [])
+
     def test_render_refuses_an_unexpected_container_layout(self):
         bad = json.loads(json.dumps(self.BASE))
         bad["taskDefinition"]["containerDefinitions"][0]["name"] = "api"

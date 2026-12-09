@@ -160,6 +160,9 @@ test_wp_service_attached = false
 # CIS api + worker, CRM api + web, CIS admin, Booking admin, TripPlanner web, DB Migrate (last: its next run uses the
 # new revision at once). Each other switch reaches its task at the next deploy of its app. A key set back to false
 # (and an apply) is the rollback; the next deploy of that app copies the writable revision.
+# S309: DB Migrate on, the last workload: every main container of the cluster now runs read-only (the WordPress test
+# sidecar stays writable by design). Its rollback is the same line set to false + an apply; the next DB Migrate /
+# Schema Dump / probe run then copies the writable revision.
 ecs_readonly_root_filesystem = {
   booking_api     = true
   cis_api         = true
@@ -169,6 +172,7 @@ ecs_readonly_root_filesystem = {
   cis_admin       = true
   booking_admin   = true
   tripplanner_web = true
+  db_migrate      = true
 }
 
 # AA-1092 (S278 audit M24, pre-PII): the shared REGIONAL web ACL (modules/waf) on the CIS and Booking REST API stages,
