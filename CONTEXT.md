@@ -348,9 +348,12 @@ accounts/
     security_cloudtrail.tf        (AA-873 PR 2, S255: KMS key alias/aa-cis-<env>-cloudtrail (rotation, App=shared,
                                    CloudTrail GenerateDataKey for this trail only, no account-wide decrypt), trail
                                    bucket versioning + Object Lock GOVERNANCE 365 days on the existing bucket (no
-                                   replacement: provider probe). observability.tf: aws_cloudtrail.main multi-region +
-                                   kms_key_id; bucket lifecycle = noncurrent 400 d + multipart cleanup (the old Deep
-                                   Archive rule never ran: files < 128 KB). ~1.25 USD/month)
+                                   replacement: provider probe). observability.tf: bucket lifecycle = noncurrent 400 d
+                                   + multipart cleanup (the old Deep Archive rule never ran: files < 128 KB). S309
+                                   (OC-102): the account's own trail aws_cloudtrail.main is removed, the organization
+                                   trail aa-org-trail (management account) logs this account and feeds every
+                                   CloudTrail EventBridge rule; bucket, key, versioning and Object Lock stay until the
+                                   last object's retention ends. ~1.25 USD/month)
     security_sso_signin.tf        (AA-1022 / AA-873 N17, S263: rules aa-sec-<env>-sso-admin-signin-{administratoraccess,
                                    aa-admin} on AssumeRoleWithSAML for the AWSReservedSSO_<set>_* roles of the two
                                    administrator permission sets (state ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS:

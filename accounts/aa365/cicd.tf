@@ -233,7 +233,10 @@ locals {
       Resource = "*"
     },
     {
-      # AA-286 — aws_cloudtrail.main. Exact action list confirmed against
+      # AA-286 — the account's own trail aws_cloudtrail.main, removed in S309 (ops calendar OC-102: the
+      # organization trail logs this account; the delete is a CI apply, SCP aa-scp-protect-audit-billing denies
+      # DeleteTrail outside the exempt roles). The list stays: a rollback re-creates that trail through CI.
+      # Exact action list confirmed against
       # the terraform-provider-aws source (internal/service/cloudtrail/
       # trail.go) so plan/refresh (Describe/Get*) and full apply lifecycle
       # (Create/Update/Delete/StartLogging/StopLogging/PutEventSelectors/
