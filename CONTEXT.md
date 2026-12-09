@@ -244,6 +244,14 @@ accounts/
                                    re-created instance (final snapshot); DRY_RUN default "true", max 3
                                    deletions per run; lambda_src/rds_snapshot_expiry + _tests,
                                    .github/workflows/rds-snapshot-expiry-test.yml)
+    rds_backup_dr.tf              (AA-1269, S309 D7: weekly AWS Backup snapshot of aa-cis-dev-db (Sunday 05:00
+                                   UTC) into vault aa-cis-dev-rds-dr-source (us-west-1, kept 1 d) with a copy action to
+                                   aa-cis-dev-rds-dr-copy (us-west-2, kept 14 d = 2 copies; on that region's aws/rds key,
+                                   no customer key, no vault lock); behind rds_backup_dr_enabled (off in code, on in
+                                   terraform.tfvars); service role aa-cis-dev-rds-dr-backup (RDS snapshot + copy only);
+                                   alert aa-sec-dev-rds-dr-failed (ticket) + a us-west-2 forward rule; ~1.3 USD/month at
+                                   most. CI grants: cicd_crm.tf BackupDr* (bootstrap). Restore drill: root
+                                   docs/ops/runbooks/restore-rds-pitr.md)
     identity.tf, identity_variables.tf (AA-703, root ADR 0006: Cognito pools aa-workforce-dev /
                                    aa-external-dev, app clients (the Preview-only cis-admin-preview /
                                    booking-staff-preview of AA-911 D-1 were deleted at the Vercel
@@ -1186,8 +1194,9 @@ makes CI Terraform Plan fail with 403.
     store registry `tools/terraform/backup_retention_stores.json` (promise 35 days, ceiling 30 days; the RDS instance,
     the snapshot expiry, the DB Migrate snapshot tag, 9 versioned buckets, 4 log groups, and an exempt list with
     reasons, the bronze `archive/` prefix included) and fails when a window is above the ceiling, a listed bucket has
-    no whole-bucket expiry of older versions, or an exempt prefix no longer matches a lifecycle rule. `--live` reads the account read-only (snapshot ages, automated backups, bucket lifecycles, log groups,
-    AWS Backup plans) for an audit or after an apply.
+    no whole-bucket expiry of older versions, an exempt prefix no longer matches a lifecycle rule, or (AA-1269) a rule
+    or copy action of any `aws_backup_plan` has no `delete_after` within the ceiling. `--live` reads the account read-only (snapshot ages, automated backups, bucket lifecycles, log groups,
+    AWS Backup plans and their copy actions) for an audit or after an apply.
   - **Workflow Lint (S271 lessons guard G15):** `workflow-lint.yml` runs a pinned, checksum-verified actionlint and
     `.github/scripts/workflow_lint.py` (no sensitive `vars.*`, Playwright jobs on `ubuntu-24.04`, `npm ci` only with a
     tracked lockfile) on every workflow change. Not a required check yet.
