@@ -253,3 +253,33 @@ variable "crm_job_retention_dry_run" {
     error_message = "crm_job_retention_dry_run must be \"true\" or \"false\"."
   }
 }
+
+# AA-1117 (S309, go-live gate GL-20; tech lead decision sec-Q12 of S295: "floors off, the admin switch stays the second
+# gate"): the Terraform floors under the CRM admin switches crm.retention.lifecycle_dry_run (env LIFECYCLE_DRY_RUN:
+# every hard delete of agency data, the daily crm_lifecycle run, an erasure and an offboarding erase) and
+# crm.retention.audit_dry_run (env AUDIT_RETENTION_DRY_RUN: the daily drop of audit partitions past 12 months; both
+# Object Lock copies stay). "true" (default): counts only, whatever the admin switch says. "false": the admin switch
+# decides (maker-checker on the Settings page, default on = counts only). Dev sets "false" in terraform.tfvars; any new
+# environment starts at "true" until a human turns it off (DM-7.2). Declared identically in the root
+# (accounts/aa365/crm_variables.tf) and passed through. The next AA-Partner deploy carries the new revision.
+variable "crm_lifecycle_dry_run" {
+  description = "AA-1117: \"false\" (exact string) lets the CRM admin switch turn the hard deletes of agency data live (LIFECYCLE_DRY_RUN); \"true\" keeps them counting only"
+  type        = string
+  default     = "true"
+
+  validation {
+    condition     = contains(["true", "false"], var.crm_lifecycle_dry_run)
+    error_message = "crm_lifecycle_dry_run must be \"true\" or \"false\"."
+  }
+}
+
+variable "crm_audit_retention_dry_run" {
+  description = "AA-1117: \"false\" (exact string) lets the CRM admin switch turn the audit partition retention live (AUDIT_RETENTION_DRY_RUN); \"true\" keeps it reporting only"
+  type        = string
+  default     = "true"
+
+  validation {
+    condition     = contains(["true", "false"], var.crm_audit_retention_dry_run)
+    error_message = "crm_audit_retention_dry_run must be \"true\" or \"false\"."
+  }
+}

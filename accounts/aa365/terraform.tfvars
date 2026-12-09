@@ -189,6 +189,12 @@ waf_protect_rest_api_stages = true
 # crm.retention.job_dry_run (maker-checker, Settings page) still has to be turned off as well.
 crm_job_retention_dry_run = "false"
 
+# AA-1117 (S309, go-live gate GL-20; tech lead decision sec-Q12 of S295): the Terraform floors of the CRM hard deletes
+# and the audit retention are off on Dev, so the admin switches crm.retention.lifecycle_dry_run and
+# crm.retention.audit_dry_run (maker-checker, Settings page, default on = counts only) are the one gate left.
+crm_lifecycle_dry_run       = "false"
+crm_audit_retention_dry_run = "false"
+
 # AA-873 G7 (S309, tech lead approved 09/12/2026): GuardDuty on now on Dev (~15-20 USD/month, quote in
 # security_guardduty.tf) to measure cost and detection before prod. Read get-usage-statistics after 7 days.
 guardduty_enabled = true
