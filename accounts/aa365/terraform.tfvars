@@ -200,3 +200,9 @@ rds_backup_dr_enabled = true
 # Keeps the AWS Backup role and the vaults when the line above is turned off, so the expiring copies are still deleted
 # (two-step turn-off in the rds_backup_dr.tf header). Set false only once both vaults hold no recovery point.
 rds_backup_dr_keep_role = true
+
+# AA-842 (S309 pilot, tech lead decision G11): the CIS span log group (/ecs/aa-cis-dev/llm-spans, 30 days) and the CIS
+# task role's grant to send AI gateway spans to the X-Ray OTLP endpoint into it (llm_tracing.tf). The app traces only
+# while its admin setting cis.llm.tracing_enabled is on (off by default). The IAM part is a local admin apply (no
+# iam:CreatePolicy on the CI apply role): targeted apply right after merge, before any CI apply. Estimate < 2 USD/month.
+cis_llm_tracing_enabled = true
