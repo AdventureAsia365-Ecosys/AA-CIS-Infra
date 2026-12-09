@@ -401,7 +401,7 @@ resource "aws_iam_role_policy" "crm_ecs_task" {
 # key ARN, so the public app repo never needs the account id; the app stores the ARN KMS returns per wrapped DEK);
 # DOCUMENTS_BUCKET (AA-937): the documents bucket name (task role grant CrmDocumentsObjects above);
 # AUDIT_BUCKET_COMPLIANCE / AUDIT_BUCKET_GOVERNANCE / AUDIT_RETENTION_DRY_RUN (AA-940): the two audit tiers and the
-# retention dry run; LIFECYCLE_DRY_RUN (AA-942): every hard delete of agency data (daily crm_lifecycle run, erasure,
+# retention dry run (var.crm_audit_retention_dry_run, AA-1117); LIFECYCLE_DRY_RUN (AA-942, var.crm_lifecycle_dry_run): every hard delete of agency data (daily crm_lifecycle run, erasure,
 # offboarding erase) only counts while "true"; turning it off is an ops decision (DM-7.2), like JOB_RETENTION_DRY_RUN.
 # PARTNER_ACCOUNT_CLEANUP_DRY_RUN (S263, AA-939 follow-up; root ADR 0006b amendment A1): the daily crm_partner_accounts
 # clean-up and the one a test agency's delete queues delete never-signed-in partner-pool accounts nobody needs
@@ -464,7 +464,7 @@ resource "aws_ecs_task_definition" "crm_api" {
       { name = "DB_SSL", value = "require" },
       { name = "WORKER_ENABLED", value = "true" },
       { name = "JOB_RETENTION_DRY_RUN", value = var.crm_job_retention_dry_run },
-      { name = "LIFECYCLE_DRY_RUN", value = "true" },
+      { name = "LIFECYCLE_DRY_RUN", value = var.crm_lifecycle_dry_run },
       # AA-1093 stage 2: the CRM step of the tenant erasure saga applies only while this is "true" (default "false").
       { name = "TENANT_ERASE_APPLY_ENABLED", value = var.crm_tenant_erase_apply_enabled },
       { name = "PARTNER_ACCOUNT_CLEANUP_DRY_RUN", value = "false" },
@@ -483,7 +483,7 @@ resource "aws_ecs_task_definition" "crm_api" {
       # the daily audit retention only reports partitions it would drop until a human turns the dry run off (DM-7.2).
       { name = "AUDIT_BUCKET_COMPLIANCE", value = aws_s3_bucket.crm["audit-c"].bucket },
       { name = "AUDIT_BUCKET_GOVERNANCE", value = aws_s3_bucket.crm["audit-g"].bucket },
-      { name = "AUDIT_RETENTION_DRY_RUN", value = "true" },
+      { name = "AUDIT_RETENTION_DRY_RUN", value = var.crm_audit_retention_dry_run },
       # AA-978: the CIS membership feed (crm_membership_pull); credentials in the secret M2M_CLIENT below.
       { name = "CIS_API_URL", value = var.crm_cis_api_url },
       # AA-947: booking.b2b.v1 (crm_booking_sync, the AA product look-up); the same M2M_CLIENT secret.

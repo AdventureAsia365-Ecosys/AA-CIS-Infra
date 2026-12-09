@@ -180,6 +180,9 @@ module "environment" {
   crm_tenant_erase_apply_enabled = var.crm_tenant_erase_apply_enabled
   # AA-1112 (S284): the Terraform floor of the CRM job-row retention (default "true", Dev "false" in terraform.tfvars).
   crm_job_retention_dry_run = var.crm_job_retention_dry_run
+  # AA-1117 (S309, GL-20): the Terraform floors of the CRM hard deletes and the audit retention (default "true").
+  crm_lifecycle_dry_run       = var.crm_lifecycle_dry_run
+  crm_audit_retention_dry_run = var.crm_audit_retention_dry_run
 
   # Booking settings (booking_variables.tf of this root, passed through unchanged).
   booking_github_repo_id     = var.booking_github_repo_id
