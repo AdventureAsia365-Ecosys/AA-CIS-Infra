@@ -188,3 +188,7 @@ waf_protect_rest_api_stages = true
 # AA-1112 (S284, tech lead approved 18/11/2026): the CRM job-row retention may run live on Dev; the admin switch
 # crm.retention.job_dry_run (maker-checker, Settings page) still has to be turned off as well.
 crm_job_retention_dry_run = "false"
+
+# AA-873 G7 (S309, tech lead approved 09/12/2026): GuardDuty on now on Dev (~15-20 USD/month, quote in
+# security_guardduty.tf) to measure cost and detection before prod. Read get-usage-statistics after 7 days.
+guardduty_enabled = true
