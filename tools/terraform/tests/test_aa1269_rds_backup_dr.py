@@ -176,6 +176,25 @@ class AlertTest(unittest.TestCase):
         self.assertIn("arn       = aws_sns_topic.alerts.arn", self.target)
         self.assertIn("${local.runbook_suffix.restore_pitr}", self.target)
 
+    def test_template_reads_only_quote_free_fields(self):
+        # EventBridge does not escape input-path values inside the quoted template; AWS's failed-job events quote text
+        # in detail.statusMessage, which would make the SNS input invalid JSON and lose the mail.
+        paths = dict(re.findall(r'(?m)^\s*(\w+)\s*=\s*"(\$\.[^"]+)"', _code(self.target)))
+        self.assertEqual(
+            set(paths.values()),
+            {"$.detail-type", "$.detail.state", "$.detail.backupJobId", "$.detail.copyJobId", "$.time", "$.region"},
+        )
+        self.assertNotIn("statusMessage", _code(self.target))
+        template = re.search(r'(?m)^\s*input_template\s*=\s*(.+)$', self.target).group(1)
+        for var in re.findall(r"<(\w+)>", template):
+            self.assertIn(var, paths, f"template variable <{var}> has an input path")
+
+    def test_template_points_at_the_rerun_procedure(self):
+        # AWS Backup has no "run the plan now": an on-demand job skips the copy action, so the mail names the runbook
+        # section that re-runs both steps with lifecycles.
+        self.assertIn("'Re-run a missed weekly copy'", self.target)
+        self.assertNotIn("on-demand run of the plan", self.target)
+
     def test_forward_from_second_region(self):
         rule = _block(DR, 'resource "aws_cloudwatch_event_rule" "rds_dr_forward_usw2"')
         target = _block(DR, 'resource "aws_cloudwatch_event_target" "rds_dr_forward_usw2"')

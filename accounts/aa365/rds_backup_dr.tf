@@ -325,14 +325,20 @@ resource "aws_cloudwatch_event_target" "rds_dr_failed" {
   arn       = aws_sns_topic.alerts.arn
 
   input_transformer {
+    # Only fields that never carry a double quote: EventBridge does not escape input-path values inside a quoted
+    # template, and AWS's own failed-job events quote text in detail.statusMessage, which would make the target input
+    # invalid JSON and lose the mail (FailedInvocations). The job id leads to the reason in the console. Each event has
+    # only one of the two ids; the other variable is not created (EventBridge user guide, "Common issues with
+    # transforming input"), so the mail shows it empty or as its bare placeholder, never anything with a quote.
     input_paths = {
-      kind  = "$.detail-type"
-      state = "$.detail.state"
-      msg   = "$.detail.statusMessage"
-      time  = "$.time"
-      where = "$.region"
+      kind       = "$.detail-type"
+      state      = "$.detail.state"
+      backup_job = "$.detail.backupJobId"
+      copy_job   = "$.detail.copyJobId"
+      time       = "$.time"
+      where      = "$.region"
     }
-    input_template = "\"[aa-rds-dr] ${module.rds.db_identifier}: <kind> <state> in <where> at <time>: <msg>. The weekly copy to ${local.rds_dr_region} did not land; the previous copy (at most ${var.rds_backup_dr_copy_retention_days} days old) is still there. Read the job in the AWS Backup console (Jobs), fix the cause, then start an on-demand run of the plan ${local.rds_dr_prefix}-weekly.${local.runbook_suffix.restore_pitr}\""
+    input_template = "\"[aa-rds-dr] ${module.rds.db_identifier}: <kind> <state> in <where> at <time>, backup job <backup_job> / copy job <copy_job>. The weekly copy to ${local.rds_dr_region} did not land; the previous copy (at most ${var.rds_backup_dr_copy_retention_days} days old) is still there. Read the reason of that job in the AWS Backup console (Jobs, ${var.aws_region}), fix the cause, then follow the runbook section 'Re-run a missed weekly copy' (an on-demand backup job does not run the plan's copy action).${local.runbook_suffix.restore_pitr}\""
   }
 }
 
