@@ -31,6 +31,13 @@
 # (AWS Backup developer guide, "Encryption for copies to a different account or AWS Region"). No customer managed key:
 # it would add 1 USD/month (half the budget) and is needed only for a cross-account copy (prod, root DM-9.6). The same
 # key on every copy is also what keeps the cross-region copies incremental.
+# LIMIT (review of the fix pass): the copy is a byte copy of the database, and the field-encrypted columns in it open
+# only with keys that live in us-west-1 alone: every CRM personal field (per-tenant data keys in crm.tenant_key, wrapped
+# by aws_kms_key.crm_data, modules/environment/crm_data.tf) and the Booking supplier bank accounts (data keys wrapped
+# by aws_kms_key.booking_supplier_bank). Neither key is multi-Region. While us-west-1 KMS answers, a restored copy reads
+# in full; after a loss of the whole region, CRM client fields and bank accounts in it cannot be decrypted, so until
+# those keys have a us-west-2 replica (a new multi-Region key and a re-wrap of the data keys, follow-up before the prod
+# DM-9.6 target) the copy protects the plaintext schemas only. The drill counts rows and cannot show this.
 #
 # RETENTION: weekly copies kept 14 days = two copies most of the time (three for at most a day while the oldest
 # expires). If one weekly copy fails, the previous one (up to 14 days old) is still there while the alert below is
@@ -56,14 +63,31 @@
 # BOOTSTRAP: the CI apply role has no backup:* grant before this change. cicd_crm.tf (Sids BackupDr*, placed there for
 # room under the managed-policy size limit) adds them; that policy is a bootstrap object, so it is applied locally first:
 #   terraform plan / apply -target=aws_iam_policy.tf_apply_crm   (local, aa365-sso, from main after merge)
-# then the CI Terraform Apply (root aa365) creates the rest. Turning the flag off later: AWS Backup refuses to delete a
-# vault that still holds recovery points, so either wait for them to expire (14 days) or delete them by hand first.
+# then the CI Terraform Apply (root aa365) creates the rest.
+#
+# TURNING IT OFF (two steps): AWS Backup deletes an expired RDS recovery point as the IAM role that created it
+# (rds:DeleteDBSnapshot of the policy below). If that role is gone, the points go to state EXPIRED and stay, billed,
+# with no end (above the DM-9.7 ceiling; the CI role has no DeleteRecoveryPoint), and the vaults cannot be deleted. So
+# the role, its policy and the two vaults count on rds_dr_keep (rds_backup_dr_enabled OR rds_backup_dr_keep_role), not
+# on the plan flag alone:
+#   1. rds_backup_dr_enabled = false (keep rds_backup_dr_keep_role = true): the plan, the selection and the alerts go;
+#      the points keep expiring on their lifecycle, as the role that is still there.
+#   2. After the longest window (14 days), once
+#        aws backup list-recovery-points-by-backup-vault --backup-vault-name aa-cis-dev-rds-dr-source ... (us-west-1)
+#        aws backup list-recovery-points-by-backup-vault --backup-vault-name aa-cis-dev-rds-dr-copy ... (us-west-2)
+#      both return no point: rds_backup_dr_keep_role = false removes the role, its policy and the vaults.
 #
 # RESTORE DRILL: root docs/ops/runbooks/restore-rds-pitr.md, section "Restore from the cross-region copy".
 # =============================================================================
 
 variable "rds_backup_dr_enabled" {
   description = "AA-1269: weekly AWS Backup copy of the RDS instance to the second region (us-west-2). Off by default; terraform.tfvars turns it on for Dev"
+  type        = bool
+  default     = false
+}
+
+variable "rds_backup_dr_keep_role" {
+  description = "AA-1269: keep the AWS Backup service role, its policy and the two vaults after rds_backup_dr_enabled is turned off, so AWS Backup can still delete the expiring recovery points as that role. Set false only when both vaults hold no recovery point (header, TURNING IT OFF)"
   type        = bool
   default     = false
 }
@@ -105,6 +129,7 @@ variable "rds_backup_dr_source_retention_days" {
 
 locals {
   rds_dr_on        = var.rds_backup_dr_enabled
+  rds_dr_keep      = var.rds_backup_dr_enabled || var.rds_backup_dr_keep_role # role, policy, vaults: outlive the plan
   rds_dr_prefix    = "${local.name_prefix}-rds-dr"
   rds_dr_region    = "us-west-2" # the aws.us_west_2 provider (versions.tf); a provider region cannot come from a variable
   rds_dr_tags      = merge(local.shared_tags, { Component = "db", Issue = "AA-1269", DataClassification = "restricted" })
@@ -116,14 +141,14 @@ locals {
 
 # ── Vaults (AWS managed key aws/backup; the RDS copy itself is on the target region's aws/rds key, see header) ──────
 resource "aws_backup_vault" "rds_dr_source" {
-  count = local.rds_dr_on ? 1 : 0
+  count = local.rds_dr_keep ? 1 : 0
 
   name = "${local.rds_dr_prefix}-source"
   tags = local.rds_dr_tags
 }
 
 resource "aws_backup_vault" "rds_dr_copy" {
-  count    = local.rds_dr_on ? 1 : 0
+  count    = local.rds_dr_keep ? 1 : 0
   provider = aws.us_west_2
 
   name = "${local.rds_dr_prefix}-copy"
@@ -147,7 +172,7 @@ data "aws_iam_policy_document" "rds_dr_assume" {
 }
 
 resource "aws_iam_role" "rds_dr_backup" {
-  count = local.rds_dr_on ? 1 : 0
+  count = local.rds_dr_keep ? 1 : 0
 
   name                 = "${local.rds_dr_prefix}-backup"
   description          = "AA-1269: AWS Backup weekly snapshot of ${module.rds.db_identifier} and its copy to ${local.rds_dr_region}"
@@ -230,7 +255,7 @@ data "aws_iam_policy_document" "rds_dr_backup" {
 }
 
 resource "aws_iam_role_policy" "rds_dr_backup" {
-  count = local.rds_dr_on ? 1 : 0
+  count = local.rds_dr_keep ? 1 : 0
 
   name   = "rds-dr-backup-and-copy"
   role   = aws_iam_role.rds_dr_backup[0].id

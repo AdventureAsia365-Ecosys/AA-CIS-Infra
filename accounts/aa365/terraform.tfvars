@@ -197,3 +197,6 @@ guardduty_enabled = true
 # weekly AWS Backup copy of aa-cis-dev-db to us-west-2, copies kept 14 days. Needs the bootstrap apply of
 # aws_iam_policy.tf_apply_crm (cicd_crm.tf, BackupDr* grants) before the CI apply.
 rds_backup_dr_enabled = true
+# Keeps the AWS Backup role and the vaults when the line above is turned off, so the expiring copies are still deleted
+# (two-step turn-off in the rds_backup_dr.tf header). Set false only once both vaults hold no recovery point.
+rds_backup_dr_keep_role = true

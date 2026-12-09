@@ -1,6 +1,8 @@
 """AA-1269 (S309, tech lead decision D7, option A): offline guards for the weekly RDS copy to a second region.
 
-1. Behind a flag: off in code, on in terraform.tfvars; every resource of rds_backup_dr.tf is counted on it.
+1. Behind a flag: off in code, on in terraform.tfvars; every resource of rds_backup_dr.tf is counted on it, except the
+   role, its policy and the vaults, counted on the flag OR rds_backup_dr_keep_role (on in tfvars) so a turn-off keeps
+   the role AWS Backup deletes the expiring recovery points as (two-step turn-off, file header).
 2. AWS Backup: one plan, one weekly rule into a us-west-1 vault, one copy_action into a us-west-2 vault (the aws.us_west_2
    provider); both lifecycles are variables, the copy one 8..30 days and never above the backup ceiling variable
    (root DM-9.7); no vault lock (option B was not chosen); no customer managed key (the copy lands on the target
@@ -66,13 +68,30 @@ class FlagTest(unittest.TestCase):
         self.assertRegex(TFVARS, r"(?m)^rds_backup_dr_enabled\s*=\s*true\s*$")
         self.assertIn("rds_dr_on        = var.rds_backup_dr_enabled", DR)
 
+    # Counted on rds_dr_keep (the flag OR rds_backup_dr_keep_role), never on the plan flag alone: AWS Backup deletes an
+    # expired RDS recovery point as this role; without it the points stay EXPIRED and billed with no end (DM-9.7).
+    KEPT = {("aws_backup_vault", "rds_dr_source"), ("aws_backup_vault", "rds_dr_copy"),
+            ("aws_iam_role", "rds_dr_backup"), ("aws_iam_role_policy", "rds_dr_backup")}
+
     def test_every_resource_is_counted_on_the_flag(self):
         code = _code(DR)
         resources = re.findall(r'(?m)^resource "([^"]+)" "([^"]+)" \{', code)
         self.assertGreaterEqual(len(resources), 10)
+        self.assertTrue(self.KEPT <= set(resources))
         for kind, name in resources:
             body = _block(code, f'resource "{kind}" "{name}"')
-            self.assertRegex(body, r"(?m)^\s*count\s*=\s*local\.rds_dr_on \? 1 : 0$", f"{kind}.{name}")
+            flag = "rds_dr_keep" if (kind, name) in self.KEPT else "rds_dr_on"
+            self.assertRegex(body, rf"(?m)^\s*count\s*=\s*local\.{flag} \? 1 : 0$", f"{kind}.{name}")
+
+    def test_role_and_vaults_outlive_the_plan(self):
+        self.assertIn("rds_dr_keep      = var.rds_backup_dr_enabled || var.rds_backup_dr_keep_role", DR)
+        self.assertEqual(_default("rds_backup_dr_keep_role"), "false")
+        # Set in tfvars now, so turning rds_backup_dr_enabled off alone never takes the role with it.
+        self.assertRegex(TFVARS, r"(?m)^rds_backup_dr_keep_role\s*=\s*true\s*$")
+        role = _block(_code(DR), 'resource "aws_iam_role" "rds_dr_backup"')
+        self.assertNotIn("rds_dr_on", role)
+        self.assertIn("TURNING IT OFF (two steps)", DR)
+        self.assertIn("list-recovery-points-by-backup-vault", DR)
 
 
 class PlanTest(unittest.TestCase):

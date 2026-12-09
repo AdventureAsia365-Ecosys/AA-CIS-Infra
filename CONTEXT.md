@@ -248,7 +248,10 @@ accounts/
                                    UTC) into vault aa-cis-dev-rds-dr-source (us-west-1, kept 1 d) with a copy action to
                                    aa-cis-dev-rds-dr-copy (us-west-2, kept 14 d = 2 copies; on that region's aws/rds key,
                                    no customer key, no vault lock); behind rds_backup_dr_enabled (off in code, on in
-                                   terraform.tfvars); service role aa-cis-dev-rds-dr-backup (RDS snapshot + copy only);
+                                   terraform.tfvars); service role aa-cis-dev-rds-dr-backup (RDS snapshot + copy only;
+                                   it and the vaults also stay while rds_backup_dr_keep_role, two-step turn-off: AWS
+                                   Backup expires the points as that role); CRM and Booking field ciphertext in the copy
+                                   needs the us-west-1-only KMS keys (no multi-Region replica yet);
                                    alert aa-sec-dev-rds-dr-failed (ticket) + a us-west-2 forward rule; ~1.3 USD/month at
                                    most. CI grants: cicd_crm.tf BackupDr* (bootstrap). Restore drill: root
                                    docs/ops/runbooks/restore-rds-pitr.md)
