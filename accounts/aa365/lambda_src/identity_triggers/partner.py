@@ -11,7 +11,8 @@ never has). The trigger writes one JSON line to its own log group (365 days, ide
 Any other trigger source logs ``partner_post_confirmation`` with the same fields. Never the e-mail address, never a
 code. The trigger only logs: no Cognito call, no configuration. It fails OPEN (unlike the sign-in triggers): the
 password is already set when it runs, so an error here must never turn a finished reset into an error page; an
-unexpected event shape is logged as ``partner_post_confirmation_error``.
+unexpected event shape is logged as ``partner_post_confirmation_unreadable``. The name deliberately does not end in
+``_error``: the shared ``*_error`` metric filter feeds the paging alarm for fail-closed triggers, and this one fails open.
 """
 
 from __future__ import annotations
@@ -35,5 +36,5 @@ def post_confirmation(event: dict, context: Any = None) -> dict:
         name = "password_reset_completed" if source == RESET_SOURCE else "partner_post_confirmation"
         log(name, sub=_text(attrs.get("sub")), client=_text(caller.get("clientId")), source=source)
     except Exception as exc:  # noqa: BLE001 — fail open: the password is already set
-        log("partner_post_confirmation_error", error=type(exc).__name__)
+        log("partner_post_confirmation_unreadable", error=type(exc).__name__)
     return event

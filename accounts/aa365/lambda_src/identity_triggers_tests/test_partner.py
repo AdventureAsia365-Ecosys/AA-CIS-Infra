@@ -47,7 +47,15 @@ def test_another_source_is_logged_under_its_own_name(capsys):
 def test_an_odd_event_never_fails_the_reset(capsys):
     odd = {"triggerSource": 7, "request": {"userAttributes": "nope"}, "callerContext": None}
     assert partner.post_confirmation(odd) is odd
-    assert [line["event"] for line in lines(capsys)] == ["partner_post_confirmation_error"]
+    assert [line["event"] for line in lines(capsys)] == ["partner_post_confirmation_unreadable"]
     empty = {}
     assert partner.post_confirmation(empty) is empty
     assert lines(capsys) == [{"event": "partner_post_confirmation", "sub": None, "client": None, "source": None}]
+
+
+def test_fail_open_event_does_not_match_the_paging_error_filter():
+    """The shared metric filter pages on events named *_error (fail-closed triggers); this trigger fails open."""
+    import inspect
+    mod = partner
+    src = inspect.getsource(mod)
+    assert "_error\"" not in src and "_error'" not in src
