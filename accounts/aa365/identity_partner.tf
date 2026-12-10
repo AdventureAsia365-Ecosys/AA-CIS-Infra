@@ -5,7 +5,8 @@
 # WHAT THIS FILE ADDS:
 #   - user pool aa-partner-<env>: Essentials tier, deletion protection ACTIVE, the immutable settings of ADR 0006
 #     decision 1 (e-mail usernames, case-insensitive), ADMIN-CREATE ONLY (invitations, decision 5), account recovery
-#     admin_only, e-mail change only after verification, MFA REQUIRED ("ON") with TOTP (authenticator app), a
+#     by verified e-mail (AA-1397, root ADR 0006b amendment A2: "Forgot your password?" on managed login; the
+#     authenticator is still asked at the next sign-in), e-mail change only after verification, MFA REQUIRED ("ON") with TOTP (authenticator app), a
 #     length-only password policy (14+, no character classes) and one-day temporary passwords (S294);
 #   - one confidential app client, partner-web (the AA-Partner CRM web on the partner host): authorization code +
 #     PKCE, scopes openid email profile (+ aws.cognito.signin.user.admin for the Your password step-up only, AA-1276,
@@ -20,7 +21,8 @@
 #   - the WAF association when identity_waf_enabled (identity.tf web ACL, off by default);
 #   - the CRM API task role's partner-pool allow-list of decision 5 (AdminCreateUser, ListUsers, AdminDisableUser,
 #     AdminUserGlobalSignOut on this pool only; S263 root ADR 0006b amendment A1: AdminDeleteUser for the clean-up of
-#     never-signed-in accounts) and AA system mail (ses_send, transactional stream) for the invitation and
+#     never-signed-in accounts; AA-1397 amendment A2: AdminSetUserMFAPreference for the authenticator reset by the
+#     agency owner or AA support, in its own statement) and AA system mail (ses_send, transactional stream) for the invitation and
 #     owner-recovery mails (crm_app.tf passes the pool, client, origin and sender to the task);
 #   - two EventBridge -> SNS alerts on the partner pool (identity_alerts.tf topic): a change of the pool's MFA /
 #     configuration by anyone but the Terraform apply role, and any admin call that bypasses the invitation +
@@ -45,7 +47,9 @@
 # COST (us-west-1, AWS list prices, est., D-19): pool $0 (Essentials, 10,000 MAU per month free across the account's
 # pools; Dev has a handful of synthetic users), custom domain $0 (Cognito-managed CloudFront), ACM certificate $0,
 # Route 53 records $0 (existing zone; queries are cents), EventBridge rules on CloudTrail management events $0,
-# SES about $0.10 per 1,000 mails. Total about $0 per month.
+# SES about $0.10 per 1,000 mails. Total about $0 per month. AA-1397: forgot-password codes are Cognito mails through
+# the same SES identity (a handful a month: $0), AdminSetUserMFAPreference calls are free, and the admin-bypass
+# alert's extra events are CloudTrail management events ($0). Still about $0 per month.
 #
 # APPLY: CI apply role (cicd_split.tf CognitoUserPoolManage, ACM, Route 53, EventBridgeIdentityRuleManage); no
 # secret value is read on plan. MFA applies: none beyond the usual CI apply.
@@ -115,10 +119,15 @@ resource "aws_cognito_user_pool" "partner" {
     allow_admin_create_user_only = true
   }
 
-  # A lost second factor is reset by an AA admin after the agency owner confirms (runbook in the AA-939 notes).
+  # AA-1397 (root ADR 0006b amendment A2): "Forgot your password?" on managed login sends a code to the verified
+  # e-mail address (every account is created with email_verified = true by the CRM claim). The pool still requires the
+  # authenticator at sign-in, so the mailbox alone never signs anyone in. A lost authenticator is reset by the agency
+  # owner in the CRM (or AA support through the L1 console), never by e-mail: the CRM API turns TOTP off and the person
+  # enrols a new one at the next sign-in (MFA "ON" makes Cognito ask for it). Email MFA stays off, so verified_email
+  # alone is a valid recovery mechanism.
   account_recovery_setting {
     recovery_mechanism {
-      name     = "admin_only"
+      name     = "verified_email"
       priority = 1
     }
   }
@@ -151,8 +160,8 @@ resource "aws_cognito_user_pool" "partner" {
     attributes_require_verification_before_update = ["email"]
   }
 
-  # Cognito itself mails nothing in the normal flow (SUPPRESS, admin-only recovery); an e-mail change verification
-  # goes through the AA SES identity like the other pools.
+  # Cognito itself mails nothing in the normal flow (SUPPRESS); the forgot-password code (AA-1397) and an e-mail
+  # change verification go through the AA SES identity like the other pools.
   email_configuration {
     email_sending_account = local.id_ses_enabled ? "DEVELOPER" : "COGNITO_DEFAULT"
     source_arn            = local.id_ses_enabled ? local.id_ses_identity_arn : null
@@ -323,11 +332,22 @@ resource "aws_iam_role_policy" "crm_ecs_task_partner_pool" {
       # partner-account clean-up (AA-Partner app/members/accounts.py, job crm_partner_accounts) for an account that
       # never signed in (FORCE_CHANGE_PASSWORD, re-read right before the delete) and that no member, live invitation
       # or Content studio invitation needs; the app audits each delete in the agency's log. Worst case with a
-      # compromised CRM API: partner accounts deleted (denial of service), never a takeover. Nothing else: no
-      # password, MFA or attribute writes.
+      # compromised CRM API: partner accounts deleted (denial of service), never a takeover. No password or attribute
+      # writes; the one MFA write is the AA-1397 statement below.
       Sid      = "PartnerPoolInvitationAllowList"
       Effect   = "Allow"
       Action   = ["cognito-idp:AdminCreateUser", "cognito-idp:ListUsers", "cognito-idp:AdminDisableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminDeleteUser"]
+      Resource = aws_cognito_user_pool.partner.arn
+      }, {
+      # AA-1397 (root ADR 0006b amendment A2): the authenticator reset. The agency owner (Team page, own agency only,
+      # never oneself) or AA support (L1 console, crm-platform-admin, with a ticket) asks the CRM API to turn the
+      # member's TOTP off (SoftwareTokenMfaSettings Enabled=false); the pool requires MFA, so Cognito makes the person
+      # enrol a new authenticator at the next sign-in, after their own password. The API then signs them out
+      # everywhere and writes one agency audit row. Still no password, attribute or e-mail write. Every call pages
+      # (identity_partner_admin_bypass keeps AdminSetUserMFAPreference for every caller).
+      Sid      = "PartnerPoolAuthenticatorReset"
+      Effect   = "Allow"
+      Action   = ["cognito-idp:AdminSetUserMFAPreference"]
       Resource = aws_cognito_user_pool.partner.arn
     }]
   })
@@ -435,7 +455,7 @@ resource "aws_cloudwatch_event_target" "identity_partner_admin_bypass" {
       time      = "$.detail.eventTime"
       error     = "$.detail.errorCode"
     }
-    input_template = "\"[aa-identity] PARTNER pool ${aws_cognito_user_pool.partner.id}: <event> by <principal> at <time> (errorCode: <error>). Agency people are created only by the CRM invitation flow, deleted (never signed in) only by the CRM API's account clean-up, and reset only by the lost-factor runbook after the agency owner confirms (AA-939 notes). Unless this was that runbook or the e2e identity tool, find the user (ListUsers by time), disable it and sign it out everywhere.${local.runbook_suffix.incident}\""
+    input_template = "\"[aa-identity] PARTNER pool ${aws_cognito_user_pool.partner.id}: <event> by <principal> at <time> (errorCode: <error>). Agency people are created only by the CRM invitation flow, deleted (never signed in) only by the CRM API's account clean-up, and their authenticator is reset (AdminSetUserMFAPreference) only by the CRM API when an agency owner or AA support asks (AA-1397: the agency's access log has a member_mfa_reset row at the same time). Unless this was that, the lost-factor runbook or the e2e identity tool, find the user (ListUsers by time), disable it and sign it out everywhere.${local.runbook_suffix.incident}\""
   }
 }
 

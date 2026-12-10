@@ -54,11 +54,15 @@ def test_scope_follows_the_flag_and_is_guarded():
         assert setting in client, setting
 
 
-def test_pool_keeps_mfa_required_and_no_self_service_recovery():
+def test_pool_keeps_mfa_required_and_recovery_by_verified_email_only():
+    # AA-1397 (root ADR 0006b amendment A2): recovery moved from admin_only to verified_email; MFA stays required, so
+    # the e-mailed code resets the password but never replaces the authenticator.
     pool = _code(_resource(PARTNER, "aws_cognito_user_pool", "partner"))
     assert re.search(r'mfa_configuration\s*=\s*"ON"', pool)
     assert "allow_admin_create_user_only = true" in pool
-    assert re.search(r'name\s*=\s*"admin_only"', pool)
+    recovery = re.search(r"account_recovery_setting\s*\{(.*?)\n  \}", pool, re.S)
+    assert recovery, "account_recovery_setting not found"
+    assert re.findall(r'name\s*=\s*"([a-z_]+)"', recovery.group(1)) == ["verified_email"]
 
 
 def test_crm_api_gains_no_password_action_and_the_alert_still_watches_admin_password_calls():
@@ -66,8 +70,10 @@ def test_crm_api_gains_no_password_action_and_the_alert_still_watches_admin_pass
     # this pass or fail by accident.
     task = _code(_resource(PARTNER, "aws_iam_role_policy", "crm_ecs_task_partner_pool"))
     actions = set(re.findall(r'"cognito-idp:([A-Za-z]+)"', task))
-    assert actions == {"AdminCreateUser", "ListUsers", "AdminDisableUser", "AdminUserGlobalSignOut", "AdminDeleteUser"}
-    assert not any("Password" in a or "MFA" in a for a in actions)
+    # AA-1397 (root ADR 0006b amendment A2): + AdminSetUserMFAPreference (authenticator reset); still no password call.
+    assert actions == {"AdminCreateUser", "ListUsers", "AdminDisableUser", "AdminUserGlobalSignOut", "AdminDeleteUser",
+                       "AdminSetUserMFAPreference"}  # fmt: skip
+    assert not any("Password" in a for a in actions)
     alert = _code(_resource(PARTNER, "aws_cloudwatch_event_rule", "identity_partner_admin_bypass"))
     for event in ("AdminSetUserPassword", "AdminResetUserPassword", "AdminSetUserMFAPreference"):
         assert f'"{event}"' in alert, event
