@@ -273,11 +273,18 @@ locals {
   }
   id_trigger_roles = toset(["pure", "external-signup"])
 
+  # The pools of identity.tf; this map also drives aws_wafv2_web_acl_association.identity, so it never lists the
+  # partner pool (its WAF association is aws_wafv2_web_acl_association.identity_partner in identity_partner.tf).
   id_pool_arns = {
     workforce = aws_cognito_user_pool.workforce.arn
     external  = aws_cognito_user_pool.external.arn
-    partner   = aws_cognito_user_pool.partner.arn # AA-1399 (identity_partner.tf)
   }
+
+  # AA-1399: every pool a trigger Lambda serves (the invoke permission's source_arn). Kept apart from id_pool_arns
+  # so adding the partner trigger adds no second WAF association for the partner pool.
+  id_trigger_pool_arns = merge(local.id_pool_arns, {
+    partner = aws_cognito_user_pool.partner.arn
+  })
 }
 
 # =============================================================================
@@ -427,7 +434,7 @@ resource "aws_lambda_permission" "identity_trigger_cognito" {
   function_name = aws_lambda_function.identity_trigger[each.key].function_name
   qualifier     = aws_lambda_alias.identity_trigger_live[each.key].name
   principal     = "cognito-idp.amazonaws.com"
-  source_arn    = local.id_pool_arns[each.value.pool]
+  source_arn    = local.id_trigger_pool_arns[each.value.pool]
 }
 
 # =============================================================================
