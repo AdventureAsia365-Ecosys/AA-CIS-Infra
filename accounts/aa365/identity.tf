@@ -254,21 +254,37 @@ locals {
     SIGNUP_PROOF_SECRET_ID = local.id_ext_native_signup ? aws_secretsmanager_secret.identity_traveller_signup_proof[0].arn : ""
   }
 
-  # Roles: `pure` = logs only (both pre token triggers and the WORKFORCE pre sign-up, which make no
-  # Cognito call); `external-signup` = logs + ListUsers / AdminLinkProviderForUser /
+  # AA-1399: the partner post-confirmation trigger reads no configuration; one fixed variable keeps the Lambda
+  # environment block non-empty (an empty map plans a diff on every run).
+  id_partner_env = { TRIGGER_POOL = "partner" }
+
+  # Roles: `pure` = logs only (both pre token triggers, the WORKFORCE pre sign-up and the PARTNER post confirmation,
+  # which make no Cognito call); `external-signup` = logs + ListUsers / AdminLinkProviderForUser /
   # DescribeUserPoolClient on the EXTERNAL pool + GetSecretValue on the BFF sign-up proof key (AA-908).
+  # AA-1399 (root ADR 0006b A2): `partner-post-confirmation` logs `password_reset_completed` (the person's sub, the
+  # app client) for every finished "Forgot your password?" of the partner pool: managed login v2 leaves no CloudTrail
+  # event for that step (identity_partner.tf, the forgot-password audit trail).
   id_triggers = {
-    "workforce-pre-sign-up" = { handler = "workforce.pre_sign_up", role = "pure", env = local.id_workforce_env, pool = "workforce" }
-    "workforce-pre-token"   = { handler = "workforce.pre_token_generation", role = "pure", env = local.id_workforce_env, pool = "workforce" }
-    "external-pre-sign-up"  = { handler = "external.pre_sign_up", role = "external-signup", env = local.id_external_env, pool = "external" }
-    "external-pre-token"    = { handler = "external.pre_token_generation", role = "pure", env = local.id_external_env, pool = "external" }
+    "workforce-pre-sign-up"     = { handler = "workforce.pre_sign_up", role = "pure", env = local.id_workforce_env, pool = "workforce" }
+    "workforce-pre-token"       = { handler = "workforce.pre_token_generation", role = "pure", env = local.id_workforce_env, pool = "workforce" }
+    "external-pre-sign-up"      = { handler = "external.pre_sign_up", role = "external-signup", env = local.id_external_env, pool = "external" }
+    "external-pre-token"        = { handler = "external.pre_token_generation", role = "pure", env = local.id_external_env, pool = "external" }
+    "partner-post-confirmation" = { handler = "partner.post_confirmation", role = "pure", env = local.id_partner_env, pool = "partner" }
   }
   id_trigger_roles = toset(["pure", "external-signup"])
 
+  # The pools of identity.tf; this map also drives aws_wafv2_web_acl_association.identity, so it never lists the
+  # partner pool (its WAF association is aws_wafv2_web_acl_association.identity_partner in identity_partner.tf).
   id_pool_arns = {
     workforce = aws_cognito_user_pool.workforce.arn
     external  = aws_cognito_user_pool.external.arn
   }
+
+  # AA-1399: every pool a trigger Lambda serves (the invoke permission's source_arn). Kept apart from id_pool_arns
+  # so adding the partner trigger adds no second WAF association for the partner pool.
+  id_trigger_pool_arns = merge(local.id_pool_arns, {
+    partner = aws_cognito_user_pool.partner.arn
+  })
 }
 
 # =============================================================================
@@ -418,7 +434,7 @@ resource "aws_lambda_permission" "identity_trigger_cognito" {
   function_name = aws_lambda_function.identity_trigger[each.key].function_name
   qualifier     = aws_lambda_alias.identity_trigger_live[each.key].name
   principal     = "cognito-idp.amazonaws.com"
-  source_arn    = local.id_pool_arns[each.value.pool]
+  source_arn    = local.id_trigger_pool_arns[each.value.pool]
 }
 
 # =============================================================================

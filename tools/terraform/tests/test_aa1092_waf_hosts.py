@@ -7,7 +7,8 @@
    the staff hosts (AA-911).
 3. GeoBlockNonAllowed scopes out the public API hosts (api-cis under both names, api-booking) and, since AA-1111 S2,
    the staff web hosts (administrator MFA enforced); it still blocks every other host outside the allowed countries.
-4. Every Cognito pool with a domain (WORKFORCE, EXTERNAL, PARTNER, M2M) is associated with the identity web ACL.
+4. Every Cognito pool with a domain (WORKFORCE, EXTERNAL, PARTNER, M2M) is associated with the identity web ACL, each by
+   exactly one Terraform resource (AA-1399: the trigger pool map is not the WAF pool map).
 
 Run: python3 -m pytest -q tools/terraform/tests/test_aa1092_waf_hosts.py
 """
@@ -116,6 +117,18 @@ class CognitoPools(unittest.TestCase):
         m2m = _block(IDENTITY_M2M, 'resource "aws_wafv2_web_acl_association" "identity_m2m"')
         self.assertIn("resource_arn = aws_cognito_user_pool.m2m.arn", m2m)
         self.assertIn("web_acl_arn  = aws_wafv2_web_acl.identity[0].arn", m2m)
+
+    def test_each_pool_has_exactly_one_waf_association(self) -> None:
+        # AA-1399: local.id_pool_arns drives aws_wafv2_web_acl_association.identity, so it lists only the pools of
+        # identity.tf; the partner and M2M pools have their own association resource. A pool in both would be owned by
+        # two resources, and removing either one later would take the WAF off that pool.
+        pool_map = _block(IDENTITY, "id_pool_arns = {")
+        self.assertEqual(set(re.findall(r"aws_cognito_user_pool\.(\w+)\.arn", pool_map)), {"workforce", "external"})
+        assoc = _block(IDENTITY, 'resource "aws_wafv2_web_acl_association" "identity"')
+        self.assertIn("local.id_pool_arns : {}", assoc)
+        # The trigger invoke permission reads its own map, which may add the partner pool.
+        perm = _block(IDENTITY, 'resource "aws_lambda_permission" "identity_trigger_cognito"')
+        self.assertIn("source_arn    = local.id_trigger_pool_arns[each.value.pool]", perm)
 
 
 if __name__ == "__main__":
