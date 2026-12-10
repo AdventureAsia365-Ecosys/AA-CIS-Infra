@@ -70,10 +70,11 @@ def test_crm_api_gains_no_password_action_and_the_alert_still_watches_admin_pass
     # this pass or fail by accident.
     task = _code(_resource(PARTNER, "aws_iam_role_policy", "crm_ecs_task_partner_pool"))
     actions = set(re.findall(r'"cognito-idp:([A-Za-z]+)"', task))
-    # AA-1397 (root ADR 0006b amendment A2): + AdminSetUserMFAPreference (authenticator reset); still no password call.
+    # AA-1397 (root ADR 0006b amendment A2): + AdminDeleteSoftwareToken (authenticator reset); still no password or
+    # MFA-preference call.
     assert actions == {"AdminCreateUser", "ListUsers", "AdminDisableUser", "AdminUserGlobalSignOut", "AdminDeleteUser",
-                       "AdminSetUserMFAPreference"}  # fmt: skip
-    assert not any("Password" in a for a in actions)
+                       "AdminDeleteSoftwareToken"}  # fmt: skip
+    assert not any("Password" in a or "MFA" in a for a in actions)
     alert = _code(_resource(PARTNER, "aws_cloudwatch_event_rule", "identity_partner_admin_bypass"))
     for event in ("AdminSetUserPassword", "AdminResetUserPassword", "AdminSetUserMFAPreference"):
         assert f'"{event}"' in alert, event

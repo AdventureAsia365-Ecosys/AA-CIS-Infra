@@ -21,7 +21,7 @@
 #   - the WAF association when identity_waf_enabled (identity.tf web ACL, off by default);
 #   - the CRM API task role's partner-pool allow-list of decision 5 (AdminCreateUser, ListUsers, AdminDisableUser,
 #     AdminUserGlobalSignOut on this pool only; S263 root ADR 0006b amendment A1: AdminDeleteUser for the clean-up of
-#     never-signed-in accounts; AA-1397 amendment A2: AdminSetUserMFAPreference for the authenticator reset by the
+#     never-signed-in accounts; AA-1397 amendment A2: AdminDeleteSoftwareToken for the authenticator reset by the
 #     agency owner or AA support, in its own statement) and AA system mail (ses_send, transactional stream) for the invitation and
 #     owner-recovery mails (crm_app.tf passes the pool, client, origin and sender to the task);
 #   - two EventBridge -> SNS alerts on the partner pool (identity_alerts.tf topic): a change of the pool's MFA /
@@ -48,7 +48,7 @@
 # pools; Dev has a handful of synthetic users), custom domain $0 (Cognito-managed CloudFront), ACM certificate $0,
 # Route 53 records $0 (existing zone; queries are cents), EventBridge rules on CloudTrail management events $0,
 # SES about $0.10 per 1,000 mails. Total about $0 per month. AA-1397: forgot-password codes are Cognito mails through
-# the same SES identity (a handful a month: $0), AdminSetUserMFAPreference calls are free, and the admin-bypass
+# the same SES identity (a handful a month: $0), AdminDeleteSoftwareToken calls are free, and the admin-bypass
 # alert's extra events are CloudTrail management events ($0). Still about $0 per month.
 #
 # APPLY: CI apply role (cicd_split.tf CognitoUserPoolManage, ACM, Route 53, EventBridgeIdentityRuleManage); no
@@ -122,8 +122,8 @@ resource "aws_cognito_user_pool" "partner" {
   # AA-1397 (root ADR 0006b amendment A2): "Forgot your password?" on managed login sends a code to the verified
   # e-mail address (every account is created with email_verified = true by the CRM claim). The pool still requires the
   # authenticator at sign-in, so the mailbox alone never signs anyone in. A lost authenticator is reset by the agency
-  # owner in the CRM (or AA support through the L1 console), never by e-mail: the CRM API turns TOTP off and the person
-  # enrols a new one at the next sign-in (MFA "ON" makes Cognito ask for it). Email MFA stays off, so verified_email
+  # owner in the CRM (or AA support through the L1 console), never by e-mail: the CRM API deletes the person's software
+  # token and they enrol a new one at the next sign-in (MFA "ON": Cognito answers with MFA_SETUP). Email MFA stays off, so verified_email
   # alone is a valid recovery mechanism.
   account_recovery_setting {
     recovery_mechanism {
@@ -333,21 +333,22 @@ resource "aws_iam_role_policy" "crm_ecs_task_partner_pool" {
       # never signed in (FORCE_CHANGE_PASSWORD, re-read right before the delete) and that no member, live invitation
       # or Content studio invitation needs; the app audits each delete in the agency's log. Worst case with a
       # compromised CRM API: partner accounts deleted (denial of service), never a takeover. No password or attribute
-      # writes; the one MFA write is the AA-1397 statement below.
+      # writes; the one MFA write (a software token delete) is the AA-1397 statement below.
       Sid      = "PartnerPoolInvitationAllowList"
       Effect   = "Allow"
       Action   = ["cognito-idp:AdminCreateUser", "cognito-idp:ListUsers", "cognito-idp:AdminDisableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminDeleteUser"]
       Resource = aws_cognito_user_pool.partner.arn
       }, {
       # AA-1397 (root ADR 0006b amendment A2): the authenticator reset. The agency owner (Team page, own agency only,
-      # never oneself) or AA support (L1 console, crm-platform-admin, with a ticket) asks the CRM API to turn the
-      # member's TOTP off (SoftwareTokenMfaSettings Enabled=false); the pool requires MFA, so Cognito makes the person
-      # enrol a new authenticator at the next sign-in, after their own password. The API then signs them out
-      # everywhere and writes one agency audit row. Still no password, attribute or e-mail write. Every call pages
-      # (identity_partner_admin_bypass keeps AdminSetUserMFAPreference for every caller).
+      # never oneself) or AA support (L1 console, crm-platform-admin, with a ticket) asks the CRM API to delete the
+      # member's software token (AdminDeleteSoftwareToken: AdminSetUserMFAPreference cannot turn TOTP off while the
+      # pool requires MFA); Cognito then answers the next sign-in, after the person's own password, with MFA_SETUP and
+      # managed login enrols a new authenticator. The API then signs them out everywhere and writes one agency audit
+      # row. Still no password, attribute, e-mail or MFA-preference write. Every call pages
+      # (identity_partner_admin_bypass lists AdminDeleteSoftwareToken for every caller).
       Sid      = "PartnerPoolAuthenticatorReset"
       Effect   = "Allow"
-      Action   = ["cognito-idp:AdminSetUserMFAPreference"]
+      Action   = ["cognito-idp:AdminDeleteSoftwareToken"]
       Resource = aws_cognito_user_pool.partner.arn
     }]
   })
@@ -410,7 +411,7 @@ resource "aws_cloudwatch_event_target" "identity_partner_pool_config" {
 
 resource "aws_cloudwatch_event_rule" "identity_partner_admin_bypass" {
   name        = "${local.id_prefix}-partner-admin-bypass"
-  description = "AA-939: a partner pool admin call outside the invitation + authenticator model (password set/reset, MFA preference, or AdminCreateUser / AdminDeleteUser by anyone but the CRM API).${local.runbook_suffix.incident}"
+  description = "AA-939: a partner pool admin call outside the invitation + authenticator model (password set/reset, MFA preference, software token delete, or AdminCreateUser / AdminDeleteUser by anyone but the CRM API).${local.runbook_suffix.incident}"
   state       = "ENABLED"
 
   event_pattern = jsonencode({
@@ -422,7 +423,7 @@ resource "aws_cloudwatch_event_rule" "identity_partner_admin_bypass" {
         userPoolId = [aws_cognito_user_pool.partner.id]
       }
       "$or" = [
-        { eventName = ["AdminSetUserPassword", "AdminResetUserPassword", "AdminSetUserMFAPreference", "AdminDeleteUserAttributes", "AdminUpdateUserAttributes", "AdminEnableUser", "AdminLinkProviderForUser"] },
+        { eventName = ["AdminSetUserPassword", "AdminResetUserPassword", "AdminSetUserMFAPreference", "AdminDeleteSoftwareToken", "AdminDeleteUserAttributes", "AdminUpdateUserAttributes", "AdminEnableUser", "AdminLinkProviderForUser"] },
         {
           # S263 (root ADR 0006b amendment A1): the CRM API deletes never-signed-in accounts and audits each delete
           # in the agency's log; only that role is excluded, every other caller (a person, the e2e identity tool,
@@ -455,7 +456,7 @@ resource "aws_cloudwatch_event_target" "identity_partner_admin_bypass" {
       time      = "$.detail.eventTime"
       error     = "$.detail.errorCode"
     }
-    input_template = "\"[aa-identity] PARTNER pool ${aws_cognito_user_pool.partner.id}: <event> by <principal> at <time> (errorCode: <error>). Agency people are created only by the CRM invitation flow, deleted (never signed in) only by the CRM API's account clean-up, and their authenticator is reset (AdminSetUserMFAPreference) only by the CRM API when an agency owner or AA support asks (AA-1397: the agency's access log has a member_mfa_reset row at the same time). Unless this was that, the lost-factor runbook or the e2e identity tool, find the user (ListUsers by time), disable it and sign it out everywhere.${local.runbook_suffix.incident}\""
+    input_template = "\"[aa-identity] PARTNER pool ${aws_cognito_user_pool.partner.id}: <event> by <principal> at <time> (errorCode: <error>). Agency people are created only by the CRM invitation flow, deleted (never signed in) only by the CRM API's account clean-up, and their authenticator is reset (AdminDeleteSoftwareToken) only by the CRM API when an agency owner or AA support asks (AA-1397: the agency's access log has a member_mfa_reset row at the same time). Unless this was that, the lost-factor runbook or the e2e identity tool, find the user (ListUsers by time), disable it and sign it out everywhere.${local.runbook_suffix.incident}\""
   }
 }
 

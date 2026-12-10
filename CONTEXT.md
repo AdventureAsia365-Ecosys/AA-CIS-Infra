@@ -301,12 +301,12 @@ accounts/
                                    step-up sign-in), prefix domain + custom domain partner-auth. on its own us-east-1 cert; the CRM
                                    task role's pool allow-list (AdminCreateUser, ListUsers, AdminDisableUser,
                                    AdminUserGlobalSignOut; S263 ADR 0006b A1: AdminDeleteUser for the clean-up of
-                                   never-signed-in accounts; AA-1397 ADR 0006b A2: AdminSetUserMFAPreference in its
+                                   never-signed-in accounts; AA-1397 ADR 0006b A2: AdminDeleteSoftwareToken in its
                                    own statement, for the authenticator reset by the agency owner or AA support)
                                    + ses_send; account recovery verified_email (AA-1397 A2: managed login "Forgot your
                                    password?", MFA still required); alerts: pool config change outside
                                    Terraform, admin calls outside the invitation model (AdminCreateUser /
-                                   AdminDeleteUser only from the CRM task role; every AdminSetUserMFAPreference pages). crm_web.tf
+                                   AdminDeleteUser only from the CRM task role; every AdminDeleteSoftwareToken or AdminSetUserMFAPreference pages). crm_web.tf
                                    crm_partner_signin_enabled is pinned to true (the CRM web signs in with partner-web;
                                    the EXTERNAL cis-portal client it replaced was removed in AA-1134).
                                    identity.tf adds the crm-platform-admin / crm-ops / crm-support groups and the

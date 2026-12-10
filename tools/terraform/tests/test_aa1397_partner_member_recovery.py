@@ -4,10 +4,13 @@
    required with TOTP only: the e-mailed code resets the password, never the authenticator. Email MFA stays off
    (Cognito refuses email MFA when verified_email is the only recovery mechanism, and an e-mail code must never be a
    second factor here).
-2. The CRM API task role may call AdminSetUserMFAPreference on the partner pool only, in its own statement; it still
-   has no password, attribute or e-mail write, and nothing on another pool.
-3. The partner admin-bypass alert still pages on every AdminSetUserMFAPreference, the CRM API's included (the CRM
-   task-role exception covers AdminCreateUser and AdminDeleteUser only), and its text names the audit row to look for.
+2. The CRM API task role may call AdminDeleteSoftwareToken on the partner pool only, in its own statement (Cognito
+   refuses to turn TOTP off with AdminSetUserMFAPreference while the pool requires MFA; deleting the software token
+   makes the next sign-in answer MFA_SETUP); it still has no password, attribute, e-mail or MFA-preference write, and
+   nothing on another pool.
+3. The partner admin-bypass alert pages on every AdminDeleteSoftwareToken and AdminSetUserMFAPreference, the CRM
+   API's included (the CRM task-role exception covers AdminCreateUser and AdminDeleteUser only), and its text names
+   the audit row to look for.
 
 Run: python3 -m pytest -q tools/terraform/tests/test_aa1397_partner_member_recovery.py
 """
@@ -54,27 +57,28 @@ def _statements() -> list[dict[str, object]]:
     return out
 
 
-def test_the_crm_role_gets_the_mfa_preference_call_on_the_partner_pool_only():
+def test_the_crm_role_gets_the_software_token_delete_on_the_partner_pool_only():
     statements = {s["sid"]: s for s in _statements()}
     assert set(statements) == {"PartnerPoolInvitationAllowList", "PartnerPoolAuthenticatorReset"}
     reset = statements["PartnerPoolAuthenticatorReset"]
     assert reset == {
         "sid": "PartnerPoolAuthenticatorReset",
-        "actions": ["cognito-idp:AdminSetUserMFAPreference"],
+        "actions": ["cognito-idp:AdminDeleteSoftwareToken"],
         "resource": "aws_cognito_user_pool.partner.arn",
         "effect": "Allow",
     }
     every = [a for s in statements.values() for a in s["actions"]]  # type: ignore[union-attr]
-    for forbidden in ("Password", "Attribute", "InitiateAuth", "RespondToAuthChallenge", "LinkProvider", "*"):
+    for forbidden in ("Password", "Attribute", "MFAPreference", "InitiateAuth", "RespondToAuthChallenge", "LinkProvider", "*"):
         assert not any(forbidden in a for a in every), forbidden
 
 
-def test_every_mfa_preference_call_still_pages_and_names_the_audit_row():
+def test_every_authenticator_call_still_pages_and_names_the_audit_row():
     rule = _resource("aws_cloudwatch_event_rule", "identity_partner_admin_bypass")
     always = json.loads(re.search(r"\{ eventName = (\[[^\]]*\]) \}", rule).group(1))
-    assert "AdminSetUserMFAPreference" in always
+    assert {"AdminSetUserMFAPreference", "AdminDeleteSoftwareToken"} <= set(always)
     exception = re.search(r'eventName = (\[[^\]]*\])\s*\n\s*userIdentity', rule)
-    assert exception and "AdminSetUserMFAPreference" not in json.loads(exception.group(1))
+    assert exception
+    assert not {"AdminSetUserMFAPreference", "AdminDeleteSoftwareToken"} & set(json.loads(exception.group(1)))
     target = PARTNER[PARTNER.index('resource "aws_cloudwatch_event_target" "identity_partner_admin_bypass"'):]
     assert "member_mfa_reset" in target.split("\n}\n", 1)[0]
 
