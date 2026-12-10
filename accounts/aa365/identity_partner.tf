@@ -5,7 +5,8 @@
 # WHAT THIS FILE ADDS:
 #   - user pool aa-partner-<env>: Essentials tier, deletion protection ACTIVE, the immutable settings of ADR 0006
 #     decision 1 (e-mail usernames, case-insensitive), ADMIN-CREATE ONLY (invitations, decision 5), account recovery
-#     admin_only, e-mail change only after verification, MFA REQUIRED ("ON") with TOTP (authenticator app), a
+#     by verified e-mail (AA-1397, root ADR 0006b amendment A2: "Forgot your password?" on managed login; the
+#     authenticator is still asked at the next sign-in), e-mail change only after verification, MFA REQUIRED ("ON") with TOTP (authenticator app), a
 #     length-only password policy (14+, no character classes) and one-day temporary passwords (S294);
 #   - one confidential app client, partner-web (the AA-Partner CRM web on the partner host): authorization code +
 #     PKCE, scopes openid email profile (+ aws.cognito.signin.user.admin for the Your password step-up only, AA-1276,
@@ -20,12 +21,15 @@
 #   - the WAF association when identity_waf_enabled (identity.tf web ACL, off by default);
 #   - the CRM API task role's partner-pool allow-list of decision 5 (AdminCreateUser, ListUsers, AdminDisableUser,
 #     AdminUserGlobalSignOut on this pool only; S263 root ADR 0006b amendment A1: AdminDeleteUser for the clean-up of
-#     never-signed-in accounts) and AA system mail (ses_send, transactional stream) for the invitation and
+#     never-signed-in accounts; AA-1397 amendment A2: AdminDeleteSoftwareToken for the authenticator reset by the
+#     agency owner or AA support, in its own statement) and AA system mail (ses_send, transactional stream) for the invitation and
 #     owner-recovery mails (crm_app.tf passes the pool, client, origin and sender to the task);
 #   - two EventBridge -> SNS alerts on the partner pool (identity_alerts.tf topic): a change of the pool's MFA /
 #     configuration by anyone but the Terraform apply role, and any admin call that bypasses the invitation +
 #     authenticator model (password set or reset, MFA preference, user deletion by anyone but the CRM API,
-#     AdminCreateUser by anyone but the CRM API).
+#     AdminCreateUser by anyone but the CRM API);
+#   - AA-1397: the audit trail of "Forgot your password?" (CloudTrail -> EventBridge -> log group
+#     /aws/events/aa-identity-<env>-partner-password-reset, 365 days, no page), next to the alerts below.
 #
 # PASSKEYS (deliberate, recorded in AA-Partner docs/implementation-notes/AA-939.md): the pool starts with password +
 # authenticator (the ADR's "TOTP-only fallback"). AA-930 found that a passkey satisfies required MFA only with
@@ -45,7 +49,9 @@
 # COST (us-west-1, AWS list prices, est., D-19): pool $0 (Essentials, 10,000 MAU per month free across the account's
 # pools; Dev has a handful of synthetic users), custom domain $0 (Cognito-managed CloudFront), ACM certificate $0,
 # Route 53 records $0 (existing zone; queries are cents), EventBridge rules on CloudTrail management events $0,
-# SES about $0.10 per 1,000 mails. Total about $0 per month.
+# SES about $0.10 per 1,000 mails. Total about $0 per month. AA-1397: forgot-password codes are Cognito mails through
+# the same SES identity (a handful a month: $0), AdminDeleteSoftwareToken calls are free, and the admin-bypass
+# alert's extra events are CloudTrail management events ($0). Still about $0 per month.
 #
 # APPLY: CI apply role (cicd_split.tf CognitoUserPoolManage, ACM, Route 53, EventBridgeIdentityRuleManage); no
 # secret value is read on plan. MFA applies: none beyond the usual CI apply.
@@ -115,10 +121,15 @@ resource "aws_cognito_user_pool" "partner" {
     allow_admin_create_user_only = true
   }
 
-  # A lost second factor is reset by an AA admin after the agency owner confirms (runbook in the AA-939 notes).
+  # AA-1397 (root ADR 0006b amendment A2): "Forgot your password?" on managed login sends a code to the verified
+  # e-mail address (every account is created with email_verified = true by the CRM claim). The pool still requires the
+  # authenticator at sign-in, so the mailbox alone never signs anyone in. A lost authenticator is reset by the agency
+  # owner in the CRM (or AA support through the L1 console), never by e-mail: the CRM API deletes the person's software
+  # token and they enrol a new one at the next sign-in (MFA "ON": Cognito answers with MFA_SETUP). Email MFA stays off, so verified_email
+  # alone is a valid recovery mechanism.
   account_recovery_setting {
     recovery_mechanism {
-      name     = "admin_only"
+      name     = "verified_email"
       priority = 1
     }
   }
@@ -151,8 +162,8 @@ resource "aws_cognito_user_pool" "partner" {
     attributes_require_verification_before_update = ["email"]
   }
 
-  # Cognito itself mails nothing in the normal flow (SUPPRESS, admin-only recovery); an e-mail change verification
-  # goes through the AA SES identity like the other pools.
+  # Cognito itself mails nothing in the normal flow (SUPPRESS); the forgot-password code (AA-1397) and an e-mail
+  # change verification go through the AA SES identity like the other pools.
   email_configuration {
     email_sending_account = local.id_ses_enabled ? "DEVELOPER" : "COGNITO_DEFAULT"
     source_arn            = local.id_ses_enabled ? local.id_ses_identity_arn : null
@@ -323,11 +334,23 @@ resource "aws_iam_role_policy" "crm_ecs_task_partner_pool" {
       # partner-account clean-up (AA-Partner app/members/accounts.py, job crm_partner_accounts) for an account that
       # never signed in (FORCE_CHANGE_PASSWORD, re-read right before the delete) and that no member, live invitation
       # or Content studio invitation needs; the app audits each delete in the agency's log. Worst case with a
-      # compromised CRM API: partner accounts deleted (denial of service), never a takeover. Nothing else: no
-      # password, MFA or attribute writes.
+      # compromised CRM API: partner accounts deleted (denial of service), never a takeover. No password or attribute
+      # writes; the one MFA write (a software token delete) is the AA-1397 statement below.
       Sid      = "PartnerPoolInvitationAllowList"
       Effect   = "Allow"
       Action   = ["cognito-idp:AdminCreateUser", "cognito-idp:ListUsers", "cognito-idp:AdminDisableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminDeleteUser"]
+      Resource = aws_cognito_user_pool.partner.arn
+      }, {
+      # AA-1397 (root ADR 0006b amendment A2): the authenticator reset. The agency owner (Team page, own agency only,
+      # never oneself) or AA support (L1 console, crm-platform-admin, with a ticket) asks the CRM API to delete the
+      # member's software token (AdminDeleteSoftwareToken: AdminSetUserMFAPreference cannot turn TOTP off while the
+      # pool requires MFA); Cognito then answers the next sign-in, after the person's own password, with MFA_SETUP and
+      # managed login enrols a new authenticator. The API then signs them out everywhere and writes one agency audit
+      # row. Still no password, attribute, e-mail or MFA-preference write. Every call pages
+      # (identity_partner_admin_bypass lists AdminDeleteSoftwareToken for every caller).
+      Sid      = "PartnerPoolAuthenticatorReset"
+      Effect   = "Allow"
+      Action   = ["cognito-idp:AdminDeleteSoftwareToken"]
       Resource = aws_cognito_user_pool.partner.arn
     }]
   })
@@ -390,7 +413,7 @@ resource "aws_cloudwatch_event_target" "identity_partner_pool_config" {
 
 resource "aws_cloudwatch_event_rule" "identity_partner_admin_bypass" {
   name        = "${local.id_prefix}-partner-admin-bypass"
-  description = "AA-939: a partner pool admin call outside the invitation + authenticator model (password set/reset, MFA preference, or AdminCreateUser / AdminDeleteUser by anyone but the CRM API).${local.runbook_suffix.incident}"
+  description = "AA-939: a partner pool admin call outside the invitation + authenticator model (password set/reset, MFA preference, software token delete, or AdminCreateUser / AdminDeleteUser by anyone but the CRM API).${local.runbook_suffix.incident}"
   state       = "ENABLED"
 
   event_pattern = jsonencode({
@@ -402,7 +425,7 @@ resource "aws_cloudwatch_event_rule" "identity_partner_admin_bypass" {
         userPoolId = [aws_cognito_user_pool.partner.id]
       }
       "$or" = [
-        { eventName = ["AdminSetUserPassword", "AdminResetUserPassword", "AdminSetUserMFAPreference", "AdminDeleteUserAttributes", "AdminUpdateUserAttributes", "AdminEnableUser", "AdminLinkProviderForUser"] },
+        { eventName = ["AdminSetUserPassword", "AdminResetUserPassword", "AdminSetUserMFAPreference", "AdminDeleteSoftwareToken", "AdminDeleteUserAttributes", "AdminUpdateUserAttributes", "AdminEnableUser", "AdminLinkProviderForUser"] },
         {
           # S263 (root ADR 0006b amendment A1): the CRM API deletes never-signed-in accounts and audits each delete
           # in the agency's log; only that role is excluded, every other caller (a person, the e2e identity tool,
@@ -435,8 +458,94 @@ resource "aws_cloudwatch_event_target" "identity_partner_admin_bypass" {
       time      = "$.detail.eventTime"
       error     = "$.detail.errorCode"
     }
-    input_template = "\"[aa-identity] PARTNER pool ${aws_cognito_user_pool.partner.id}: <event> by <principal> at <time> (errorCode: <error>). Agency people are created only by the CRM invitation flow, deleted (never signed in) only by the CRM API's account clean-up, and reset only by the lost-factor runbook after the agency owner confirms (AA-939 notes). Unless this was that runbook or the e2e identity tool, find the user (ListUsers by time), disable it and sign it out everywhere.${local.runbook_suffix.incident}\""
+    input_template = "\"[aa-identity] PARTNER pool ${aws_cognito_user_pool.partner.id}: <event> by <principal> at <time> (errorCode: <error>). Agency people are created only by the CRM invitation flow, deleted (never signed in) only by the CRM API's account clean-up, and their authenticator is reset (AdminDeleteSoftwareToken) only by the CRM API when an agency owner or AA support asks (AA-1397: the agency's access log has a member_mfa_reset row at the same time). Unless this was that, the lost-factor runbook or the e2e identity tool, find the user (ListUsers by time), disable it and sign it out everywhere.${local.runbook_suffix.incident}\""
   }
+}
+
+# -----------------------------------------------------------------------------
+# AA-1397 (root ADR 0006b amendment A2): the audit trail of "Forgot your password?".
+#
+# A password reset by e-mail happens entirely on Cognito's managed login: the CRM never sees it, so the agency's access
+# log cannot have a row for it. CloudTrail records it (organization trail, management events read + write): managed
+# login writes an AwsServiceEvent ("forgotPassword_POST" on managed login v2, which this pool uses; the classic hosted
+# UI names are listed too), a direct API call an AwsApiCall (ForgotPassword / ConfirmForgotPassword, which needs the
+# partner-web client secret). This rule copies each of those events into one log group, so the evidence of every reset
+# (time, source IP, user agent, the user's sub in additionalEventData, error code) is in one place for 365 days
+# instead of the 90-day CloudTrail event history. It does not page: a reset is a normal, expected action; the
+# authenticator is still asked at the next sign-in.
+#
+# Matching by event name only: Cognito documents no user pool id on managed-login events, and a filter on a field
+# that is absent would match nothing. The partner pool is the only pool of this account with self-service recovery
+# (WORKFORCE and the M2M pool stay admin_only, tools/terraform/tests/test_aa1397_partner_member_recovery.py), so in
+# practice every event here is a partner reset; a refused call on another pool is recorded too, with its error code.
+# Read-only events: the state ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS lets the rule see them as well.
+#
+# Retention 365 days: security/audit class (root DM-7.1 row "CloudWatch security/audit logs", S241 D-09), exempt from
+# the 30-day backup ceiling (DM-9.7, tools/terraform/backup_retention_stores.json): CloudTrail fields only (sub, IP,
+# user agent, time), no tenant content, no e-mail address (Cognito logs the sub, not the user name).
+# Cost: the rule $0 (AWS service events), log ingestion of a few events a month $0.
+# Apply: CI (rule aa-identity-* in EventBridgeIdentityRuleManage; log group and resource policy in CloudWatchFullAccess).
+# -----------------------------------------------------------------------------
+locals {
+  idpartner_reset_log_group = "/aws/events/${local.id_prefix}-partner-password-reset"
+}
+
+resource "aws_cloudwatch_log_group" "identity_partner_password_reset" {
+  name              = local.idpartner_reset_log_group
+  retention_in_days = 365 # security/audit class (CloudTrail-derived sign-in events), DM-7.1 / S241 D-09
+  tags              = merge(local.idpartner_tags, { Issue = "AA-1397", Component = "security" })
+}
+
+# EventBridge needs a CloudWatch Logs resource policy to deliver to a log group (one account-wide policy per name).
+data "aws_iam_policy_document" "identity_partner_password_reset_logs" {
+  statement {
+    sid       = "EventBridgeToPartnerPasswordResetLog"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.identity_partner_password_reset.arn}:*"]
+    principals {
+      type        = "Service"
+      identifiers = ["events.amazonaws.com", "delivery.logs.amazonaws.com"]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:SourceArn"
+      values   = [aws_cloudwatch_event_rule.identity_partner_password_reset.arn]
+    }
+  }
+}
+
+resource "aws_cloudwatch_log_resource_policy" "identity_partner_password_reset" {
+  policy_name     = "${local.id_prefix}-partner-password-reset-events"
+  policy_document = data.aws_iam_policy_document.identity_partner_password_reset_logs.json
+}
+
+resource "aws_cloudwatch_event_rule" "identity_partner_password_reset" {
+  name        = "${local.id_prefix}-partner-password-reset"
+  description = "AA-1397: every Cognito forgot-password event (managed login or API) to ${local.idpartner_reset_log_group}, the audit trail of partner password resets (root ADR 0006b A2). No page."
+  state       = "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"
+
+  event_pattern = jsonencode({
+    source        = ["aws.cognito-idp"]
+    "detail-type" = ["AWS API Call via CloudTrail", "AWS Service Event via CloudTrail"]
+    detail = {
+      eventSource = ["cognito-idp.amazonaws.com"]
+      eventName = [
+        "ForgotPassword", "ConfirmForgotPassword",                                 # API (AwsApiCall)
+        "forgotPassword_POST",                                                     # managed login v2
+        "ForgotPassword_POST", "ConfirmForgotPassword_POST", "ResetPassword_POST", # hosted UI (classic)
+      ]
+    }
+  })
+
+  tags = merge(local.idpartner_tags, { Issue = "AA-1397", Component = "security" })
+}
+
+resource "aws_cloudwatch_event_target" "identity_partner_password_reset" {
+  rule      = aws_cloudwatch_event_rule.identity_partner_password_reset.name
+  target_id = "password-reset-log"
+  arn       = aws_cloudwatch_log_group.identity_partner_password_reset.arn
+
+  depends_on = [aws_cloudwatch_log_resource_policy.identity_partner_password_reset]
 }
 
 output "identity_partner_pool_id" {
