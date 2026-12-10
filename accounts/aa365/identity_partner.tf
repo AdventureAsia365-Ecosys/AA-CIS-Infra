@@ -29,7 +29,10 @@
 #     authenticator model (password set or reset, MFA preference, user deletion by anyone but the CRM API,
 #     AdminCreateUser by anyone but the CRM API);
 #   - AA-1397: the audit trail of "Forgot your password?" (CloudTrail -> EventBridge -> log group
-#     /aws/events/aa-identity-<env>-partner-password-reset, 365 days, no page), next to the alerts below.
+#     /aws/events/aa-identity-<env>-partner-password-reset, 365 days, no page), next to the alerts below. AA-1399:
+#     that trail holds the code request only (managed login v2 records no event for the confirm step, S310); the
+#     confirm step is logged by the post-confirmation trigger (identity.tf "partner-post-confirmation", log group
+#     /aws/lambda/aa-identity-<env>-partner-post-confirmation, 365 days): one password_reset_completed line with the sub.
 #
 # PASSKEYS (deliberate, recorded in AA-Partner docs/implementation-notes/AA-939.md): the pool starts with password +
 # authenticator (the ADR's "TOTP-only fallback"). AA-930 found that a passkey satisfies required MFA only with
@@ -51,7 +54,9 @@
 # Route 53 records $0 (existing zone; queries are cents), EventBridge rules on CloudTrail management events $0,
 # SES about $0.10 per 1,000 mails. Total about $0 per month. AA-1397: forgot-password codes are Cognito mails through
 # the same SES identity (a handful a month: $0), AdminDeleteSoftwareToken calls are free, and the admin-bypass
-# alert's extra events are CloudTrail management events ($0). Still about $0 per month.
+# alert's extra events are CloudTrail management events ($0). Still about $0 per month. AA-1399: the post-confirmation
+# trigger runs once per finished password reset (a handful a month: Lambda free tier, $0), its log group a few lines
+# ($0), and its Errors alarm one standard alarm (about $0.10 per month).
 #
 # APPLY: CI apply role (cicd_split.tf CognitoUserPoolManage, ACM, Route 53, EventBridgeIdentityRuleManage); no
 # secret value is read on plan. MFA applies: none beyond the usual CI apply.
@@ -173,8 +178,13 @@ resource "aws_cognito_user_pool" "partner" {
     reply_to_email_address = local.id_ses_enabled && var.identity_ses_reply_to_partner != "" ? var.identity_ses_reply_to_partner : null
   }
 
-  # No custom attributes (ADR 0006 decision 1) and no triggers: no self sign-up to gate, no group or claim to add
-  # (roles live in crm.member, ADR 0006b decision 4).
+  # No custom attributes (ADR 0006 decision 1) and no sign-in trigger: no self sign-up to gate, no group or claim to add
+  # (roles live in crm.member, ADR 0006b decision 4). AA-1399: one trigger that only logs, post confirmation, the audit
+  # record of a finished "Forgot your password?" (managed login v2 records no CloudTrail event for that step; the
+  # trigger fails open and never refuses anything; identity.tf id_triggers "partner-post-confirmation").
+  lambda_config {
+    post_confirmation = aws_lambda_alias.identity_trigger_live["partner-post-confirmation"].arn
+  }
 
   tags = merge(local.idpartner_tags, { DataClassification = "restricted" })
 
@@ -469,10 +479,16 @@ resource "aws_cloudwatch_event_target" "identity_partner_admin_bypass" {
 # log cannot have a row for it. CloudTrail records it (organization trail, management events read + write): managed
 # login writes an AwsServiceEvent ("forgotPassword_POST" on managed login v2, which this pool uses; the classic hosted
 # UI names are listed too), a direct API call an AwsApiCall (ForgotPassword / ConfirmForgotPassword, which needs the
-# partner-web client secret). This rule copies each of those events into one log group, so the evidence of every reset
-# (time, source IP, user agent, the user's sub in additionalEventData, error code) is in one place for 365 days
-# instead of the 90-day CloudTrail event history. It does not page: a reset is a normal, expected action; the
-# authenticator is still asked at the next sign-in.
+# partner-web client secret). This rule copies each of those events into one log group, so the evidence of every
+# code request (time, source IP, user agent, app client, error code) is in one place for 365 days instead of the
+# 90-day CloudTrail event history. It does not page: a reset is a normal, expected action; the authenticator is still
+# asked at the next sign-in.
+#
+# AA-1399 (checked on Dev, S310): managed login v2 writes forgotPassword_POST for the CODE REQUEST only, and that
+# event names no person (no sub: the person is not known yet); the confirm step (new password set) leaves NO
+# CloudTrail event at all. The record of who reset a password is the post-confirmation trigger's
+# password_reset_completed line (identity.tf "partner-post-confirmation", its 365-day log group). The rule keeps the
+# API and classic names for a direct ConfirmForgotPassword call.
 #
 # Matching by event name only: Cognito documents no user pool id on managed-login events, and a filter on a field
 # that is absent would match nothing. The partner pool is the only pool of this account with self-service recovery
