@@ -60,6 +60,15 @@ resource "aws_guardduty_detector_feature" "this" {
   detector_id = aws_guardduty_detector.main[0].id
   name        = each.key
   status      = each.value ? "ENABLED" : "DISABLED"
+
+  # S310 drift: after the detector came on (S309), GuardDuty filled in the sub-settings of two features by itself
+  # (RDS_LOGIN_EVENTS: RDS_DATA_RISK; RUNTIME_MONITORING: the EC2 / ECS Fargate / EKS agent-management settings, all
+  # DISABLED). Terraform does not declare them, so every nightly drift plan proposed removing them. The feature on/off
+  # switch above stays managed; the sub-settings follow the service defaults, and the first-week usage read
+  # (AA-873, ops calendar OC-119) shows whether a default sub-setting bills.
+  lifecycle {
+    ignore_changes = [additional_configuration]
+  }
 }
 
 resource "aws_cloudwatch_event_rule" "sec_guardduty_finding" {
