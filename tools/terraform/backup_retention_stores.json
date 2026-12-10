@@ -34,6 +34,7 @@
   "exempt": [
     {"store": "/ecs/aa-cis-dev/exec-sessions", "kind": "log_group", "days": 365, "reason": "Security record of privileged access (S241 D-07). Ops rule: exec scripts print counts and ids only, never rows; a session that printed tenant rows is reported as an incident."},
     {"store": "/aws/events/aa-crm-dev-kms-decrypt", "kind": "log_group", "days": 365, "reason": "CloudTrail KMS Decrypt events of the CRM keys: key ids and callers, no tenant content."},
+    {"store": "/aws/events/aa-identity-dev-partner-password-reset", "kind": "log_group", "days": 365, "reason": "CloudTrail forgot-password events of the partner pool (AA-1397): time, source IP, user agent and the user's sub, no tenant content, no e-mail address."},
     {"store": "aa-crm-dev-audit-", "kind": "bucket", "days": 2557, "reason": "The CRM audit trail (codes and ids, no traveller names), kept by DPA clause 11.2 as the stated exception."},
     {"store": "aa-cis-dev-cloudtrail-logs-", "kind": "bucket", "days": 400, "reason": "Management events of the account (who called which API), no tenant content."},
     {"store": "aa-cis-dev-compliance-evidence-", "kind": "bucket", "days": 366, "reason": "Check results (counts and dates), no tenant content."},

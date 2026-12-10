@@ -27,7 +27,9 @@
 #   - two EventBridge -> SNS alerts on the partner pool (identity_alerts.tf topic): a change of the pool's MFA /
 #     configuration by anyone but the Terraform apply role, and any admin call that bypasses the invitation +
 #     authenticator model (password set or reset, MFA preference, user deletion by anyone but the CRM API,
-#     AdminCreateUser by anyone but the CRM API).
+#     AdminCreateUser by anyone but the CRM API);
+#   - AA-1397: the audit trail of "Forgot your password?" (CloudTrail -> EventBridge -> log group
+#     /aws/events/aa-identity-<env>-partner-password-reset, 365 days, no page), next to the alerts below.
 #
 # PASSKEYS (deliberate, recorded in AA-Partner docs/implementation-notes/AA-939.md): the pool starts with password +
 # authenticator (the ADR's "TOTP-only fallback"). AA-930 found that a passkey satisfies required MFA only with
@@ -458,6 +460,92 @@ resource "aws_cloudwatch_event_target" "identity_partner_admin_bypass" {
     }
     input_template = "\"[aa-identity] PARTNER pool ${aws_cognito_user_pool.partner.id}: <event> by <principal> at <time> (errorCode: <error>). Agency people are created only by the CRM invitation flow, deleted (never signed in) only by the CRM API's account clean-up, and their authenticator is reset (AdminDeleteSoftwareToken) only by the CRM API when an agency owner or AA support asks (AA-1397: the agency's access log has a member_mfa_reset row at the same time). Unless this was that, the lost-factor runbook or the e2e identity tool, find the user (ListUsers by time), disable it and sign it out everywhere.${local.runbook_suffix.incident}\""
   }
+}
+
+# -----------------------------------------------------------------------------
+# AA-1397 (root ADR 0006b amendment A2): the audit trail of "Forgot your password?".
+#
+# A password reset by e-mail happens entirely on Cognito's managed login: the CRM never sees it, so the agency's access
+# log cannot have a row for it. CloudTrail records it (organization trail, management events read + write): managed
+# login writes an AwsServiceEvent ("forgotPassword_POST" on managed login v2, which this pool uses; the classic hosted
+# UI names are listed too), a direct API call an AwsApiCall (ForgotPassword / ConfirmForgotPassword, which needs the
+# partner-web client secret). This rule copies each of those events into one log group, so the evidence of every reset
+# (time, source IP, user agent, the user's sub in additionalEventData, error code) is in one place for 365 days
+# instead of the 90-day CloudTrail event history. It does not page: a reset is a normal, expected action; the
+# authenticator is still asked at the next sign-in.
+#
+# Matching by event name only: Cognito documents no user pool id on managed-login events, and a filter on a field
+# that is absent would match nothing. The partner pool is the only pool of this account with self-service recovery
+# (WORKFORCE and the M2M pool stay admin_only, tools/terraform/tests/test_aa1397_partner_member_recovery.py), so in
+# practice every event here is a partner reset; a refused call on another pool is recorded too, with its error code.
+# Read-only events: the state ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS lets the rule see them as well.
+#
+# Retention 365 days: security/audit class (root DM-7.1 row "CloudWatch security/audit logs", S241 D-09), exempt from
+# the 30-day backup ceiling (DM-9.7, tools/terraform/backup_retention_stores.json): CloudTrail fields only (sub, IP,
+# user agent, time), no tenant content, no e-mail address (Cognito logs the sub, not the user name).
+# Cost: the rule $0 (AWS service events), log ingestion of a few events a month $0.
+# Apply: CI (rule aa-identity-* in EventBridgeIdentityRuleManage; log group and resource policy in CloudWatchFullAccess).
+# -----------------------------------------------------------------------------
+locals {
+  idpartner_reset_log_group = "/aws/events/${local.id_prefix}-partner-password-reset"
+}
+
+resource "aws_cloudwatch_log_group" "identity_partner_password_reset" {
+  name              = local.idpartner_reset_log_group
+  retention_in_days = 365 # security/audit class (CloudTrail-derived sign-in events), DM-7.1 / S241 D-09
+  tags              = merge(local.idpartner_tags, { Issue = "AA-1397", Component = "security" })
+}
+
+# EventBridge needs a CloudWatch Logs resource policy to deliver to a log group (one account-wide policy per name).
+data "aws_iam_policy_document" "identity_partner_password_reset_logs" {
+  statement {
+    sid       = "EventBridgeToPartnerPasswordResetLog"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.identity_partner_password_reset.arn}:*"]
+    principals {
+      type        = "Service"
+      identifiers = ["events.amazonaws.com", "delivery.logs.amazonaws.com"]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:SourceArn"
+      values   = [aws_cloudwatch_event_rule.identity_partner_password_reset.arn]
+    }
+  }
+}
+
+resource "aws_cloudwatch_log_resource_policy" "identity_partner_password_reset" {
+  policy_name     = "${local.id_prefix}-partner-password-reset-events"
+  policy_document = data.aws_iam_policy_document.identity_partner_password_reset_logs.json
+}
+
+resource "aws_cloudwatch_event_rule" "identity_partner_password_reset" {
+  name        = "${local.id_prefix}-partner-password-reset"
+  description = "AA-1397: every Cognito forgot-password event (managed login or API) to ${local.idpartner_reset_log_group}, the audit trail of partner password resets (root ADR 0006b A2). No page."
+  state       = "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"
+
+  event_pattern = jsonencode({
+    source        = ["aws.cognito-idp"]
+    "detail-type" = ["AWS API Call via CloudTrail", "AWS Service Event via CloudTrail"]
+    detail = {
+      eventSource = ["cognito-idp.amazonaws.com"]
+      eventName = [
+        "ForgotPassword", "ConfirmForgotPassword",                                 # API (AwsApiCall)
+        "forgotPassword_POST",                                                     # managed login v2
+        "ForgotPassword_POST", "ConfirmForgotPassword_POST", "ResetPassword_POST", # hosted UI (classic)
+      ]
+    }
+  })
+
+  tags = merge(local.idpartner_tags, { Issue = "AA-1397", Component = "security" })
+}
+
+resource "aws_cloudwatch_event_target" "identity_partner_password_reset" {
+  rule      = aws_cloudwatch_event_rule.identity_partner_password_reset.name
+  target_id = "password-reset-log"
+  arn       = aws_cloudwatch_log_group.identity_partner_password_reset.arn
+
+  depends_on = [aws_cloudwatch_log_resource_policy.identity_partner_password_reset]
 }
 
 output "identity_partner_pool_id" {

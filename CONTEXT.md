@@ -306,7 +306,9 @@ accounts/
                                    + ses_send; account recovery verified_email (AA-1397 A2: managed login "Forgot your
                                    password?", MFA still required); alerts: pool config change outside
                                    Terraform, admin calls outside the invitation model (AdminCreateUser /
-                                   AdminDeleteUser only from the CRM task role; every AdminDeleteSoftwareToken or AdminSetUserMFAPreference pages). crm_web.tf
+                                   AdminDeleteUser only from the CRM task role; every AdminDeleteSoftwareToken or AdminSetUserMFAPreference pages);
+                                   AA-1397 audit trail: every forgot-password event (managed login or API) to the log group
+                                   /aws/events/aa-identity-<env>-partner-password-reset (365 days, no page). crm_web.tf
                                    crm_partner_signin_enabled is pinned to true (the CRM web signs in with partner-web;
                                    the EXTERNAL cis-portal client it replaced was removed in AA-1134).
                                    identity.tf adds the crm-platform-admin / crm-ops / crm-support groups and the

@@ -11,6 +11,9 @@
 3. The partner admin-bypass alert pages on every AdminDeleteSoftwareToken and AdminSetUserMFAPreference, the CRM
    API's included (the CRM task-role exception covers AdminCreateUser and AdminDeleteUser only), and its text names
    the audit row to look for.
+4. Every forgot-password event (managed login v2, classic hosted UI, API) is copied into a 365-day log group: the
+   audit trail of a reset the CRM never sees (managed login only). No pool filter (Cognito documents no pool id on
+   managed-login events), so the other pools must keep admin_only recovery for the log to stay partner-only.
 
 Run: python3 -m pytest -q tools/terraform/tests/test_aa1397_partner_member_recovery.py
 """
@@ -85,3 +88,41 @@ def test_every_authenticator_call_still_pages_and_names_the_audit_row():
 
 def test_this_workflow_runs_when_the_file_changes():
     assert WORKFLOW.count('"accounts/aa365/identity_partner.tf"') >= 2
+
+
+IDENTITY = (AA365 / "identity.tf").read_text(encoding="utf-8")
+M2M = (AA365 / "identity_m2m.tf").read_text(encoding="utf-8")
+RETENTION = json.loads((ROOT / "tools" / "terraform" / "backup_retention_stores.json").read_text(encoding="utf-8"))
+
+
+def test_every_forgot_password_event_lands_in_a_365_day_audit_log():
+    rule = _resource("aws_cloudwatch_event_rule", "identity_partner_password_reset")
+    assert 'state       = "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"' in rule
+    assert '"AWS API Call via CloudTrail", "AWS Service Event via CloudTrail"' in rule
+    names = set(re.findall(r'"([A-Za-z]+(?:_POST)?)"', rule.split("eventName", 1)[1].split("]", 1)[0]))
+    assert {"ForgotPassword", "ConfirmForgotPassword", "forgotPassword_POST"} <= names
+    assert "userPoolId" not in rule  # managed-login events carry no documented pool id: a filter would match nothing
+    target = _resource("aws_cloudwatch_event_target", "identity_partner_password_reset")
+    assert "arn       = aws_cloudwatch_log_group.identity_partner_password_reset.arn" in target
+    assert "depends_on = [aws_cloudwatch_log_resource_policy.identity_partner_password_reset]" in target
+    assert "sns" not in target  # an audit trail, not a page
+    group = _resource("aws_cloudwatch_log_group", "identity_partner_password_reset")
+    assert re.search(r"retention_in_days\s*=\s*365", group)
+    assert 'idpartner_reset_log_group = "/aws/events/${local.id_prefix}-partner-password-reset"' in PARTNER
+    exempt = {e["store"]: e for e in RETENTION["exempt"]}
+    assert exempt["/aws/events/aa-identity-dev-partner-password-reset"]["days"] == 365
+
+
+def test_the_log_policy_admits_only_this_rule():
+    m = re.search(r'^data "aws_iam_policy_document" "identity_partner_password_reset_logs" \{', PARTNER, re.M)
+    assert m
+    body = PARTNER[m.end():PARTNER.index("\n}\n", m.end())]
+    assert '["logs:CreateLogStream", "logs:PutLogEvents"]' in body
+    assert "values   = [aws_cloudwatch_event_rule.identity_partner_password_reset.arn]" in body
+    assert "identity_partner_password_reset.arn}:*" in body
+
+
+def test_only_the_partner_pool_offers_self_service_recovery():
+    for text in (IDENTITY, M2M):
+        for block in re.findall(r"account_recovery_setting\s*\{(.*?)\n  \}", text, re.S):
+            assert re.findall(r'name\s*=\s*"([a-z_]+)"', block) == ["admin_only"]
