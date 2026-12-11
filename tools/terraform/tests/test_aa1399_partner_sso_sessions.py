@@ -88,9 +88,10 @@ def test_the_cloud_control_grant_is_narrow():
     assert '"aws:RequestedRegion"' in body and "var.aws_region" in body
 
 
-def test_the_apply_role_may_read_the_two_session_type_schemas_only():
-    m = re.search(r'statement \{\s*sid\s*= "CloudControlCognitoTypeRead"(.*?)\n  \}\n', SEC, re.S)
-    assert m, "CloudControlCognitoTypeRead not found"
+def test_the_apply_role_may_read_type_schemas_only():
+    m = re.search(r'statement \{\s*sid\s*= "CloudControlTypeSchemaRead"(.*?)\n  \}\n', SEC, re.S)
+    assert m, "CloudControlTypeSchemaRead not found"
     body = m.group(1)
-    assert re.findall(r'"([a-zA-Z0-9]+:[A-Za-z*]+)"', body) == ["cloudformation:DescribeType"]
-    assert body.count("::type/resource/AWS-Cognito-") == 2 and '"*"' not in body
+    actions = re.search(r"actions\s*= \[(.*?)\]", body, re.S).group(1)
+    assert re.findall(r'"([a-zA-Z0-9]+:[A-Za-z*]+)"', actions) == ["cloudformation:DescribeType"]
+    assert '"aws:RequestedRegion"' in body
