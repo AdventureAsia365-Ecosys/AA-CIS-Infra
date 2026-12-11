@@ -311,7 +311,13 @@ accounts/
                                    /aws/events/aa-identity-<env>-partner-password-reset (365 days, no page); AA-1399:
                                    that is the code request only (managed login v2 records no confirm event), so a
                                    post-confirmation trigger (identity.tf partner-post-confirmation, logs only, fails
-                                   open) writes password_reset_completed with the sub to its 365-day log group. crm_web.tf
+                                   open) writes password_reset_completed with the sub to its 365-day log group.
+                                   AA-1399 (S311): Cognito session management through two Cloud Control resources
+                                   (the provider has no argument yet): session tracking ON (a reset's global
+                                   sign-out also ends the managed-login session in every browser; tokens carry sid)
+                                   and partner-web SSO reuse 0 minutes (every CRM sign-in asks for the password and
+                                   the authenticator, so auth_time is always a real sign-in); the pool-config alert
+                                   pages on either session setting changed outside Terraform. crm_web.tf
                                    crm_partner_signin_enabled is pinned to true (the CRM web signs in with partner-web;
                                    the EXTERNAL cis-portal client it replaced was removed in AA-1134).
                                    identity.tf adds the crm-platform-admin / crm-ops / crm-support groups and the
@@ -399,7 +405,9 @@ accounts/
                                    GuardDuty service-linked roles, GuardDuty detector + features, KMS create/admin only
                                    for keys tagged App=shared (no PutKeyPolicy / deletion / crypto), aliases
                                    alias/aa-cis-<env>-*; plus sqs:* moved unchanged from AmazonSQSFullAccess, whose
-                                   managed slot it takes (the role stays at 10). Applied locally with MFA)
+                                   managed slot it takes (the role stays at 10); AA-1399: the Cloud Control verbs
+                                   (cloudformation:*Resource*, region only, no PassRole) of the partner pool's
+                                   session management. Applied locally with MFA)
     observability.tf, observability_ecosys.tf (alerts topic, budgets, CloudTrail, log retention and the
                                    S263 essential alarm set (AA-1025, root docs/audits/2026-11-01-S263-
                                    alerting-cost/diet.md): no-healthy-task per service incl. CIS api,
