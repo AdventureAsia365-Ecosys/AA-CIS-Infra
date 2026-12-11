@@ -327,6 +327,21 @@ data "aws_iam_policy_document" "tf_apply_sec" {
       values   = [var.aws_region]
     }
   }
+
+  # S311: the provider reads the resource type schema (DescribeType) at plan time, also in the apply job, whose
+  # plan runs as this role (CI run 48693581770 AccessDenied). Read only: the public schema of a resource type.
+  # Resource "*": an AWS public type ARN has no account id, which IAM Access Analyzer refuses (MISSING_ARN_ACCOUNT),
+  # and an allow-list row would exempt the whole policy; DescribeType returns schemas only, so "*" grants nothing more.
+  statement {
+    sid       = "CloudControlTypeSchemaRead"
+    actions   = ["cloudformation:DescribeType"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.aws_region]
+    }
+  }
 }
 
 resource "aws_iam_policy" "tf_apply_sec" {
