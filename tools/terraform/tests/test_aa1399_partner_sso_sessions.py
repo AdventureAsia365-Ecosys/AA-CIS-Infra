@@ -86,3 +86,11 @@ def test_the_cloud_control_grant_is_narrow():
     )
     assert "iam:PassRole" not in body
     assert '"aws:RequestedRegion"' in body and "var.aws_region" in body
+
+
+def test_the_apply_role_may_read_the_two_session_type_schemas_only():
+    m = re.search(r'statement \{\s*sid\s*= "CloudControlCognitoTypeRead"(.*?)\n  \}\n', SEC, re.S)
+    assert m, "CloudControlCognitoTypeRead not found"
+    body = m.group(1)
+    assert re.findall(r'"([a-zA-Z0-9]+:[A-Za-z*]+)"', body) == ["cloudformation:DescribeType"]
+    assert body.count("::type/resource/AWS-Cognito-") == 2 and '"*"' not in body

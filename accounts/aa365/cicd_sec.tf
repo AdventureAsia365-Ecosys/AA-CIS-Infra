@@ -327,6 +327,17 @@ data "aws_iam_policy_document" "tf_apply_sec" {
       values   = [var.aws_region]
     }
   }
+
+  # S311: the provider reads the resource type schema (DescribeType) at plan time, also in the apply job, whose
+  # plan runs as this role (CI run 48693581770 AccessDenied). Read only, the two Cognito session types only.
+  statement {
+    sid     = "CloudControlCognitoTypeRead"
+    actions = ["cloudformation:DescribeType"]
+    resources = [
+      "arn:aws:cloudformation:${var.aws_region}::type/resource/AWS-Cognito-UserPoolSessionConfigurationAttachment",
+      "arn:aws:cloudformation:${var.aws_region}::type/resource/AWS-Cognito-UserPoolClientSessionConfigurationAttachment",
+    ]
+  }
 }
 
 resource "aws_iam_policy" "tf_apply_sec" {
