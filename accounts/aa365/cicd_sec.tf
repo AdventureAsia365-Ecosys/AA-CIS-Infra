@@ -43,6 +43,9 @@
 # AA-1110 (S297): the chatbot grants of the Slack chat alert channel (chat_alerts.tf). Same bootstrap, any time before
 # the PR that sets chat_alerts_enabled = true (while it is false nothing calls chatbot):
 #   terraform plan / apply -target=aws_iam_policy.tf_apply_sec   (local, MFA admin profile)
+# AA-1399 (S311): the Cloud Control grant of the partner pool's session management (identity_partner.tf, Sid
+# CloudControlCognitoSessionConfig). Same bootstrap, BEFORE the CI apply that creates the two Cloud Control resources:
+#   terraform plan / apply -target=aws_iam_policy.tf_apply_sec   (local, MFA admin profile)
 # Cost: 0 USD (IAM).
 # =============================================================================
 
@@ -302,6 +305,26 @@ data "aws_iam_policy_document" "tf_apply_sec" {
       test     = "StringEquals"
       variable = "iam:AWSServiceName"
       values   = ["management.chatbot.amazonaws.com"]
+    }
+  }
+
+  # AA-1399 (S311): Cognito session management on the partner pool (identity_partner.tf, session tracking + the
+  # partner-web SSO reuse) goes through the provider's generic Cloud Control resource, because the pinned provider has
+  # no argument for it. Cloud Control has no resource ARNs and no service condition keys (AWS service authorization
+  # reference), so the scope is the region. It widens nothing: without a role ARN (none is passed) Cloud Control runs
+  # the type's handlers with this role's own credentials, so the Cognito calls still need CognitoUserPoolManage
+  # (cicd_split.tf, Set* / Get*), and iam:PassRole is not granted here. Read verbs for refresh are included.
+  statement {
+    sid = "CloudControlCognitoSessionConfig"
+    actions = [
+      "cloudformation:CreateResource", "cloudformation:UpdateResource", "cloudformation:DeleteResource",
+      "cloudformation:GetResource", "cloudformation:GetResourceRequestStatus", "cloudformation:ListResources",
+    ]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.aws_region]
     }
   }
 }

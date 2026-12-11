@@ -33,6 +33,9 @@
 #     that trail holds the code request only (managed login v2 records no event for the confirm step, S310); the
 #     confirm step is logged by the post-confirmation trigger (identity.tf "partner-post-confirmation", log group
 #     /aws/lambda/aa-identity-<env>-partner-post-confirmation, 365 days): one password_reset_completed line with the sub.
+#   - AA-1399 (S311): Cognito session management on the pool (session tracking on; partner-web never answers silently
+#     from a managed-login session): an authenticator reset's global sign-out also ends the managed-login session in
+#     every browser, and every CRM token's auth_time is a real sign-in (section "Session management" below).
 #
 # PASSKEYS (deliberate, recorded in AA-Partner docs/implementation-notes/AA-939.md): the pool starts with password +
 # authenticator (the ADR's "TOTP-only fallback"). AA-930 found that a passkey satisfies required MFA only with
@@ -56,10 +59,12 @@
 # the same SES identity (a handful a month: $0), AdminDeleteSoftwareToken calls are free, and the admin-bypass
 # alert's extra events are CloudTrail management events ($0). Still about $0 per month. AA-1399: the post-confirmation
 # trigger runs once per finished password reset (a handful a month: Lambda free tier, $0), its log group a few lines
-# ($0), and its Errors alarm one standard alarm (about $0.10 per month).
+# ($0), and its Errors alarm one standard alarm (about $0.10 per month). AA-1399 (S311): session management is part of
+# the Essentials tier ($0) and its two Cloud Control resources cost nothing.
 #
 # APPLY: CI apply role (cicd_split.tf CognitoUserPoolManage, ACM, Route 53, EventBridgeIdentityRuleManage); no
-# secret value is read on plan. MFA applies: none beyond the usual CI apply.
+# secret value is read on plan. MFA applies: none beyond the usual CI apply, except AA-1399's Cloud Control grant
+# (cicd_sec.tf CloudControlCognitoSessionConfig, a bootstrap object: local MFA apply before the CI apply).
 # =============================================================================
 
 variable "identity_partner_domain_prefix" {
@@ -98,9 +103,17 @@ locals {
   # AA-1276 (root ADR 0006f): self_service = the client may hand out aws.cognito.signin.user.admin, which the CRM web
   # asks for only on the step-up sign-in of Settings > Your password (prompt=login + a server auth_time check; the
   # tokens stay sealed in a path-scoped cookie of the web server). The everyday CRM session keeps openid email profile.
+  # AA-1399 (S311): sso_reuse_minutes = how long the client may answer an authorize request silently from a live
+  # managed-login session (Cognito session management, SSOSession.MaxValidityMinutes; Cognito's default is 60). 0 for
+  # partner-web: every CRM sign-in asks for the password and the authenticator, so every token's auth_time is a real
+  # sign-in (the CRM API's session_revoked check and the Your password step-up rely on it).
   idpartner_clients = {
-    "partner-web" = { access_minutes = 30, refresh_hours = 168, self_service = true }
+    "partner-web" = { access_minutes = 30, refresh_hours = 168, self_service = true, sso_reuse_minutes = 0 }
   }
+
+  # AA-1399: Cognito session tracking's per-person token session cap (the least recently used session ends when a new
+  # one would pass it). 20 is Cognito's own default, written out because the API requires a value.
+  idpartner_token_sessions_per_user = 20
 
   idpartner_custom_host = var.identity_partner_custom_domain
   idpartner_issuer      = "https://${aws_cognito_user_pool.partner.endpoint}"
@@ -329,6 +342,54 @@ resource "aws_wafv2_web_acl_association" "identity_partner" {
 }
 
 # -----------------------------------------------------------------------------
+# AA-1399 (S311): Cognito session management on the partner pool, so an authenticator reset really ends every session.
+#
+# The S311 live test: after the owner reset a member's authenticator, a browser that still held the managed-login
+# session cookie (its CRM cookies cleared) signed in again with no password and no new authenticator, and the token
+# Cognito issued silently carried an auth_time AFTER the reset, so the CRM's auth_time check let it in. Managed login
+# ignores factor changes for that cookie (AWS developer guide, managed login: "Changes to user attributes or
+# authentication factors have no effect on their ability to sign in again with their browser cookie").
+#
+#   1. Session tracking ON: AdminUserGlobalSignOut (the CRM API calls it on every authenticator reset) then also
+#      revokes the person's SSO sessions (the managed-login cookie, in every browser) and token sessions, not only
+#      the refresh tokens. Tokens carry a `sid` claim; the CRM API and the Your password step-up refuse a token
+#      without one where they rely on auth_time (AA-Partner session_revocation / passwordStepUp).
+#   2. partner-web never reuses an SSO session silently (sso_reuse_minutes = 0): every authorize asks for the password
+#      and the authenticator, so a client that strips prompt=login gains nothing and auth_time is always a real
+#      sign-in, whether or not the global sign-out of a reset succeeded.
+#
+# Terraform: the pinned AWS provider (6.69) has no argument for these settings (released 11/2026), so they go through
+# the provider's generic Cloud Control resource with two CloudFormation types (FULLY_MUTABLE; their handlers call
+# Set/GetUserPool[Client]SessionConfiguration with the caller's own credentials):
+#   AWS::Cognito::UserPoolSessionConfigurationAttachment, AWS::Cognito::UserPoolClientSessionConfigurationAttachment. Destroying them puts Cognito's
+# defaults back (tracking off, 60 minutes). Replace with native arguments once the provider has them.
+# Requires the Essentials tier (the pool is). Cost $0 (included in the Essentials MAU price; Cloud Control calls free).
+# APPLY: the apply role's Cloud Control grant is a bootstrap object (cicd_sec.tf CloudControlCognitoSessionConfig):
+# apply it locally with the MFA admin profile BEFORE the CI apply of this file.
+# -----------------------------------------------------------------------------
+resource "aws_cloudcontrolapi_resource" "partner_session_tracking" {
+  type_name = "AWS::Cognito::UserPoolSessionConfigurationAttachment"
+  desired_state = jsonencode({
+    UserPoolId          = aws_cognito_user_pool.partner.id
+    UserSessionTracking = "ENABLED"
+    TokenSession        = { MaxPerUser = local.idpartner_token_sessions_per_user }
+  })
+}
+
+resource "aws_cloudcontrolapi_resource" "partner_client_session" {
+  for_each  = aws_cognito_user_pool_client.partner
+  type_name = "AWS::Cognito::UserPoolClientSessionConfigurationAttachment"
+  desired_state = jsonencode({
+    UserPoolId = aws_cognito_user_pool.partner.id
+    ClientId   = each.value.id
+    SSOSession = { MaxValidityMinutes = local.idpartner_clients[each.key].sso_reuse_minutes }
+  })
+
+  # Cognito refuses a client session configuration while the pool's session tracking is off.
+  depends_on = [aws_cloudcontrolapi_resource.partner_session_tracking]
+}
+
+# -----------------------------------------------------------------------------
 # The CRM API's partner-pool allow-list (ADR 0006b decision 5) and AA system mail.
 # -----------------------------------------------------------------------------
 resource "aws_iam_role_policy" "crm_ecs_task_partner_pool" {
@@ -386,7 +447,8 @@ resource "aws_cloudwatch_event_rule" "identity_partner_pool_config" {
     "detail-type" = ["AWS API Call via CloudTrail"]
     detail = {
       eventSource = ["cognito-idp.amazonaws.com"]
-      eventName   = ["SetUserPoolMfaConfig", "UpdateUserPool", "UpdateUserPoolClient", "DeleteUserPool", "DeleteUserPoolClient"]
+      # AA-1399: + the session configuration (session tracking off, or SSO reuse back on, reopens silent re-entry).
+      eventName = ["SetUserPoolMfaConfig", "UpdateUserPool", "UpdateUserPoolClient", "DeleteUserPool", "DeleteUserPoolClient", "SetUserPoolSessionConfiguration", "SetUserPoolClientSessionConfiguration"]
       requestParameters = {
         userPoolId = [aws_cognito_user_pool.partner.id]
       }
@@ -417,7 +479,7 @@ resource "aws_cloudwatch_event_target" "identity_partner_pool_config" {
       time      = "$.detail.eventTime"
       error     = "$.detail.errorCode"
     }
-    input_template = "\"[aa-identity] PARTNER pool ${aws_cognito_user_pool.partner.id}: <event> by <principal> at <time> (errorCode: <error>). The pool's configuration (required MFA, clients) is changed only by Terraform; check describe-user-pool and get-user-pool-mfa-config, and re-apply Terraform if it drifted (root ADR 0006b decision 1).${local.runbook_suffix.incident}\""
+    input_template = "\"[aa-identity] PARTNER pool ${aws_cognito_user_pool.partner.id}: <event> by <principal> at <time> (errorCode: <error>). The pool's configuration (required MFA, clients) is changed only by Terraform; check describe-user-pool, get-user-pool-mfa-config and the session configuration (session tracking on, partner-web SSO reuse 0; AA-1399), and re-apply Terraform if it drifted (root ADR 0006b decision 1).${local.runbook_suffix.incident}\""
   }
 }
 
