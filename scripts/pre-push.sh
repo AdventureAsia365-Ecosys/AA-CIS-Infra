@@ -43,6 +43,7 @@ while [ $# -gt 0 ]; do
     --ci) CI_MODE=1; MODE=full ;;
     --list) LIST_ONLY=1 ;;
     --self-test) MODE=self-test ;;
+    --mise-pin) MISE_PIN_ONLY=1 ;;
     --base) shift; BASE="${1:-}"; [ -n "$BASE" ] || { echo "pre-push: --base needs a ref" >&2; exit 2; } ;;
     -h|--help) usage; exit 0 ;;
     *) echo "pre-push: unknown option $1 (see --help)" >&2; exit 2 ;;
@@ -50,6 +51,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ "$MODE" = fast ] && [ "${AA_PREPUSH:-}" = full ]; then MODE=full; fi
+# AA-1425 (lesson S296): this repo has no mise.toml, so on a machine where shellcheck is a mise shim without a global
+# version the shellcheck step fails "No version is set for shim: shellcheck". Pin the shim to the version CI uses.
+export MISE_SHELLCHECK_VERSION="${MISE_SHELLCHECK_VERSION:-0.10.0}"
+if [ "${MISE_PIN_ONLY:-}" = 1 ]; then echo "$MISE_SHELLCHECK_VERSION"; exit 0; fi
 
 # AA_PREPUSH_PYTHON is resolved against the directory the script was started from, before the cd below: a relative
 # value would otherwise break the steps that cd into accounts/aa365.
@@ -356,6 +361,10 @@ self_test() {
     fail=$((fail + 1)); printf 'FAIL changed_files odd names\n  want: %s\n  got:  %s\n' "$want_cf" "$out"; fi
   if grep -qx 'orphan-rc=1' <<<"$out"; then pass=$((pass + 1)); else
     fail=$((fail + 1)); printf 'FAIL changed_files without merge base: want exit 1\n  got: %s\n' "$out"; fi
+
+  # AA-1425: the mise shim of shellcheck gets a version even when the caller set none.
+  if [ "$(env -u MISE_SHELLCHECK_VERSION bash "$0" --mise-pin 2>/dev/null)" = "0.10.0" ]; then pass=$((pass + 1)); else
+    fail=$((fail + 1)); echo "FAIL MISE_SHELLCHECK_VERSION is not pinned to 0.10.0 without a caller value"; fi
 
   echo "pre-push self-test: $pass passed, $fail failed"
   [ "$fail" -eq 0 ]
