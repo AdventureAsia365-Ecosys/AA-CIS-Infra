@@ -57,8 +57,12 @@ class FakeClock:
 
 @pytest.fixture(autouse=True)
 def no_aws_env(monkeypatch):
-    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
+    """No test reads the machine's own AWS setup: aws_session.session() looks at the config file, and a default profile
+    with mfa_serial there would end a test with exit 2 (AA-1425). A test that needs a config sets its own path."""
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ACCESS_KEY_ID"):
         monkeypatch.delenv(name, raising=False)
+    for name in ("AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"):
+        monkeypatch.setenv(name, os.devnull)
 
 
 @pytest.fixture
