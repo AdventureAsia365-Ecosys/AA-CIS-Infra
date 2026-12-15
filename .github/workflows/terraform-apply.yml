@@ -237,6 +237,28 @@ jobs:
         if: env.GUARD_SELFTEST != 'true' && steps.plan.outputs.exitcode == '2'
         run: terraform output
 
+      # AA-1425 (lesson S252 AA-979): a value known only after the apply (a Cognito app client's allowed_oauth_scopes from
+      # new resource-server scopes) reaches its dependants in the NEXT apply, so a green apply can be half done. Plan
+      # again and say so. A warning, not a red run: the apply itself succeeded, and docs-gen-dispatch needs that result.
+      - name: Post-apply plan (converged?)
+        if: env.GUARD_SELFTEST != 'true' && steps.plan.outputs.exitcode == '2'
+        run: |
+          set +e
+          terraform plan -input=false -lock-timeout=20m -out=tfplan-post -detailed-exitcode > /dev/null
+          RC=$?
+          set -e
+          if [ "$RC" = "0" ]; then
+            echo "Post-apply plan: No changes (converged)." | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$RC" = "2" ]; then
+            # Addresses and actions only: the plan JSON holds sensitive values, so it goes through the pipe, never to disk.
+            LEFT=$(terraform-bin show -json tfplan-post | jq -r '.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | "- `\(.address)`: \(.change.actions | join(","))"')
+            echo "::warning::not converged: the plan right after this apply still has changes (list in the job summary): apply again until it says No changes"
+            { echo "### Post-apply plan: not converged, apply again"; echo "${LEFT:-- outputs only}"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::the post-apply plan failed (exit $RC): the apply succeeded, but run a plan by hand to see whether it converged"
+          fi
+          rm -f tfplan-post
+
   # AA-1023: the job-idle gate alone (input idle_gate_check): no Terraform, no plan. Green = every job table idle and
   # no open rerun wave; red = busy (or no clean answer). The game-day proof seeds a busy row, dispatches this (red),
   # cancels the row and dispatches again (green). override_busy_jobs is honoured here too.

@@ -915,6 +915,19 @@ def migration_path(path: str) -> tuple:
     return (m.group(1), int(m.group(2))) if m else (None, None)
 
 
+# AA-1425 (lesson S303, CIS 521): asyncpg drops server messages and the runner attaches no log listener (a notice could
+# carry personal data), so a count a DO block reports with RAISE NOTICE is lost.
+NOTICE_RE = re.compile(r"\bRAISE\s+(?:NOTICE|INFO|WARNING|LOG)\b", re.IGNORECASE)
+NOTICE_WARNING = ("RAISE NOTICE output is dropped: notices are not logged, take counts with a read-only script before "
+                  "and after the apply")
+
+
+def notice_lines(stmts: list) -> list:
+    """First line of every DO statement that raises a notice (comments ignored; a function body runs later)."""
+    return [s.line for s in stmts if re.match(r"DO\b", s.code)
+            and NOTICE_RE.search(re.sub(r"/\*.*?\*/|--[^\n]*", " ", s.text, flags=re.DOTALL))]
+
+
 def lint(sql: str, d: Directives, path: str = None) -> tuple:
     """Returns (errors, warnings) for one migration file, given its parsed directives.
 
@@ -960,6 +973,7 @@ def lint(sql: str, d: Directives, path: str = None) -> tuple:
         if d.no_transaction and TX_CONTROL_RE.search(s.code):
             errors.append(f"line {s.line}: no-transaction file must not contain BEGIN/COMMIT/ROLLBACK "
                           f"(every statement runs on its own)")
+    warnings.extend(f"line {n}: {NOTICE_WARNING}" for n in notice_lines(stmts))
     if d.no_transaction:
         if not stmts:
             errors.append("no-transaction file has no statements")

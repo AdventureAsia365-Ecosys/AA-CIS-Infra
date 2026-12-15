@@ -177,6 +177,15 @@ class LintTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn("DELETE", warnings[0])
 
+    def test_raise_notice_in_a_do_block_is_a_warning(self):
+        # AA-1425 (lesson S303): the runner logs no server notice, so counts in a notice are lost.
+        do = "BEGIN;\nDO $$ BEGIN\n  %s\nEND $$;\nCOMMIT;\n"
+        errors, warnings = self.lint(do % "RAISE NOTICE 'rows: %', 3;")
+        self.assertEqual(errors, [])
+        self.assertIn("notices are not logged", warnings[0])
+        self.assertEqual(self.lint(do % "-- RAISE NOTICE 'x'\n  RAISE EXCEPTION 'guard';"), ([], []))
+        self.assertEqual(self.lint("BEGIN;\nCOMMENT ON TABLE a.b IS 'RAISE NOTICE';\nCOMMIT;\n"), ([], []))
+
     def test_no_transaction_rules(self):
         errors, _ = self.lint("-- migrate: no-transaction\nBEGIN;\nCREATE INDEX CONCURRENTLY i ON t (a);\n"
                               "INSERT INTO shared.schema_versions VALUES ('1', now(), 'x');\nCOMMIT;\n")

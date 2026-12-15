@@ -239,6 +239,34 @@ jobs:
           { echo '### Retention rows (DM-7.1)'; echo '```'; grep -v '^::' retention.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      # AA-1425 (lesson S250, tp-019): a copy that creates, drops or renames a table of a schema whose root design page
+      # (docs/architecture/erd/design/<schema>.md) says enforce=true needs that page changed first; until now only the
+      # DB Schema Dump after the apply showed it. pull_request only, judging the copies this PR adds or changes: a page
+      # that is already behind stays the nightly drift report's finding. Runs after a red retention step too.
+      - name: Enforced design ERD page names the tables
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DESIGN_DIR: docs/architecture/erd/design
+        run: |
+          if ! CHANGED=$(git diff --name-only --diff-filter=ACMR "$BASE_SHA"...HEAD -- 'db/migrations/*/*.sql'); then
+            echo "::error::cannot diff the PR against its base $BASE_SHA"; exit 1
+          fi
+          if [ -z "$CHANGED" ]; then echo "the PR changes no migration copy"; exit 0; fi
+          mapfile -t FILES <<< "$CHANGED"
+          mkdir -p design
+          PAGES=$(gh api "repos/$ROOT_REPO/contents/$DESIGN_DIR?ref=$ROOT_BRANCH" --jq '.[].name | select(endswith(".md"))')
+          for page in $PAGES; do
+            gh api -H "Accept: application/vnd.github.raw" "repos/$ROOT_REPO/contents/$DESIGN_DIR/$page?ref=$ROOT_BRANCH" > "design/$page"
+          done
+          set +e
+          python3 db/check_erd_design.py design --files "${FILES[@]}" > erd-design.log 2>&1
+          status=$?
+          cat erd-design.log
+          { echo '### Enforced design ERD pages (AA-1425)'; echo '```'; grep -v '^::' erd-design.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       # AA-1112: an allowlist entry that matches nothing on Dev (dropped table, revoked grant) fails. Only the live dump
       # sees every owner's objects (the CIS CI replay checks the CIS-side entries). Runs after a red retention step too.
       # Schedule / manual: every entry; the nightly run catches an entry an apply made stale. pull_request: only a PR

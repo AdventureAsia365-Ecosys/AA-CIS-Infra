@@ -36,6 +36,7 @@ PATHS: tuple[str, ...] = (
     "db/check_migration_files.py",
     "db/check_migration_ownership.py",
     "db/check_retention_rows.py",
+    "db/check_erd_design.py",
     "db/check_rls_allowlist.py",
     "db/rls_grant_registry.py",          # AA-1266: rule g entries from owners.yaml, and their committed mirror
     "db/rls_grant_registry.json",
