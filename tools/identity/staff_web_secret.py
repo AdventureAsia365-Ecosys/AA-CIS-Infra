@@ -163,7 +163,8 @@ def main(argv: list[str] | None = None, clients: tuple[Any, Any, Any] | None = N
         if clients is None:
             import boto3  # noqa: PLC0415 — only when talking to AWS
 
-            session = boto3.Session(profile_name=args.profile or None, region_name=args.region)
+            import aws_session  # noqa: PLC0415 - AA-1425: no MFA prompt without a terminal
+            session = aws_session.session(boto3, args.profile, args.region)
             sts, idp, sm = session.client("sts"), session.client("cognito-idp"), session.client("secretsmanager")
         else:
             sts, idp, sm = clients
