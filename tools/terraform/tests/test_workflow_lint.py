@@ -209,6 +209,40 @@ def test_wl4_wl5_cache_saves_and_external_downloads():
     assert ok == []
 
 
+def test_wl7_gh_api_with_a_content_field_is_refused_and_an_input_file_passes():
+    # AA-1425 (lesson S279): the base64 body in argv exceeds the kernel argument limit for a big migration file.
+    for call in ('gh api -X PUT "repos/$R/contents/$F" -f content="$(base64 -w0 f)" -f message=copy',
+                 'gh api -X PUT "repos/$R/contents/$F" --raw-field content="$B64"',
+                 'gh api -X PUT "repos/$R/contents/$F" -F content=@body.b64',
+                 'gh api -X PUT "repos/$R/contents/$F" \\\n' + " " * 22 + '--field "content=$B64"'):
+        bad = _lint(f"""
+            on: push
+            jobs:
+              sync:
+                runs-on: ubuntu-24.04
+                steps:
+                  - name: Put file
+                    run: |
+                      {call}
+            """)
+        assert [f for f in bad if ":WL7 " in f], call
+    ok = _lint("""
+        on: push
+        jobs:
+          sync:
+            runs-on: ubuntu-24.04
+            steps:
+              - name: Put file
+                run: |
+                  jq -n --arg c "$(base64 -w0 f)" '{content: $c, message: "copy"}' > put.json
+                  gh api -X PUT "repos/$REPO/contents/$F" --input put.json
+                  gh api "repos/$REPO/contents/$F" -f ref=main
+                  # gh api -X PUT x -f content=old (a shell comment is never a use)
+        """)
+    assert [f for f in ok if ":WL7 " in f] == []
+    assert "WL7" in wl.RULES  # a repo can --skip it while it moves its uses
+
+
 def test_wl6_actions_are_pinned_to_a_commit_sha_with_their_tag():
     # S273 (AA-1024, root ADR 0021 decision 2.3): the full rule tests live in the vendored unittest file of the app
     # repos; here one bad and one good shape of each, so a change of the shared workflow_lint.py is caught here too.

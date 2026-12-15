@@ -425,3 +425,132 @@ def test_workflow_dispatch_inputs_exist():
     assert inputs["allow_guarded"]["default"] is False
     assert inputs["guard_selftest"]["default"] is False
     assert "allow_reason" in inputs
+
+
+# --- plan rules from lessons (AA-1425 slice C) -------------------------------------------------------------------
+# Placeholder ARNs only (no account id): the guard compares them, it never prints them.
+
+TG_OLD = "arn:aws:elasticloadbalancing:region:ACCOUNT:targetgroup/old-tg/placeholder"
+TG_NEW = "arn:aws:elasticloadbalancing:region:ACCOUNT:targetgroup/new-tg/placeholder"
+ACL = "arn:aws:wafv2:us-east-1:ACCOUNT:global/webacl/edge/placeholder"
+
+
+def _rc(address: str, rtype: str, actions: list[str], before: dict | None = None, after: dict | None = None) -> dict:
+    return {"address": address, "mode": "managed", "type": rtype,
+            "change": {"actions": actions, "before": before, "after": after}}
+
+
+def _plan_of(*rcs: dict) -> dict:
+    return {"format_version": "1.2", "planned_values": {}, "resource_changes": list(rcs)}
+
+
+@pytest.mark.parametrize("actions", [["create"], ["delete", "create"], ["create", "delete"]])
+def test_kms_key_create_is_refused_with_the_local_apply_hint(actions):
+    found = pg.find_guarded_changes(_plan_of(_rc("aws_kms_key.crm", "aws_kms_key", actions)))
+    assert len(found) == 1 and found[0].type == "aws_kms_key"
+    assert "local MFA apply -target=" in found[0].hint
+
+
+@pytest.mark.parametrize("rtype,actions", [("aws_kms_alias", ["update"]), ("aws_kms_alias", ["create"]),
+                                           ("aws_kms_key", ["update"]), ("aws_kms_key", ["no-op"])])
+def test_kms_alias_changes_and_key_updates_pass(rtype, actions):
+    assert pg.find_guarded_changes(_plan_of(_rc(f"{rtype}.crm", rtype, actions))) == []
+
+
+def test_account_moving_ou_is_refused():
+    rc = _rc('aws_organizations_account.member["nonprod"]', "aws_organizations_account", ["update"],
+             before={"parent_id": "ou-placeholder-nonprod", "tags": {}},
+             after={"parent_id": "ou-placeholder-transitional", "tags": {}})
+    found = pg.find_guarded_changes(_plan_of(rc))
+    assert [(c.type, c.action) for c in found] == [("aws_organizations_account", "update (parent_id changes)")]
+    assert "tfvars" in found[0].hint
+
+
+def test_account_tag_only_update_passes():
+    rc = _rc('aws_organizations_account.member["nonprod"]', "aws_organizations_account", ["update"],
+             before={"parent_id": "ou-placeholder-nonprod", "tags": {"a": "1"}},
+             after={"parent_id": "ou-placeholder-nonprod", "tags": {"a": "2"}})
+    assert pg.find_guarded_changes(_plan_of(rc)) == []
+
+
+@pytest.mark.parametrize("path", ["login/ANY", "v1/items/*", "a/b/ANY"])
+@pytest.mark.parametrize("actions", [["create"], ["update"], ["delete", "create"]])
+def test_method_settings_with_any_or_star_is_refused(path, actions):
+    rc = _rc('module.api.aws_api_gateway_method_settings.login["x"]', "aws_api_gateway_method_settings", actions,
+             after={"method_path": path})
+    found = pg.find_guarded_changes(_plan_of(rc))
+    assert len(found) == 1 and "UpdateStage" in found[0].hint
+    assert found[0].action.endswith(f"(method {path.rsplit('/', 1)[1]})")
+
+
+@pytest.mark.parametrize("path", ["login/GET", "login/POST", "*/*", None])
+def test_method_settings_with_one_method_or_whole_stage_passes(path):
+    rc = _rc("aws_api_gateway_method_settings.s", "aws_api_gateway_method_settings", ["create"],
+             after={"method_path": path} if path else {})
+    assert pg.find_guarded_changes(_plan_of(rc)) == []
+
+
+def _rule(forward_before: str, after_action: dict) -> dict:
+    return _rc("aws_lb_listener_rule.legacy", "aws_lb_listener_rule", ["update"],
+               before={"action": [{"type": "forward", "target_group_arn": forward_before, "forward": []}]},
+               after={"action": [after_action]})
+
+
+FIXED = {"type": "fixed-response", "target_group_arn": None, "fixed_response": [{"status_code": "410"}]}
+
+
+@pytest.mark.parametrize("tg_actions", [["delete"], ["delete", "create"]])
+def test_rule_update_away_from_a_target_group_deleted_in_the_same_plan_is_refused(tg_actions):
+    plan = _plan_of(_rule(TG_OLD, FIXED),
+                    _rc("aws_lb_target_group.legacy", "aws_lb_target_group", tg_actions, before={"arn": TG_OLD}))
+    found = pg.find_guarded_changes(plan)
+    assert [c.address for c in found] == ["aws_lb_listener_rule.legacy"]
+    assert "apply -target=<the listener rule> first" in found[0].hint
+
+
+def test_rule_update_alone_or_with_a_create_before_destroy_target_group_passes():
+    assert pg.find_guarded_changes(_plan_of(_rule(TG_OLD, FIXED))) == []
+    cbd = _rc("aws_lb_target_group.legacy", "aws_lb_target_group", ["create", "delete"], before={"arn": TG_OLD})
+    assert pg.find_guarded_changes(_plan_of(_rule(TG_OLD, FIXED), cbd)) == []
+    # Another target group deleted: the rule does not forward to it.
+    other = _rc("aws_lb_target_group.other", "aws_lb_target_group", ["delete"], before={"arn": TG_NEW})
+    assert pg.find_guarded_changes(_plan_of(_rule(TG_OLD, FIXED), other)) == []
+
+
+def test_rule_forward_block_arns_count_and_a_kept_target_group_passes():
+    before_fwd = {"type": "forward", "forward": [{"target_group": [{"arn": TG_OLD}, {"arn": TG_NEW}]}]}
+    rule = _rc("aws_lb_listener_rule.w", "aws_lb_listener_rule", ["update"],
+               before={"action": [before_fwd]}, after={"action": [{"type": "forward", "target_group_arn": TG_NEW}]})
+    tg = _rc("aws_lb_target_group.old", "aws_lb_target_group", ["delete"], before={"arn": TG_OLD})
+    assert len(pg.find_guarded_changes(_plan_of(rule, tg))) == 1
+    kept = _rc("aws_lb_listener_rule.w", "aws_lb_listener_rule", ["update"],
+               before={"action": [before_fwd]}, after={"action": [before_fwd]})
+    assert pg.find_guarded_changes(_plan_of(kept, tg)) == []
+
+
+def test_detaching_and_deleting_a_web_acl_in_one_plan_is_refused():
+    plan = _plan_of(
+        _rc("aws_cloudfront_distribution.web", "aws_cloudfront_distribution", ["update"],
+            before={"web_acl_id": ACL}, after={"web_acl_id": ""}),
+        _rc("aws_wafv2_web_acl.edge", "aws_wafv2_web_acl", ["delete"], before={"arn": ACL}),
+    )
+    found = pg.find_guarded_changes(plan)
+    assert [c.address for c in found] == ["aws_cloudfront_distribution.web"]
+    assert "wait until it is Deployed" in found[0].hint
+
+
+def test_detaching_a_web_acl_alone_passes():
+    plan = _plan_of(_rc("aws_cloudfront_distribution.web", "aws_cloudfront_distribution", ["update"],
+                        before={"web_acl_id": ACL}, after={"web_acl_id": ""}))
+    assert pg.find_guarded_changes(plan) == []
+
+
+def test_cli_rule_refusal_prints_the_hint_and_no_arn(tmp_path):
+    plan = _plan_of(_rule(TG_OLD, FIXED),
+                    _rc("aws_lb_target_group.legacy", "aws_lb_target_group", ["delete"], before={"arn": TG_OLD}))
+    p = tmp_path / "plan.json"
+    p.write_text(json.dumps(plan), encoding="utf-8")
+    res = _run(str(p))
+    assert res.returncode == 1 and "REFUSED" in res.stderr
+    assert "apply -target=<the listener rule> first" in res.stderr
+    assert "placeholder" not in res.stderr

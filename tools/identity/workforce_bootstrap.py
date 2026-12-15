@@ -1245,7 +1245,8 @@ def build_parser() -> argparse.ArgumentParser:
 def _aws_clients(args, out: Output):
     import boto3  # imported here so the pure helpers and tests need no AWS setup
 
-    session = boto3.Session(profile_name=args.profile or None, region_name=args.region)
+    import aws_session  # noqa: PLC0415 - AA-1425: no MFA prompt without a terminal
+    session = aws_session.session(boto3, args.profile, args.region)
     try:  # reuse the AWS CLI's assume-role cache (one MFA prompt per 8 h, shared with aws cli)
         from botocore.credentials import JSONFileCache
 

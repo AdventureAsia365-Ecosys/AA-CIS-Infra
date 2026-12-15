@@ -1190,7 +1190,9 @@ makes CI Terraform Plan fail with 403.
     provider, a GitHub OIDC trust without a `sub` condition or a service outside `tools/terraform/iam_trust_allowlist.json`
     fails until it is reviewed and acknowledged there: an acknowledgement names the role, the principal kind and the
     reviewed principal globs (no account id in that file), so a new principal on an acknowledged role still fails;
-    `*`, NotPrincipal and unresolved trusts are never acknowledged. For an audit, the `live` mode
+    `*`, NotPrincipal and unresolved trusts are never acknowledged. A trust on this account's own `:root` under an
+    `aws:MultiFactorAuthPresent` condition (a human or agent role) also fails unless `self_root_mfa_acknowledged` names
+    the role (AA-1425): it needs the caller's identity policy too, so test an assume after the apply. For an audit, the `live` mode
     (read-only `iam list-roles` / `get-role`, optional Access Analyzer status) also lists roles Terraform does not
     create, such as the Identity Center `AWSReservedSSO_*` roles, as unmanaged external trusts.
   - **IAM role policy size (AA-1374, S304):** the same check runs `tools/terraform/iam_role_policies.py size` on the
@@ -1208,6 +1210,10 @@ makes CI Terraform Plan fail with 403.
     whose group lives in another folder is listed in `tools/terraform/log_retention_allow.json` with the covering
     group and a reason; a log group is never allowlisted. The `--live` mode (read-only `aws logs describe-log-groups`,
     every region the roots name) also catches groups a service creates itself; run it in an audit, not in CI.
+  - **Scheduler trusts and placeholder secrets (AA-1425):** the same check runs
+    `tools/terraform/scheduler_secret_guard.py` before any credential: a Scheduler execution-role trust that conditions on
+    `aws:SourceArn` names the schedule-group ARN, and a secret version seeded with a placeholder (or with `secret_string`
+    ignored) uses `secret_string_wo`. One dated waiting entry (`KNOWN_SECRETS` in the tool); the list only shrinks.
   - **Backup retention (AA-1265):** the same check runs `tools/terraform/backup_retention_guard.py` before any
     credential: no copy of tenant data outlives the erasure promise (root DPA 11.3, data standard DM-9.7). It reads the
     store registry `tools/terraform/backup_retention_stores.json` (promise 35 days, ceiling 30 days; the RDS instance,
@@ -1218,7 +1224,8 @@ makes CI Terraform Plan fail with 403.
     AWS Backup plans and their copy actions) for an audit or after an apply.
   - **Workflow Lint (S271 lessons guard G15):** `workflow-lint.yml` runs a pinned, checksum-verified actionlint and
     `.github/scripts/workflow_lint.py` (no sensitive `vars.*`, Playwright jobs on `ubuntu-24.04`, `npm ci` only with a
-    tracked lockfile) on every workflow change. Not a required check yet.
+    tracked lockfile, no file body passed to `gh api` as a `content=` field) on every workflow change. Not a required
+    check yet.
 - **Apply** is done deliberately, not on merge:
   - `terraform-apply.yml` is `workflow_dispatch` only (manual trigger), against the same
     `accounts/aa365` root and `dev/terraform.tfstate` state.
@@ -1230,12 +1237,17 @@ makes CI Terraform Plan fail with 403.
     deletes a bucket with Object Lock enabled (a GOVERNANCE create passes), or (AA-1004) deletes, replaces or forgets
     an organization, OU, member account, SCP or SCP attachment, CloudTrail trail, centralized root access setting,
     Identity Center permission set / assignment or identity-store user / group / membership (create, update and
-    import pass). An
-    intended change is dispatched with `allow_guarded=true` plus a non-empty `allow_reason`, which
+    import pass), or (AA-1425) creates an `aws_kms_key` (local MFA apply only), moves a member account to another OU,
+    sets an API Gateway `method_path` ending in `/ANY` or `/*` (`*/*` passes), or changes a listener rule / a CloudFront
+    distribution away from a target group / web ACL that the same plan deletes (apply the first with `-target`, then the
+    rest). An intended change is dispatched with `allow_guarded=true` plus a non-empty `allow_reason`, which
     is written to the job summary. `guard_selftest=true` runs only the guard, on the committed
     fixture `tools/terraform/tests/fixtures/plan_guarded.json`, with no AWS step; the expected
     result is a red run at "Plan guard". Tests: `tf-plan-guard-test.yml`. The guard covers the CI
     apply only; a local admin apply is not guarded, so read the plan.
+  - **Post-apply plan (AA-1425):** after a Dev apply the job plans again and warns "not converged: apply again" with
+    the addresses left (a value known only after the apply, such as new Cognito resource-server scopes, reaches its
+    dependants in the next apply). A warning only: the apply succeeded.
   - **Job-idle gate (AA-1023, data standards DM-11.4 for Infra applies):** `tools/terraform/job_idle_scope.py`
     reads the same plan JSON; when the plan changes an `aws_ecs_service`, `aws_ecs_cluster`,
     `aws_ecs_cluster_capacity_providers`, `aws_db_instance` or `aws_db_parameter_group` (a new

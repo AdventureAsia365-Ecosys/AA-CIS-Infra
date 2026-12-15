@@ -36,6 +36,11 @@ Each rule comes from a CI incident written in the root lessons log:
                        S273). Exempt: a local `./` path and `docker://<image>@sha256:<digest>`. Also checked in the
                        composite actions; `--skip` does not turn it off (the org setting refuses a tag pin whatever
                        this script says).
+  WL7 gh-api-content   No `gh api` call passes a file body as a field (`-f content=...`, `-F content=...`, `--field` /
+                       `--raw-field content=...`): the base64 body is one argv entry, and a large file exceeds the
+                       kernel argument limit ("Argument list too long"; Migration Sync could not open the copy PR of a
+                       big CIS migration, S279 AA-1096). Write the request body to a JSON file and pass `--input
+                       body.json`.
 
 The workflow `Workflow Lint` runs this next to a pinned actionlint. Stdlib + PyYAML.
 Run: python3 -B .github/scripts/workflow_lint.py [--skip WL1[,WL2]] [WORKFLOW.yml ...]
@@ -87,6 +92,8 @@ SHA_PINNED = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?
 DOCKER_DIGEST = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
 USES_LINE = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^'\"\s#]+)['\"]?(.*)$")
 TAG_COMMENT = re.compile(r"^\s+#\s*(v?\d+(?:\.\d+)*)\b")
+GH_API = re.compile(r"(?:^|[\s;&|(])gh\s+api\b")
+CONTENT_FIELD = re.compile(r"(?:^|\s)(?:-f|-F|--field|--raw-field)(?:\s+|=)['\"]?content=")
 
 
 def _strip_comments(text: str) -> str:
@@ -256,7 +263,23 @@ def _cache_findings(where: str, steps: list, tags: dict | None = None) -> list[s
     return findings
 
 
-RULES = ("WL1", "WL2", "WL3", "WL4", "WL5")   # the rules `--skip` accepts; WL6 always runs
+def _gh_api_content_findings(where: str, steps: list) -> list[str]:
+    """WL7 for one job's steps: `gh api` with the file body as a `content=` field."""
+    findings = []
+    for step in steps or []:
+        if not isinstance(step, dict):
+            continue
+        run = _strip_comments(str(step.get("run") or "")).replace("\\\n", " ")
+        for line in run.splitlines():
+            if GH_API.search(line) and CONTENT_FIELD.search(line):
+                findings.append(f"{where}:WL7 step {step.get('name') or step.get('id') or '?'!r} passes a file body "
+                                "to gh api as a content= field (argv limit, 'Argument list too long'): write the "
+                                "body to a JSON file and use --input body.json")
+                break
+    return findings
+
+
+RULES = ("WL1", "WL2", "WL3", "WL4", "WL5", "WL7")   # the rules `--skip` accepts; WL6 always runs
 UNCHECKED: list[str] = []   # npm ci steps whose working-directory is an expression (printed in the summary)
 
 
@@ -277,6 +300,8 @@ def lint_workflow(name: str, text: str, repo_root: str = REPO_ROOT, skip: frozen
             findings += _cache_findings(f"{name}:{job_id}", job.get("steps"), tags)
         if "WL5" not in skip:
             findings += _download_findings(f"{name}:{job_id}", job.get("steps"), wf.get("env"), job.get("env"))
+        if "WL7" not in skip:
+            findings += _gh_api_content_findings(f"{name}:{job_id}", job.get("steps"))
         default_dir = ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or "."
         for step in job.get("steps") or []:
             run = _strip_comments(str(step.get("run") or ""))

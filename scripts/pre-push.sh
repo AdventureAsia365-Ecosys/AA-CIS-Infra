@@ -43,6 +43,7 @@ while [ $# -gt 0 ]; do
     --ci) CI_MODE=1; MODE=full ;;
     --list) LIST_ONLY=1 ;;
     --self-test) MODE=self-test ;;
+    --mise-pin) MISE_PIN_ONLY=1 ;;
     --base) shift; BASE="${1:-}"; [ -n "$BASE" ] || { echo "pre-push: --base needs a ref" >&2; exit 2; } ;;
     -h|--help) usage; exit 0 ;;
     *) echo "pre-push: unknown option $1 (see --help)" >&2; exit 2 ;;
@@ -50,6 +51,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ "$MODE" = fast ] && [ "${AA_PREPUSH:-}" = full ]; then MODE=full; fi
+# AA-1425 (lesson S296): this repo has no mise.toml, so on a machine where shellcheck is a mise shim without a global
+# version the shellcheck step fails "No version is set for shim: shellcheck". Pin the shim to the version CI uses.
+export MISE_SHELLCHECK_VERSION="${MISE_SHELLCHECK_VERSION:-0.10.0}"
+if [ "${MISE_PIN_ONLY:-}" = 1 ]; then echo "$MISE_SHELLCHECK_VERSION"; exit 0; fi
 
 # AA_PREPUSH_PYTHON is resolved against the directory the script was started from, before the cd below: a relative
 # value would otherwise break the steps that cd into accounts/aa365.
@@ -116,7 +121,7 @@ patterns_for() {
         'db/replay_migrations.py' 'db/schema_drift.py' 'db/schema_drift_decisions.json' 'db/replay_baseline/**' \
         'db/gen_replay_baseline.py' 'db/gen_schema_reference.py' 'db/schema_dump_automerge.py' 'db/gen_erd.py' 'tools/docs/aws_mask.py' \
         'db/check_erd_drift.py' 'db/schema_dump.py' 'db/check_migration_files.py' 'db/check_migration_ownership.py' \
-        'db/check_retention_rows.py' 'db/check_rls_allowlist.py' 'db/rls_grant_registry.py' 'db/rls_grant_registry.json' 'db/run_migration.py' 'db/expand_check.py' 'db/migration_guard_scope.py' 'db/tests/**' 'db/owners.yaml' 'db/isolation_probe.py' \
+        'db/check_retention_rows.py' 'db/check_erd_design.py' 'db/check_rls_allowlist.py' 'db/rls_grant_registry.py' 'db/rls_grant_registry.json' 'db/run_migration.py' 'db/expand_check.py' 'db/migration_guard_scope.py' 'db/tests/**' 'db/owners.yaml' 'db/isolation_probe.py' \
         'db/tour_liveness_gate.py' 'db/freshness_gate.py' 'db/scripts/**' 'db/templates/**' '.github/scripts/**' \
         '.github/workflows/db-isolation-probe.yml' '.github/workflows/db-tour-liveness-gate.yml' \
         '.github/workflows/db-freshness-probe.yml' '.github/workflows/db-migrate.yml' \
@@ -357,6 +362,10 @@ self_test() {
   if grep -qx 'orphan-rc=1' <<<"$out"; then pass=$((pass + 1)); else
     fail=$((fail + 1)); printf 'FAIL changed_files without merge base: want exit 1\n  got: %s\n' "$out"; fi
 
+  # AA-1425: the mise shim of shellcheck gets a version even when the caller set none.
+  if [ "$(env -u MISE_SHELLCHECK_VERSION bash "$0" --mise-pin 2>/dev/null)" = "0.10.0" ]; then pass=$((pass + 1)); else
+    fail=$((fail + 1)); echo "FAIL MISE_SHELLCHECK_VERSION is not pinned to 0.10.0 without a caller value"; fi
+
   echo "pre-push self-test: $pass passed, $fail failed"
   [ "$fail" -eq 0 ]
 }
@@ -515,6 +524,9 @@ run_check() {
       # AA-1265: the static backup retention guard of terraform-plan.yml (stdlib, whole repo, < 1 s).
       step "$c" "backup retention (terraform-plan.yml)" "" "$PYQ -B tools/terraform/backup_retention_guard.py" \
         "keep every tenant-data copy within the backup ceiling (tools/terraform/backup_retention_stores.json, root DM-9.7)"
+      # AA-1425: the static scheduler trust / placeholder secret guard of terraform-plan.yml (stdlib, whole repo, < 1 s).
+      step "$c" "scheduler trust + placeholder secrets (terraform-plan.yml)" "" "$PYQ -B tools/terraform/scheduler_secret_guard.py" \
+        "name the schedule-group ARN in aws:SourceArn; use secret_string_wo for a value set outside Terraform"
       if [ -n "$TF_PINNED" ] && command -v terraform >/dev/null 2>&1; then
         local have; have=$(terraform version 2>/dev/null | sed -n '1s/^Terraform v//p')
         [ "$have" = "$TF_PINNED" ] || echo "  note  terraform $have locally, CI pins $TF_PINNED (terraform-plan.yml): fmt rules can differ"

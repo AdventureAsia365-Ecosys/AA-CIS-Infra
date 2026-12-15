@@ -24,6 +24,16 @@ jobs:
         working-directory: accounts/aa365
 
     steps:
+      # AA-1425 (lesson S293, Infra #977): a Dependabot PR gets no Actions secret and no OIDC token for the plan role, so
+      # this check stays red for ever and `@dependabot rebase` does not help. Say so at once instead of an AWS error.
+      # (The retention-rows job of migration-copy-guard.yml needs no secret since AA-1183: it reads with github.token.)
+      - name: Dependabot PRs get no secrets
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        working-directory: ${{ github.workspace }}
+        run: |
+          echo "::error::Dependabot PRs get no secrets: re-create the bump on an aa-agent branch (check the SHA pin against the upstream tag), then close this PR"
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -55,6 +65,13 @@ jobs:
       - name: Backup retention guard (static)
         working-directory: ${{ github.workspace }}
         run: python3 -B tools/terraform/backup_retention_guard.py --summary "$GITHUB_STEP_SUMMARY"
+
+      # AA-1425 (lessons S296): a Scheduler execution-role trust names the schedule-group ARN in aws:SourceArn, and a secret
+      # seeded with a placeholder (or with secret_string ignored) uses secret_string_wo. Here and not only in
+      # tf-plan-guard-test.yml, whose path filter skips most .tf files. Static, stdlib only, before any credential.
+      - name: Scheduler trust and placeholder secret guard (static)
+        working-directory: ${{ github.workspace }}
+        run: python3 -B tools/terraform/scheduler_secret_guard.py --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2

@@ -230,7 +230,8 @@ def build_parser() -> argparse.ArgumentParser:
 def _idp(args: argparse.Namespace, out: Output) -> Any:
     import boto3  # imported here so the pure helpers and tests need no AWS setup
 
-    session = boto3.Session(profile_name=args.profile or None, region_name=args.region)
+    import aws_session  # noqa: PLC0415 - AA-1425: no MFA prompt without a terminal
+    session = aws_session.session(boto3, args.profile, args.region)
     account = session.client("sts").get_caller_identity()["Account"]
     if args.expect_account and account != args.expect_account:
         raise WrongAccount(f"refused: credentials are for account {account}, expected {args.expect_account}")

@@ -25,6 +25,12 @@ Read-only, stdlib only. Three modes:
            trust is reported as an UNMANAGED external trust. Single-line AWS CLI calls underneath.
              python3 tools/terraform/iam_trust_inventory.py live --profile aa365-sso --region us-west-1 --access-analyzer
 
+Same-account root with MFA (AA-1425, lesson AA-730): a statement that trusts this account's own root
+(`arn:aws:iam::<self>:root`) under an aws:MultiFactorAuthPresent condition is a human or agent role. Such a trust
+also needs the caller's identity policy to allow sts:AssumeRole on the role, so "applied" is not "usable": the row
+is flagged unless the allowlist's self_root_acknowledged names the role (after an assume was tested). Prefer a
+trust that names the exact user or role ARN.
+
 Accounts: the account the tool runs against is "this account" (live: sts get-caller-identity; plan: --self-account).
 Other ecosystem accounts are trusted only when named at run time, env IAM_TRUST_ACCOUNTS="acc3=<id>,mgmt=<id>"
 (never in this public repo). Any other account is flagged as external.
@@ -82,6 +88,7 @@ class Context:
     oidc_hosts: set = field(default_factory=set)
     acknowledged: list = field(default_factory=list)
     static: bool = False
+    self_root_ack: list = field(default_factory=list)  # [{"match": glob or [globs], "reason": ...}]
 
 
 @dataclass
@@ -143,9 +150,20 @@ def load_allowlist(path: str) -> dict:
             problem = _glob_problem(entry["kind"], glob)
             if problem:
                 raise ValueError(f"{path}: acknowledged entry {entry['match']}: {problem}")
+    for entry in data.get("self_root_acknowledged", []):
+        matches = _matches(entry)
+        if not matches or not str(entry.get("reason", "")).strip():
+            raise ValueError(f"{path}: every self_root_acknowledged entry needs match and a reason: {entry}")
+        if any(not isinstance(m, str) or "*" in m.split(":", 1)[-1] or "?" in m for m in matches):
+            raise ValueError(f"{path}: self_root_acknowledged names one role per match, no wildcard: {entry}")
     if ACCOUNT_IN.search(json.dumps(data)):
         raise ValueError(f"{path}: no account id in the allowlist (public repo); name accounts in {ACCOUNTS_ENV}")
     return data
+
+
+def _matches(entry: dict) -> list:
+    m = entry.get("match")
+    return [m] if isinstance(m, str) else list(m or [])
 
 
 def parse_accounts(value: str) -> dict:
@@ -166,7 +184,8 @@ def make_context(allowlist: dict, self_accounts: Iterable[str] = (), static: boo
     env = os.environ.get(ACCOUNTS_ENV, "") if accounts_env is None else accounts_env
     return Context(self_accounts={a for a in self_accounts if a}, trusted=parse_accounts(env),
                    services=set(allowlist.get("services", [])), oidc_hosts=set(allowlist.get("oidc_providers", [])),
-                   acknowledged=list(allowlist.get("acknowledged", [])), static=static)
+                   acknowledged=list(allowlist.get("acknowledged", [])), static=static,
+                   self_root_ack=list(allowlist.get("self_root_acknowledged", [])))
 
 
 # --- classification --------------------------------------------------------------------------------------------------
@@ -256,6 +275,33 @@ def acknowledge(trust: Trust, ctx: Context) -> Trust:
     return trust
 
 
+SECOND_FACTOR_KEY = "aws:MultiFactorAuthPresent"
+SELF_ROOT_NOTE = ("same-account :root trust with an MFA condition (a human or agent role): the caller's identity "
+                      "policy must also allow sts:AssumeRole on it; test an assume after apply, or name the exact "
+                      "user/role ARN")
+
+
+def _is_self_root(principal: str, ctx: Context) -> bool:
+    p = principal.strip()
+    if not p.endswith(":root"):
+        return False
+    if ctx.static and _account_of(p) is None:
+        return bool(SELF_EXPR.search(p))
+    return _account_of(p) in ctx.self_accounts
+
+
+def flag_self_root(trust: Trust, ctx: Context, second_factor: bool) -> Trust:
+    """AA-1425 (lesson AA-730): an OK same-account root trust under an MFA condition is flagged unless acknowledged."""
+    if not second_factor or trust.kind != "AWS" or trust.verdict != OK or not _is_self_root(trust.principal, ctx):
+        return trust
+    for entry in ctx.self_root_ack:
+        if any(fnmatch.fnmatchcase(trust.key, m) for m in _matches(entry)):
+            trust.verdict, trust.note = ACK, f"{SELF_ROOT_NOTE}; acknowledged: {entry['reason']}"
+            return trust
+    trust.verdict, trust.note = FLAG, SELF_ROOT_NOTE
+    return trust
+
+
 # --- resolved policies (plan / state / live) -------------------------------------------------------------------------
 
 def _as_list(v) -> list:
@@ -293,7 +339,8 @@ def trusts_from_policy(mode: str, key: str, role: str, doc, ctx: Context) -> lis
                     pairs.append((kind, str(v)))
         for kind, value in pairs:
             verdict, note = classify(kind, value, ctx, cond)
-            out.append(acknowledge(Trust(mode, key, role, kind, value, actions, verdict, note), ctx))
+            trust = acknowledge(Trust(mode, key, role, kind, value, actions, verdict, note), ctx)
+            out.append(flag_self_root(trust, ctx, SECOND_FACTOR_KEY in cond))
     return out
 
 
@@ -505,6 +552,18 @@ def _jsonencode_pairs(segment: str) -> list[tuple[str, str]]:
     return pairs
 
 
+def _doc_second_factor_principals(doc: str) -> set:
+    """AWS principals of the Allow statements of a policy document that carry an aws:MultiFactorAuthPresent condition."""
+    out = set()
+    for stmt in _sub_blocks(doc, "statement"):
+        if re.search(r'effect\s*=\s*"Deny"', stmt) or SECOND_FACTOR_KEY not in " ".join(_sub_blocks(stmt, "condition")):
+            continue
+        for blk in _sub_blocks(stmt, "principals"):
+            if (_value_after(blk, "type") or "").strip('"') == "AWS":
+                out.update(_list_items(_value_after(blk, "identifiers") or '""'))
+    return out
+
+
 def _doc_pairs(doc: str) -> tuple[list[tuple[str, str]], str, str]:
     """(pairs, conditions text, actions) of a data.aws_iam_policy_document body (Allow statements only)."""
     pairs, conds, actions = [], [], []
@@ -558,6 +617,8 @@ def _static_role(ctx: Context, rel: str, f: str, name: str, body: str, docs: dic
     if rest.startswith("jsonencode("):
         segment = rest[:_block_end(rest, len("jsonencode"), "(", ")")]
         pairs, cond = _jsonencode_pairs(segment), segment
+        # jsonencode: statements are not split; an MFA condition anywhere in the policy marks its AWS principals.
+        second_factor_principals = {p for k, p in pairs if k == "AWS"} if SECOND_FACTOR_KEY in segment else set()
         actions = ",".join(sorted({a for m in re.finditer(r"(?<![\w\"])Action\s*=", segment)
                                    for a in _list_items(_value_after(segment[m.start():], "Action") or "")}))
     else:
@@ -567,12 +628,14 @@ def _static_role(ctx: Context, rel: str, f: str, name: str, body: str, docs: dic
             return [acknowledge(Trust("static", key, role, "unresolved", expr, "", FLAG,
                                       f"trust policy not readable statically ({expr[:80]}); review it by hand"), ctx)]
         pairs, cond, actions = _doc_pairs(docs[dm.group(1)])
+        second_factor_principals = _doc_second_factor_principals(docs[dm.group(1)])
     if not pairs:
         pairs = [("unresolved", "no principal found")]
     out = []
     for kind, principal in pairs:
         verdict, note = classify(kind, principal, ctx, cond)
-        out.append(acknowledge(Trust("static", key, role, kind, principal, actions, verdict, note), ctx))
+        trust = acknowledge(Trust("static", key, role, kind, principal, actions, verdict, note), ctx)
+        out.append(flag_self_root(trust, ctx, principal in second_factor_principals))
     return out
 
 

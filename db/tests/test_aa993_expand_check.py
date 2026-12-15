@@ -247,6 +247,19 @@ class ClassifyPureTest(unittest.TestCase):
         self.assertEqual(ec.exit_code([e("cis/303.sql", lint=["y"])], None), 14)
         self.assertEqual(ec.exit_code([e("cis/304.sql", error="rehearsal exit 6")], None), 1)
 
+    def test_contract_target_failing_on_the_live_replay_exits_1(self):
+        # AA-1425 (lesson S243): a contract guard file that RAISEs because another owner's migration (replayed
+        # before it) granted the role a USAGE it forbids would fail the same way in Migration Apply.
+        guard = {"file": "cis/244_guard.sql", "header": "none", "lint_errors": [], "findings": [], "error": "",
+                 "applied": "failed: RaiseError: cis_app has USAGE outside CIS"}
+        clean = dict(guard, file="cis/245_ok.sql", applied="ok")
+        self.assertEqual(ec.exit_code([guard], {"cis/244_guard.sql"}, "dump"), 1)
+        self.assertEqual(ec.exit_code([clean], {"cis/245_ok.sql"}, "dump"), 0)
+        self.assertEqual(ec.exit_code([guard, clean], {"cis/245_ok.sql"}, "dump"), 0)   # not a target of this PR
+        self.assertEqual(ec.exit_code([guard], {"cis/244_guard.sql"}, "number"), 0)     # fallback stays lenient
+        self.assertEqual(ec.exit_code([guard], None, "dump"), 0)                        # a run on main: label only
+        self.assertEqual(ec.exit_code([guard, dict(clean, header="expand", findings=["x"])], None, "dump"), 14)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -146,7 +146,7 @@ def test_the_scan_sees_the_known_terraform_runs():
                 "terraform-apply.yml:terraform-apply", "terraform-apply.yml:plan-management",
                 "terraform-apply.yml:terraform-apply-management", "terraform-drift.yml:drift"):
         assert key in found, (key, found)
-    assert found["terraform-apply.yml:terraform-apply"] == 2  # plan + apply
+    assert found["terraform-apply.yml:terraform-apply"] == 3  # plan + apply + post-apply plan (AA-1425)
     assert sum(found.values()) >= 10
 
 
@@ -164,7 +164,7 @@ def test_pr_plans_have_no_group_and_wait_twenty_minutes():
 def test_dev_apply_waits_as_long_as_a_pr_plan():
     job = _load(os.path.join(WORKFLOWS, "terraform-apply.yml"))["jobs"]["terraform-apply"]
     lines = [line for _, line in locking_commands(job)]
-    assert len(lines) == 2 and all("-lock-timeout=20m" in line for line in lines), lines
+    assert len(lines) == 3 and all("-lock-timeout=20m" in line for line in lines), lines
 
 
 def test_drift_report_stays_lock_free():

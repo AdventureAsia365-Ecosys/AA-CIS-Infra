@@ -345,6 +345,42 @@ class ClassifyPgTest(unittest.TestCase):
         self.assertTrue(by["booking/004_plain.sql"]["eligible"])                  # … but the evidence allows expand
         self.assertIn("CLASSIFY expand   booking/002_probe.sql", log.getvalue())
 
+    def test_contract_target_failing_on_the_live_order_replay_exits_1(self):
+        """AA-1425 (lesson S243 bk-017 vs CIS 244): a header-less guard file that RAISEs on the replay of Dev fails the
+        run in the live-dump order; a clean header-less file does not."""
+        import tempfile
+        import expand_check
+        import replay_migrations as rp
+        guard = ("-- Migration bk-002: guard (no header: contract).\nBEGIN;\nDO $$ BEGIN\n  IF EXISTS (SELECT 1 FROM "
+                 "booking.trip) THEN RAISE EXCEPTION 'guard: booking.trip is not empty'; END IF;\nEND $$;\n"
+                 + reg("bk-002") + "COMMIT;\n")
+        plain = tx("ALTER TABLE booking.trip ADD COLUMN plain_note text;", version="bk-003").replace(
+            "-- migrate: expand\n", "")
+        live = {"generated_at": "fixture", "roles": [], "schemas": [],
+                "extensions": [],
+                "migrations": [{"version": "bk-001", "applied_at": "2026-01-01T00:00:00+00:00", "description": "base"}]}
+        for target, want in (("booking/002_guard.sql", 1), ("booking/003_plain.sql", 0)):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "booking"
+                src.mkdir()
+                (Path(tmp) / "roles").mkdir()
+                (src / "001_base.sql").write_text(BASE, encoding="utf-8")
+                (src / "002_guard.sql" if want else src / "003_plain.sql").write_text(
+                    guard if want else plain, encoding="utf-8")
+                (Path(tmp) / "live.json").write_text(json.dumps(live), encoding="utf-8")
+                argv = ["--classify", "--admin-dsn", DSN, "--live", str(Path(tmp) / "live.json"),
+                        "--source", f"booking={src}", "--source", f"roles={tmp}/roles", "--files", target,
+                        "--out", str(Path(tmp) / "out.json"), "--decisions", str(Path(tmp) / "none.json")]
+                check = rp.check_server_version
+                rp.check_server_version = lambda version_num, major=rp.REPLAY_MAJOR: None
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()) as log:
+                        code = expand_check.main(argv)
+                finally:
+                    rp.check_server_version = check
+            self.assertEqual(code, want, log.getvalue())
+            self.assertEqual("CLASSIFY error: contract file" in log.getvalue(), bool(want), log.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
