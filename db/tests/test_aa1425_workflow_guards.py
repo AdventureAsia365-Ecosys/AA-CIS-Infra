@@ -78,6 +78,14 @@ class ProbeWaitsForDbMigrate(FakeRun):
         proc, _ = self.run_bash(self.SCRIPT, {"gh": "exit 1"}, **self.ENV)
         self.assertEqual(proc.returncode, 1)
 
+    def test_one_failed_listing_is_retried_and_three_in_a_row_are_refused(self):
+        gh = '[ "$(grep -c "^gh" "$FAKE_DIR/calls")" -lt 2 ] && exit 1 || echo 0'
+        proc, calls = self.run_bash(self.SCRIPT, {"gh": gh}, **self.ENV)
+        self.assertEqual((proc.returncode, calls.count("gh run list")), (0, 2), proc.stdout)
+        proc, calls = self.run_bash(self.SCRIPT, {"gh": "exit 1"}, **{**self.ENV, "MAX_TRIES": "9"})
+        self.assertEqual((proc.returncode, calls.count("gh run list")), (1, 3))
+        self.assertIn("refusing to probe blind", proc.stdout)
+
     @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
     def test_the_filter_counts_running_and_queued_runs_only(self):
         for status, code in (("in_progress", 1), ("queued", 1), ("pending", 1), ("waiting", 0), ("completed", 0)):

@@ -69,6 +69,7 @@ def test_a_schedule_arn_in_the_trust_is_refused(tf):
     DOC_TEMPLATE % "",
     DOC_TEMPLATE % _arn_condition('"arn:aws:scheduler:${var.region}:${var.account_id}:schedule-group/default"'),
     DOC_TEMPLATE % _arn_condition("aws_scheduler_schedule_group.jobs.arn"),
+    DOC_TEMPLATE % _arn_condition("local.scheduler_group_arn"),
     JSON_TEMPLATE % '"arn:aws:scheduler:${var.region}:${var.account_id}:schedule-group/default"',
 ])
 def test_source_account_only_or_a_schedule_group_passes(tf):

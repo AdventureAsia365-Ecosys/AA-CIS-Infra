@@ -63,6 +63,12 @@ GOOD = [
       secret_string = random_password.generated.result
     }
     ''',
+    '''
+    resource "aws_secretsmanager_secret_version" "reference" {
+      secret_id     = aws_secretsmanager_secret.reference.id
+      secret_string = jsonencode({ url = local.todo_list_url })
+    }
+    ''',
 ]
 
 

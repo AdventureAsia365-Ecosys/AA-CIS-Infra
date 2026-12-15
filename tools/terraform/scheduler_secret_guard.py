@@ -98,7 +98,7 @@ def scheduler_trust_findings(files: dict[str, str]) -> list[str]:
     for path, raw in sorted(files.items()):
         for stmt in scheduler_statements(raw):
             for value in _source_arn_values(stmt):
-                group = re.search(r"schedule-group/|schedule_group", value)
+                group = re.search(r"schedule-group/|schedule_group|\b(?:local|var|module)\.[\w.]*group", value)
                 schedule = re.search(r":schedule/|aws_scheduler_schedule\.", value)
                 if schedule or not group:
                     findings.append(f"{path}: scheduler trust aws:SourceArn {value.strip()[:120]!r} must be the "
@@ -111,7 +111,8 @@ def scheduler_trust_findings(files: dict[str, str]) -> list[str]:
 def _is_placeholder(expr: str) -> bool:
     expr = expr.strip()
     literal = expr.startswith('"') and expr.endswith('"') and "${" not in expr
-    return literal or bool(PLACEHOLDER.search(expr))
+    # only words inside a string literal: local.todo_list_url is a reference, not a placeholder
+    return literal or any(PLACEHOLDER.search(text) for text in re.findall(r'"[^"]*"', expr))
 
 
 def secret_version_findings(files: dict[str, str]) -> list[str]:
