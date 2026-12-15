@@ -111,14 +111,14 @@ def aws_config(tmp_path, monkeypatch):
 
 
 def test_mfa_profile_without_a_terminal_is_refused(aws_config):
-    msg = aws_session.mfa_refusal("demo-mfa", io.StringIO())
+    msg = aws_session.prompt_refusal("demo-mfa", io.StringIO())
     assert msg and 'pass --profile ""' in msg
 
 
 @pytest.mark.parametrize("profile,stdin", [("demo-sso", io.StringIO()), ("demo-mfa", _Tty()), ("", io.StringIO()),
                                            ("not-in-config", io.StringIO())])
 def test_sso_profile_terminal_or_empty_profile_passes(aws_config, profile, stdin):
-    assert aws_session.mfa_refusal(profile, stdin) is None
+    assert aws_session.prompt_refusal(profile, stdin) is None
 
 
 def test_session_exits_2_before_boto3_is_touched(aws_config, capsys):

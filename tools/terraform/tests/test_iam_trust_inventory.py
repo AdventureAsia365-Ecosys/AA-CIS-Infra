@@ -557,7 +557,7 @@ def test_static_self_root_with_mfa_is_flagged_and_a_named_arn_passes(mfa_repo):
 
 
 def test_self_root_mfa_acknowledgement_names_the_role(mfa_repo, tmp_path):
-    allow = dict(ALLOW, self_root_mfa_acknowledged=[
+    allow = dict(ALLOW, self_root_acknowledged=[
         {"match": ["accounts/demo:aws_iam_role.agent_session"], "reason": "assume tested"}])
     path = tmp_path / "allow.json"
     path.write_text(json.dumps(allow), encoding="utf-8")
@@ -575,7 +575,7 @@ def test_self_root_mfa_acknowledgement_names_the_role(mfa_repo, tmp_path):
 ])
 def test_self_root_mfa_acknowledgement_refuses_a_glob_or_no_reason(tmp_path, entry):
     path = tmp_path / "allow.json"
-    path.write_text(json.dumps(dict(ALLOW, self_root_mfa_acknowledged=[entry])), encoding="utf-8")
+    path.write_text(json.dumps(dict(ALLOW, self_root_acknowledged=[entry])), encoding="utf-8")
     with pytest.raises(ValueError):
         inv.load_allowlist(str(path))
 

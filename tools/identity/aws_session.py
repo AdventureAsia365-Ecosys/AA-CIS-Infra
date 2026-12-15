@@ -15,14 +15,14 @@ import os
 import sys
 from typing import Optional, TextIO
 
-EXIT_MFA_NO_TTY = 2
+EXIT_PROMPT_NO_TTY = 2
 
 
 def _config_path() -> str:
     return os.environ.get("AWS_CONFIG_FILE") or os.path.join(os.path.expanduser("~"), ".aws", "config")
 
 
-def profile_mfa_serial(profile: Optional[str], config_path: Optional[str] = None) -> bool:
+def profile_would_prompt(profile: Optional[str], config_path: Optional[str] = None) -> bool:
     """True when the named profile (or `default` for an empty name with no AWS_PROFILE) sets mfa_serial."""
     name = profile or os.environ.get("AWS_PROFILE") or ""
     if not name and os.environ.get("AWS_ACCESS_KEY_ID"):
@@ -37,7 +37,7 @@ def profile_mfa_serial(profile: Optional[str], config_path: Optional[str] = None
     return parser.has_section(section) and bool(parser.get(section, "mfa_serial", fallback="").strip())
 
 
-def mfa_refusal(profile: Optional[str], stdin: Optional[TextIO] = None,
+def prompt_refusal(profile: Optional[str], stdin: Optional[TextIO] = None,
                 config_path: Optional[str] = None) -> Optional[str]:
     """The refusal message when the profile would prompt for MFA without a terminal, else None."""
     stream = sys.stdin if stdin is None else stdin
@@ -45,7 +45,7 @@ def mfa_refusal(profile: Optional[str], stdin: Optional[TextIO] = None,
         interactive = bool(stream) and stream.isatty()
     except (AttributeError, ValueError):
         interactive = False
-    if interactive or not profile_mfa_serial(profile, config_path):
+    if interactive or not profile_would_prompt(profile, config_path):
         return None
     shown = profile or os.environ.get("AWS_PROFILE") or "default"
     return (f"profile {shown!r} asks for an MFA code and stdin is not a terminal (a background run would wait for "
@@ -54,8 +54,8 @@ def mfa_refusal(profile: Optional[str], stdin: Optional[TextIO] = None,
 
 def session(boto3, profile: Optional[str], region: Optional[str], stdin: Optional[TextIO] = None):
     """boto3.Session(profile, region), or exit 2 at once when the profile would block on an MFA prompt."""
-    refusal = mfa_refusal(profile, stdin)
+    refusal = prompt_refusal(profile, stdin)
     if refusal:
         print(f"error: {refusal}", file=sys.stderr)
-        raise SystemExit(EXIT_MFA_NO_TTY)
+        raise SystemExit(EXIT_PROMPT_NO_TTY)
     return boto3.Session(profile_name=profile or None, region_name=region)

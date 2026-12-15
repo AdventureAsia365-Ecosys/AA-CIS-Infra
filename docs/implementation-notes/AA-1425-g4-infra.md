@@ -6,7 +6,7 @@
   classify, runner lint); a new file only where none fits. Every guard has a refused sample and a passing near-miss.
 - Plan guard rules keep the one way through, `allow_guarded` + `allow_reason`; each refusal prints what to do instead,
   never an ARN or an OU id. `deploy-prod.yml` passes no reason, so a KMS key of the prod root is a local apply too.
-- A same-account `:root` trust with an MFA condition has its own list (`self_root_mfa_acknowledged`, exact keys): the
+- A same-account `:root` trust with an MFA condition has its own list (`self_root_acknowledged`, exact keys): the
   existing acknowledgements never accept an account root, and that rule stays.
 - Expand classify fails a contract copy only for files the PR names and only in the live-dump order. The number-order
   fallback has no hand-made roles, and a run on main must not go red for an unrelated pending file.
