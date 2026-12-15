@@ -472,3 +472,121 @@ def test_the_required_plan_check_runs_the_static_inventory_before_any_credential
     assert names.index("IAM trust inventory (static)") < names.index("Configure AWS credentials (OIDC)")
     assert "tools/terraform/iam_trust_inventory.py static" in step["run"]
     assert "continue-on-error" not in step and "if" not in step and "env" not in step
+
+
+# --- same-account root under an MFA condition (AA-1425, lesson AA-730) ----------------------------------------------
+
+SELF_ROOT_MFA_TF = textwrap.dedent('''
+    resource "aws_iam_role" "agent_session" {
+      name               = "demo-agent-session"
+      assume_role_policy = data.aws_iam_policy_document.agent_assume.json
+    }
+
+    data "aws_iam_policy_document" "agent_assume" {
+      statement {
+        actions = ["sts:AssumeRole"]
+        principals {
+          type        = "AWS"
+          identifiers = ["arn:aws:iam::${var.account_id}:root"]
+        }
+        condition {
+          test     = "Bool"
+          variable = "aws:MultiFactorAuthPresent"
+          values   = ["true"]
+        }
+      }
+    }
+
+    resource "aws_iam_role" "named" {
+      name               = "demo-named"
+      assume_role_policy = data.aws_iam_policy_document.named_assume.json
+    }
+
+    data "aws_iam_policy_document" "named_assume" {
+      statement {
+        actions = ["sts:AssumeRole"]
+        principals {
+          type        = "AWS"
+          identifiers = ["arn:aws:iam::${var.account_id}:user/demo-admin"]
+        }
+        condition {
+          test     = "Bool"
+          variable = "aws:MultiFactorAuthPresent"
+          values   = ["true"]
+        }
+      }
+    }
+
+    resource "aws_iam_role" "root_no_mfa" {
+      name = "demo-root-no-mfa"
+      assume_role_policy = jsonencode({
+        Version   = "2012-10-17"
+        Statement = [{ Effect = "Allow", Action = "sts:AssumeRole",
+                       Principal = { AWS = "arn:aws:iam::${var.account_id}:root" } }]
+      })
+    }
+
+    resource "aws_iam_role" "json_mfa" {
+      name = "demo-json-mfa"
+      assume_role_policy = jsonencode({
+        Version   = "2012-10-17"
+        Statement = [{ Effect = "Allow", Action = "sts:AssumeRole",
+                       Principal = { AWS = "arn:aws:iam::${var.account_id}:root" },
+                       Condition = { Bool = { "aws:MultiFactorAuthPresent" = "true" } } }]
+      })
+    }
+''')
+
+
+@pytest.fixture()
+def mfa_repo(tmp_path):
+    root = tmp_path / "accounts" / "demo"
+    root.mkdir(parents=True)
+    (root / "iam.tf").write_text(SELF_ROOT_MFA_TF, encoding="utf-8")
+    return tmp_path
+
+
+def test_static_self_root_with_mfa_is_flagged_and_a_named_arn_passes(mfa_repo):
+    trusts = inv.static_trusts(_ctx(static=True, self_accounts=[], accounts_env=""), str(mfa_repo))
+    got = {t.key.split(":", 1)[1]: (t.verdict, t.note) for t in trusts}
+    assert got["aws_iam_role.agent_session"][0] == inv.FLAG
+    assert "sts:AssumeRole" in got["aws_iam_role.agent_session"][1]
+    assert got["aws_iam_role.json_mfa"][0] == inv.FLAG
+    assert got["aws_iam_role.named"][0] == inv.OK
+    assert got["aws_iam_role.root_no_mfa"][0] == inv.OK
+
+
+def test_self_root_mfa_acknowledgement_names_the_role(mfa_repo, tmp_path):
+    allow = dict(ALLOW, self_root_mfa_acknowledged=[
+        {"match": ["accounts/demo:aws_iam_role.agent_session"], "reason": "assume tested"}])
+    path = tmp_path / "allow.json"
+    path.write_text(json.dumps(allow), encoding="utf-8")
+    ctx = inv.make_context(inv.load_allowlist(str(path)), static=True, accounts_env="")
+    got = {t.key.split(":", 1)[1]: t for t in inv.static_trusts(ctx, str(mfa_repo))}
+    assert got["aws_iam_role.agent_session"].verdict == inv.ACK
+    assert "assume tested" in got["aws_iam_role.agent_session"].note
+    assert got["aws_iam_role.json_mfa"].verdict == inv.FLAG  # another role is not covered
+
+
+@pytest.mark.parametrize("entry", [
+    {"match": "accounts/demo:aws_iam_role.*", "reason": "x"},
+    {"match": "accounts/demo:aws_iam_role.agent_session", "reason": " "},
+    {"reason": "no match"},
+])
+def test_self_root_mfa_acknowledgement_refuses_a_glob_or_no_reason(tmp_path, entry):
+    path = tmp_path / "allow.json"
+    path.write_text(json.dumps(dict(ALLOW, self_root_mfa_acknowledged=[entry])), encoding="utf-8")
+    with pytest.raises(ValueError):
+        inv.load_allowlist(str(path))
+
+
+def test_plan_mode_flags_a_resolved_self_root_with_mfa():
+    policy = {"Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole",
+                             "Principal": {"AWS": f"arn:aws:iam::{SELF}:root"},
+                             "Condition": {"Bool": {"aws:MultiFactorAuthPresent": "true"}}}]}
+    ctx = _ctx()
+    [trust] = inv.trusts_from_policy("plan", "plan:aws_iam_role.agent_session", "r", policy, ctx)
+    assert trust.verdict == inv.FLAG
+    policy["Statement"][0]["Principal"] = {"AWS": f"arn:aws:iam::{SELF}:user/demo-admin"}
+    [trust] = inv.trusts_from_policy("plan", "plan:aws_iam_role.agent_session", "r", policy, ctx)
+    assert trust.verdict == inv.OK
