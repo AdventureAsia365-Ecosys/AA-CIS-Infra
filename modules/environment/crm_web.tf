@@ -15,12 +15,13 @@
 #     - execution role aa-crm-dev-web-ecs-execution-role: pull this repo, write the CRM log group, read crm/dev/web only
 #       (never the DSN: the web has no database access)
 #     - task role aa-crm-dev-web-ecs-task-role: ECS Exec channel + exec session logs only (no AWS API the app calls)
-#     - task definition aa-crm-dev-web (Fargate ARM64, 0.25 vCPU / 0.5 GB, port 3000, placeholder tag `bootstrap`)
+#     - task definition aa-crm-dev-web (Fargate ARM64, 0.25 vCPU / 1 GB since S313, was 0.5 GB; port 3000, placeholder
+#       tag `bootstrap`)
 #     - ALB target group aa-crm-dev-web-tg (health /healthz). The partner host's default rule (crm_edge.tf
 #       crm_partner_default, priority 10, below crm_api) forwards to it, so every partner path except /crm and /crm/*
 #       reaches the web
 #     - ECS service aa-crm-dev-web on aa-cis-dev-cluster, desired_count 0 at create, FARGATE_SPOT (stateless, no worker)
-#     - alarms: no healthy target, unhealthy target
+#     - alarms: no healthy target; memory high (S313)
 #
 # Routing: viewer -> CloudFront partner-dev. -> VPC origin -> NLB -> ALB :80 host + X-AA-Origin rules (alb_rules.tf):
 # crm_api (/crm, /crm/*) first, then crm_partner_default -> this service. The web calls the API back through the
@@ -55,6 +56,11 @@
 # Cost (us-west-1, est., D-19): $0 compute at desired 0; ECR < $0.05/month; secret $0.40/month; 2 alarms $0.20/month.
 # At desired 1 on FARGATE_SPOT ARM64 0.25 vCPU / 0.5 GB: ~ $2.2/month (on demand would be ~ $7.2). Web -> API calls
 # through the NAT instance and CloudFront at Dev volume: < $0.10/month. Total ~ $0.65/month idle, ~ $2.9/month running.
+# S313 (1 GB, memory alarm): +0.5 GB = +1.49 USD/month on demand (Pricing API, Fargate ARM memory 0.00409 USD/GB-hour
+# in us-west-1, 730 h), about +0.45 USD/month on FARGATE_SPOT (at the "up to 70 %" Spot discount). The memory alarm
+# is the second of the "2 alarms" above (S263 had left only no-healthy-task).
+# Compute at desired 1 from today's Pricing API prices (vCPU 0.03725, GB 0.00409 USD/hour): on demand 8.29 -> 9.78
+# USD/month, FARGATE_SPOT at 70 % off about 2.5 -> 2.9 USD/month.
 # =============================================================================
 
 variable "crm_partner_signin_enabled" {
@@ -143,6 +149,12 @@ locals {
     { name = "WEB_ACADEMY_HOSTS", value = join(",", var.crm_academy_hosts) },
     { name = "ACADEMY_COGNITO_DOMAIN", value = local.crm_web_staff_domain },
     { name = "ACADEMY_COGNITO_CLIENT_ID", value = var.cognito_workforce_academy_client_id },
+    # S313: an explicit V8 old-space cap below the task memory (1024 MiB), so Node collects garbage hard before the
+    # cgroup limit instead of growing toward a heap limit of its own choosing. The E2E Dev suite after a deploy pushed
+    # the 512 MiB task (no cap) to an OOM kill (exit 137) four times (08/12-15/12). 640 leaves ~380 MiB for code,
+    # buffers, native memory and the read-only root tmpfs mounts (/tmp 32 + /app/.next/cache 64 MiB,
+    # ecs_readonly_rootfs.tf).
+    { name = "NODE_OPTIONS", value = "--max-old-space-size=640" },
   ]
 }
 
@@ -292,7 +304,7 @@ resource "aws_ecs_task_definition" "crm_web" {
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = "256"
-  memory                   = "512"
+  memory                   = "1024" # S313: was 512, OOM-killed under the E2E Dev suite (crm_web_memory_high below)
   execution_role_arn       = aws_iam_role.crm_web_ecs_execution.arn
   task_role_arn            = aws_iam_role.crm_web_ecs_task.arn
 
@@ -434,8 +446,8 @@ resource "aws_ecs_service" "crm_web" {
 }
 
 # -----------------------------------------------------------------------------
-# Alarm (crm_app.tf pattern; missing data does not alarm, so desired 0 stays quiet). S263 (AA-1025): only
-# no-healthy-task stays.
+# Alarms (crm_app.tf pattern; missing data does not alarm, so desired 0 stays quiet). S263 (AA-1025): only
+# no-healthy-task stayed; S313 adds memory-high (OOM early warning).
 # -----------------------------------------------------------------------------
 resource "aws_cloudwatch_metric_alarm" "crm_web_no_healthy_task" {
   count = var.crm_edge_on
@@ -455,6 +467,29 @@ resource "aws_cloudwatch_metric_alarm" "crm_web_no_healthy_task" {
   ok_actions          = local.alert_actions.ticket
 
   tags = merge(var.ecosys_tags, { App = "crm" }, var.alert_tags.ticket, { Component = "web" }) # AA-1171: ticket, service down on Dev (no real users yet)
+}
+
+# S313: memory early warning. AWS/ECS MemoryUtilization of the service (published every minute while a task runs, free,
+# no Container Insights; the same namespace as the CIS worker liveness alarm, accounts/aa365 alert_severity.tf).
+# Maximum >= 85 % in 2 consecutive 5-minute windows: the 512 MiB task climbed 36 % -> 88 %+ under the E2E Dev suite
+# and was OOM-killed; this warns before the kill. Missing data does not alarm (desired 0 stays quiet). Severity ticket
+# (Dev, no real users yet). State alarm: ALARM and OK. Cost 0.10 USD/month.
+resource "aws_cloudwatch_metric_alarm" "crm_web_memory_high" {
+  alarm_name          = "${local.crm_web_service}-memory-high"
+  alarm_description   = "AA-Partner web service ${local.crm_web_service}: memory utilization at or above 85 % of the task memory in 2 consecutive 5-minute windows (an OOM kill, exit 137, is next). Check the service events and the web logs; the V8 heap cap is NODE_OPTIONS in the task definition.${var.runbook_suffix.incident}"
+  namespace           = "AWS/ECS"
+  metric_name         = "MemoryUtilization"
+  dimensions          = { ClusterName = var.ecs_cluster_name, ServiceName = aws_ecs_service.crm_web.name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 2
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 85
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alert_actions.ticket
+  ok_actions          = local.alert_actions.ticket
+
+  tags = merge(var.ecosys_tags, { App = "crm" }, var.alert_tags.ticket, { Component = "web" }) # S313: ticket, capacity early warning on Dev
 }
 
 # -----------------------------------------------------------------------------
