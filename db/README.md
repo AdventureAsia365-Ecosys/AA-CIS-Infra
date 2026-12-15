@@ -336,6 +336,10 @@ line) prints the plan the task would follow.
   merge the root row first, then the Infra copy. A new app's dir is added to `RETENTION_OWNERS` (no `RETENTION_FROM`)
   with its `owners.yaml` entry; a new schema of an existing owner is checked from its first file through
   `RETENTION_SCHEMAS` (AA-1105: `learn` in `cis`). Never raise a `RETENTION_FROM` number to turn the check green.
+- **Enforced design ERD page** (AA-1425): `db/check_erd_design.py` (same advisory job, pull requests only) fails when a
+  copy the PR adds or changes creates, drops or renames a table of a schema whose root page
+  `docs/architecture/erd/design/<schema>.md` says `enforce=true` (today `tripplanner`) and that page does not match:
+  merge the root page first, then the Infra copy. Foreign keys and keys stay with the drift report of DB Schema Dump.
 - **RLS allowlist** (X2, AA-1112): `db/check_rls_allowlist.py` (same advisory job, second step) fails on an
   allowlist entry of `db/rls_catalogue_rules.py` that matches nothing in the latest successful DB Schema Dump of Dev
   (a dropped table, a revoked grant, a fixed object): stale entries used to be reported only. The fix is a change to
