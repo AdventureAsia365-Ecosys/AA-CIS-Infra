@@ -78,6 +78,13 @@ class ProbeWaitsForDbMigrate(FakeRun):
         proc, _ = self.run_bash(self.SCRIPT, {"gh": "exit 1"}, **self.ENV)
         self.assertEqual(proc.returncode, 1)
 
+    @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
+    def test_the_filter_counts_running_and_queued_runs_only(self):
+        for status, code in (("in_progress", 1), ("queued", 1), ("pending", 1), ("waiting", 0), ("completed", 0)):
+            gh = f"""echo '[{{"status": "{status}"}}]' | jq "${{@: -1}}\""""
+            proc, _ = self.run_bash(self.SCRIPT, {"gh": gh}, **self.ENV)
+            self.assertEqual(proc.returncode, code, (status, proc.stdout, proc.stderr))
+
     def test_wired_before_the_credentials_and_callers_grant_actions_read(self):
         i, s = step("db-isolation-probe.yml", "probe", "Wait while a DB Migrate run is active")
         self.assertIn("db-migrate-idle-wait.sh", s["run"])

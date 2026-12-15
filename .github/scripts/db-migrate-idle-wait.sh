@@ -16,7 +16,8 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
 WAIT_SECONDS="${WAIT_SECONDS:-60}"
 MAX_TRIES="${MAX_TRIES:-10}"
-ACTIVE_JQ='[.[] | select(.status == "in_progress" or .status == "queued" or .status == "waiting" or .status == "pending" or .status == "requested")] | length'
+# "waiting" (held for an environment approval) is left out: no session is open, and it can sit there for days.
+ACTIVE_JQ='[.[] | select(.status == "in_progress" or .status == "queued" or .status == "pending")] | length'
 
 for i in $(seq 1 "$MAX_TRIES"); do
   if ! ACTIVE=$(gh run list -R "$GITHUB_REPOSITORY" --workflow db-migrate.yml --limit 20 --json status --jq "$ACTIVE_JQ"); then
