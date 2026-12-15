@@ -22,8 +22,12 @@ Migrate ships that one file to the task. This tool runs the same code on a throw
 
 Class: `expand` = the header, no lint error, no finding, no SQL error; anything else `contract`. Exit 14 when a target
 file (`--files`, default every pending file) with the expand header has a finding or a lint error, 1 when such a file
-fails with a SQL error or the replay cannot start, 0 otherwise. A file without the header never fails the run: it is
-a contract file by definition (manual DB Migrate apply), the evidence only labels it.
+fails with a SQL error or the replay cannot start, 0 otherwise. A file without the header is a contract file by
+definition (Migration Apply once every job table is idle), the evidence only labels it; but in the live-dump order
+(AA-1425, lesson S243 bk-017 vs CIS 244) a file named by --files (the copies a PR adds) of any header whose real
+apply in the replay fails (a SQL error, e.g. a guard RAISE after another owner's grant) also exits 1: it would fail
+the same way on Dev. Without --files (a run on main) and in the number-order fallback (hand-made roles are missing
+there) header-less files stay lenient.
 """
 from __future__ import annotations
 
@@ -80,14 +84,20 @@ def verdict(entry: dict) -> str:
     return "contract"
 
 
-def exit_code(entries: list, targets: set | None) -> int:
+APPLIED_OK = ("ok", "here")
+
+
+def exit_code(entries: list, targets: set | None, order: str = "number") -> int:
     """Pure: 14 when a target with the expand header has a finding or a lint error, 1 when one failed with a SQL
-    error, else 0 (a target that is not pending is only noted by main())."""
+    error, else 0 (a target that is not pending is only noted by main()). order == "dump" with named targets: a
+    header-less target whose real apply failed in the replay exits 1 too (AA-1425)."""
     code = 0
     for e in entries:
         if targets is not None and e["file"] not in targets:
             continue
         if e["header"] != "expand":
+            if order == "dump" and targets is not None and e.get("applied", "ok") not in APPLIED_OK:
+                code = code or 1
             continue
         if e["lint_errors"] or e["findings"]:
             return 14
@@ -252,7 +262,13 @@ def main(argv: list | None = None) -> int:
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as fh:
             fh.write("\n".join(summary_lines(out, targets)) + "\n")
-    code = exit_code(out["files"], set(targets) if targets else None)
+    code = exit_code(out["files"], set(targets) if targets else None, out["order"])
+    for e in out["files"]:
+        if (out["order"] == "dump" and e["header"] != "expand" and e.get("applied", "ok") not in APPLIED_OK
+                and targets and e["file"] in targets):
+            print(f"CLASSIFY error: contract file {e['file']} fails on the replay of Dev ({e['applied'][:200]}): "
+                  "it would fail the same way in Migration Apply (another owner's change to the same role or object?)",
+                  flush=True)
     if targets and out["targets_not_pending"]:
         print(f"CLASSIFY note: not pending (already applied on Dev, or not in the sources): "
               f"{', '.join(out['targets_not_pending'])}", flush=True)
