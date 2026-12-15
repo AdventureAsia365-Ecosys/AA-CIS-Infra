@@ -240,11 +240,13 @@ jobs:
       # AA-1425 (lesson S252 AA-979): a value known only after the apply (a Cognito app client's allowed_oauth_scopes from
       # new resource-server scopes) reaches its dependants in the NEXT apply, so a green apply can be half done. Plan
       # again and say so. A warning, not a red run: the apply itself succeeded, and docs-gen-dispatch needs that result.
+      # terraform-bin, not terraform: the setup-terraform wrapper exits 0 when the plan exits 2 (changes left), so $? of the
+      # wrapper would always say "converged".
       - name: Post-apply plan (converged?)
         if: env.GUARD_SELFTEST != 'true' && steps.plan.outputs.exitcode == '2'
         run: |
           set +e
-          terraform plan -input=false -lock-timeout=20m -out=tfplan-post -detailed-exitcode > /dev/null
+          terraform-bin plan -input=false -lock-timeout=20m -out=tfplan-post -detailed-exitcode > /dev/null
           RC=$?
           set -e
           if [ "$RC" = "0" ]; then

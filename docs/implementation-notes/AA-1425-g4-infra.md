@@ -15,20 +15,25 @@
 - It is a step of the advisory `retention-rows` job, not a job of its own: same inputs, same token, no extra runner.
 - The isolation probe waits (10 x 60 s) instead of sharing a concurrency group (AA-993 M3), then fails with the reason.
 - The post-apply plan warns and does not fail: the apply succeeded and `docs-gen-dispatch` needs that result.
+- The post-apply plan calls `terraform-bin`: the setup-terraform wrapper exits 0 when the plan exits 2, so `$?` of
+  `terraform plan -detailed-exitcode` could never say "not converged" (review finding).
+- The scheduler trust and placeholder secret scans are one static tool run by the required Terraform Plan (dev) check, as
+  the log retention guard is: the path filter of `tf-plan-guard-test.yml` skips most `.tf` files (review finding).
 - The Dependabot message is in Terraform Plan (dev) only. The Retention rows job reads a public file with
   `github.token` since AA-1183, so it works on a Dependabot PR and refusing it there would be a false red.
 
 ## Changed
 
-- `tools/terraform/plan_guard.py`, `iam_trust_inventory.py` + `iam_trust_allowlist.json`; new tests
-  `test_scheduler_trust.py`, `test_secret_string_wo.py`.
+- `tools/terraform/plan_guard.py`, `iam_trust_inventory.py` + `iam_trust_allowlist.json`; new
+  `scheduler_secret_guard.py` with tests `test_scheduler_trust.py`, `test_secret_string_wo.py`.
 - `.github/scripts/workflow_lint.py` WL7; `.github/scripts/db-migrate-idle-wait.sh`.
 - `db/expand_check.py`, `db/check_erd_design.py` (new), `db/run_migration.py` (lint warning for RAISE NOTICE in a DO
   block; the app preflights print it once their Infra tools pin moves).
-- `tools/identity/aws_session.py`: every identity tool opens its session through it.
+- `tools/identity/aws_session.py`: every identity tool opens its session through it. The test suite of that folder hides
+  the machine's AWS config, so an MFA default profile there cannot fail a test.
 - Workflows: `terraform-plan.yml`, `terraform-apply.yml`, `db-migrate.yml`, `db-isolation-probe.yml`,
   `migration-apply.yml` (the probe call grants `actions: read`), `migration-copy-guard.yml`.
-- `scripts/pre-push.sh`: default `MISE_SHELLCHECK_VERSION`.
+- `scripts/pre-push.sh`: default `MISE_SHELLCHECK_VERSION`; the new static guard runs with the other two on a `.tf` change.
 
 ## Tradeoffs
 
@@ -38,6 +43,6 @@
 
 ## Should know
 
-- `modules/environment/tripplanner.tf` `tripplanner_db` is the one waiting entry of `test_secret_string_wo.py`; the test
-  asks to drop it when the resource moves to `secret_string_wo`.
+- `modules/environment/tripplanner.tf` `tripplanner_db` is the one waiting entry of `KNOWN_SECRETS` in
+  `scheduler_secret_guard.py`; the check asks to drop it when the resource moves to `secret_string_wo`.
 - `workflow_lint.py` was byte-identical in six repos; WL7 is only here until the other five copies follow.

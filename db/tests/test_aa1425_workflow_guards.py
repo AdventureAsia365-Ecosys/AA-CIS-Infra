@@ -135,11 +135,19 @@ class PostApplyPlan(FakeRun):
     def post(self, rc, changes=()):
         (self.tmp / "plan.json").write_text(json.dumps({"resource_changes": list(changes)}), encoding="utf-8")
         run = step("terraform-apply.yml", "terraform-apply", "Post-apply plan (converged?)")[1]["run"]
-        return self.run_bash(run, {"terraform": f"exit {rc}", "terraform-bin": 'cat "$FAKE_DIR/plan.json"'})[0]
+        # setup-terraform's layout: terraform-bin is the real binary; `terraform` is the wrapper, which exits 0 when the
+        # real exit code is 0 or 2 (wrapper/terraform.js), so a step that reads $? of the wrapper never sees 2.
+        real = f"""case "$1" in plan) exit {rc} ;; show) cat "$FAKE_DIR/plan.json" ;; esac"""
+        wrapper = 'terraform-bin "$@"; RC=$?; [ "$RC" = 2 ] && RC=0; exit "$RC"'
+        fakes = {"terraform": wrapper}
+        if rc is not None:
+            fakes["terraform-bin"] = real
+        return self.run_bash(run, fakes)[0]
 
     def test_no_changes_is_quiet(self):
         proc = self.post(0)
         self.assertEqual(proc.returncode, 0)
+        self.assertIn("(converged)", proc.stdout)
         self.assertNotIn("::warning::", proc.stdout)
 
     def test_a_client_still_missing_its_scopes_is_flagged_by_address_only(self):
@@ -149,14 +157,17 @@ class PostApplyPlan(FakeRun):
             {"address": "aws_s3_bucket.same", "change": {"actions": ["no-op"]}}])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("::warning::not converged", proc.stdout)
+        self.assertNotIn("(converged)", proc.stdout)
         self.assertIn("aws_cognito_user_pool_client.demo`: update", proc.stdout)
         self.assertNotIn("aws_s3_bucket.same", proc.stdout)
         self.assertNotIn("SENTINEL", proc.stdout)
 
     def test_a_failed_plan_is_not_reported_as_converged(self):
-        proc = self.post(1)
-        self.assertIn("post-apply plan failed", proc.stdout)
-        self.assertNotIn("(converged)", proc.stdout)
+        for rc in (1, None):  # None: terraform-bin is missing (wrapper layout changed)
+            proc = self.post(rc)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("post-apply plan failed", proc.stdout)
+            self.assertNotIn("(converged)", proc.stdout)
 
     def test_runs_after_the_apply_under_the_same_condition(self):
         ai, apply = step("terraform-apply.yml", "terraform-apply", "Terraform Apply")
