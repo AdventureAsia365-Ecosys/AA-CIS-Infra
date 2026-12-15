@@ -402,6 +402,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read   # the probe waits while a DB Migrate run is active (AA-1425)
     uses: ./.github/workflows/db-isolation-probe.yml
     # S258: GitHub did not resolve the callee's environment secret AWS_ROLE_ARN (dev-db-auto) without this — the first two
     # auto-applies ran the probe with no role-to-assume ("Credentials could not be loaded", runs 40916210939, 40922869610).

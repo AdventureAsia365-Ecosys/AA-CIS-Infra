@@ -68,6 +68,7 @@ concurrency:
 permissions:
   id-token: write
   contents: read
+  actions: read   # AA-1425: list DB Migrate runs (.github/scripts/db-migrate-idle-wait.sh); callers grant it too
 
 jobs:
   probe:
@@ -98,6 +99,13 @@ jobs:
         run: |
           python -m pip install --quiet pyyaml==6.0.2
           python -m unittest discover -s db/tests
+
+      # AA-1425 (lesson S307): a DB Migrate run-script logs in as master and the cell sessions.master_break_glass_only
+      # reads it as a false red. Not a shared concurrency group (see above): wait, bounded, while one is active.
+      - name: Wait while a DB Migrate run is active
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/db-migrate-idle-wait.sh
 
       - name: Role secret present
         env:

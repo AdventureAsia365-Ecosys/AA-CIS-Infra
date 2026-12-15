@@ -340,6 +340,18 @@ jobs:
           # run_attempt too: "Re-run jobs" keeps the run id, and a reused id fails create-db-snapshot.
           SNAP="db-migrate-${VERSION}-${{ github.run_id }}-${{ github.run_attempt }}"
           RETAIN_UNTIL=$(date -u -d '+30 days' +%Y-%m-%d)
+          # AA-1425 (lesson S298 AA-1061): inside the automated backup window (03:00-04:00 UTC) the instance is
+          # backing-up and create-db-snapshot fails InvalidDBInstanceState. Wait for available (the CLI waiter gives
+          # up after 30 min), or stop with the status instead of a bare snapshot error.
+          STATUS=$(aws rds describe-db-instances --db-instance-identifier "$DB_INSTANCE" --query 'DBInstances[0].DBInstanceStatus' --output text)
+          if [ "$STATUS" != "available" ]; then
+            echo "::notice::RDS instance is '$STATUS' (automated backup window 03:00-04:00 UTC?): waiting for available before the snapshot"
+            if ! aws rds wait db-instance-available --db-instance-identifier "$DB_INSTANCE"; then
+              STATUS=$(aws rds describe-db-instances --db-instance-identifier "$DB_INSTANCE" --query 'DBInstances[0].DBInstanceStatus' --output text)
+              echo "::error::RDS instance still '$STATUS' after the wait: nothing was applied; dispatch again once it is available (outside 03:00-04:00 UTC)"
+              exit 1
+            fi
+          fi
           aws rds create-db-snapshot --db-instance-identifier "$DB_INSTANCE" --db-snapshot-identifier "$SNAP" \
             --tags Key=purpose,Value=db-migrate-destructive Key=migration,Value="$MIGRATION" Key=run,Value="${{ github.run_id }}" \
               Key=aa:retain-until,Value="$RETAIN_UNTIL" Key=aa:purpose,Value="db-migrate pre-apply $MIGRATION" \

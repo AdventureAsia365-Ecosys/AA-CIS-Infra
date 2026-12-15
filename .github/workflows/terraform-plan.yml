@@ -24,6 +24,16 @@ jobs:
         working-directory: accounts/aa365
 
     steps:
+      # AA-1425 (lesson S293, Infra #977): a Dependabot PR gets no Actions secret and no OIDC token for the plan role, so
+      # this check stays red for ever and `@dependabot rebase` does not help. Say so at once instead of an AWS error.
+      # (The retention-rows job of migration-copy-guard.yml needs no secret since AA-1183: it reads with github.token.)
+      - name: Dependabot PRs get no secrets
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        working-directory: ${{ github.workspace }}
+        run: |
+          echo "::error::Dependabot PRs get no secrets: re-create the bump on an aa-agent branch (check the SHA pin against the upstream tag), then close this PR"
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
