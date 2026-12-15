@@ -27,6 +27,9 @@ name: Terraform Plan Guard Tests
 # S301: plus the log group retention guard (tools/terraform/log_retention_guard.py; test_log_retention_guard.py runs it
 # over accounts/ and modules/, but the required Terraform Plan (dev) check runs the same static scan on every PR, so a
 # .tf change does not need to trigger this workflow).
+# AA-1425 (S313): plus the scheduler trust / placeholder secret guard (tools/terraform/scheduler_secret_guard.py;
+# test_scheduler_trust.py, test_secret_string_wo.py); the required Terraform Plan (dev) check runs the same static scan on
+# every PR, so a .tf change does not need to trigger this workflow.
 # AA-1374 (S304): plus the IAM role policy tool (tools/terraform/iam_role_policies.py: size gate + equivalence check);
 # test_aa1374_iam_role_policies.py and test_aa1182_tfstate_protection.py read modules/ecs/main.tf and
 # accounts/aa365/alert_recipients.tf (which policies of the CIS task role are inline), so those files trigger it too.

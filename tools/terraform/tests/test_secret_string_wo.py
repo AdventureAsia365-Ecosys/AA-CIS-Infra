@@ -1,13 +1,7 @@
 """A secret set outside Terraform uses the write-only argument (AA-1425, lesson S296 AA-1182).
 
-`lifecycle { ignore_changes = [secret_string] }` does not keep the live value out of the state: every refresh reads
-the current value back into state. So an aws_secretsmanager_secret_version that Terraform only seeds with a placeholder
-(a literal string such as "REPLACE_ME") or whose secret_string is ignored must use secret_string_wo +
-secret_string_wo_version (as modules/elasticache and the TripPlanner lead webhook key do), or the secret is created
-outside Terraform. Offline: scans the .tf files of accounts/ and modules/.
-
-The one existing case waits in KNOWN until it moves to secret_string_wo; an entry that no longer violates must be
-removed (the test says so), so the list only shrinks.
+Tests check 2 of tools/terraform/scheduler_secret_guard.py (the rule and the waiting list KNOWN_SECRETS are there), its
+command line, and that the required Terraform Plan (dev) check and the pre-push hook run it.
 
 Run: python3 -m pytest -p no:cacheprovider -q tools/terraform/tests/test_secret_string_wo.py
 """
@@ -19,53 +13,13 @@ import sys
 import textwrap
 
 import pytest
+import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..")))
-from iam_trust_inventory import _blocks, _strip_comments, _sub_blocks, _value_after  # noqa: E402
-
-# "<path>:<resource name>" -> why it waits (dated). Remove the entry in the PR that moves it to secret_string_wo.
-KNOWN = {
-    "modules/environment/tripplanner.tf:tripplanner_db": "2026-12-15 AA-1425: TripPlanner DSN seeded with REPLACE_ME, "
-                                                          "value set by CLI; move to secret_string_wo (AA-1182 follow-up)",
-}
-PLACEHOLDER = re.compile(r"REPLACE|CHANGE_?ME|PLACEHOLDER|TODO|DUMMY", re.I)
-
-
-def _is_placeholder(expr: str) -> bool:
-    expr = expr.strip()
-    literal = expr.startswith('"') and expr.endswith('"') and "${" not in expr
-    return literal or bool(PLACEHOLDER.search(expr))
-
-
-def secret_version_findings(files: dict[str, str]) -> list[str]:
-    """{path: text} -> '<path>:<name>' of each secret version with a placeholder or an ignored secret_string and no
-    secret_string_wo."""
-    found = []
-    for path, raw in sorted(files.items()):
-        for name, body in _blocks(_strip_comments(raw), 'resource "aws_secretsmanager_secret_version"'):
-            if re.search(r"\bsecret_string_wo\s*=", body):
-                continue
-            value = _value_after(body, "secret_string")
-            ignored = any(re.search(r"\bsecret_string\b", _value_after(lc, "ignore_changes") or "")
-                          for lc in _sub_blocks(body, "lifecycle"))
-            if ignored or (value is not None and _is_placeholder(value)):
-                found.append(f"{path}:{name}")
-    return found
-
-
-def _repo_tf() -> dict[str, str]:
-    files = {}
-    for top in ("accounts", "modules"):
-        for base, dirs, names in os.walk(os.path.join(REPO_ROOT, top)):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
-            for n in names:
-                if n.endswith(".tf"):
-                    p = os.path.join(base, n)
-                    with open(p, encoding="utf-8") as fh:
-                        files[os.path.relpath(p, REPO_ROOT).replace(os.sep, "/")] = fh.read()
-    return files
+import scheduler_secret_guard as guard  # noqa: E402
+from scheduler_secret_guard import KNOWN_SECRETS, secret_version_findings, secret_violations  # noqa: E402
 
 
 BAD = [
@@ -123,14 +77,65 @@ def test_write_only_or_a_generated_value_passes(tf):
 
 
 def test_this_repo_has_no_new_placeholder_secret_version():
-    found = secret_version_findings(_repo_tf())
-    new = [f for f in found if f not in KNOWN]
-    assert not new, ("use secret_string_wo + secret_string_wo_version (ignore_changes still writes the live value to "
-                     f"state, lesson AA-1182): {new}")
-    stale = [k for k in KNOWN if k not in found]
-    assert not stale, f"no longer a placeholder: remove from KNOWN in this test: {stale}"
+    assert secret_violations(guard.repo_tf()) == []
+
+
+def test_a_waiting_entry_that_no_longer_violates_must_be_removed():
+    out = secret_violations({"demo.tf": textwrap.dedent(GOOD[0])}, known={"demo.tf:key": "2026-01-01 AA-1 demo"})
+    assert len(out) == 1 and "remove it from KNOWN_SECRETS" in out[0]
 
 
 def test_known_entries_are_dated_with_an_issue():
-    for key, why in KNOWN.items():
+    for key, why in KNOWN_SECRETS.items():
         assert re.match(r"\d{4}-\d{2}-\d{2} AA-\d+", why), key
+
+
+# --- the command line and where it runs ------------------------------------------------------------------------------
+
+SCHEDULE_ARN_TRUST = """
+data "aws_iam_policy_document" "a" {
+  statement {
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com"]
+    }
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = [aws_scheduler_schedule.digest.arn]
+    }
+  }
+}
+"""
+
+
+@pytest.mark.parametrize("folder", ["accounts/aa365", "modules/eventbridge"])
+def test_cli_refuses_a_bad_secret_and_a_bad_trust_in_any_folder(tmp_path, monkeypatch, capsys, folder):
+    monkeypatch.setattr(guard, "KNOWN_SECRETS", {})
+    (tmp_path / folder).mkdir(parents=True)
+    tf = tmp_path / folder / "demo.tf"
+    tf.write_text(textwrap.dedent(BAD[0]) + SCHEDULE_ARN_TRUST, encoding="utf-8")
+    summary = tmp_path / "summary.md"
+    assert guard.main(["--repo-root", str(tmp_path), "--summary", str(summary)]) == 1
+    err = capsys.readouterr().err
+    assert f"{folder}/demo.tf:dsn" in err and "schedule-group ARN" in err
+    assert f"{folder}/demo.tf:dsn" in summary.read_text(encoding="utf-8")
+    tf.write_text(textwrap.dedent(GOOD[0]), encoding="utf-8")
+    assert guard.main(["--repo-root", str(tmp_path)]) == 0
+
+
+def test_cli_fails_closed_when_there_is_nothing_to_scan(tmp_path):
+    assert guard.main(["--repo-root", str(tmp_path)]) == 2
+
+
+def test_the_required_plan_check_runs_it_on_every_pr_before_any_credential():
+    with open(os.path.join(REPO_ROOT, ".github", "workflows", "terraform-plan.yml"), encoding="utf-8") as fh:
+        wf = yaml.safe_load(fh)
+    assert "paths" not in wf[True]["pull_request"]  # PyYAML reads a bare `on:` key as True
+    steps = wf["jobs"]["terraform-plan"]["steps"]
+    runs = [i for i, s in enumerate(steps) if "tools/terraform/scheduler_secret_guard.py" in s.get("run", "")]
+    creds = [i for i, s in enumerate(steps) if "configure-aws-credentials" in s.get("uses", "")]
+    assert len(runs) == 1 and runs[0] < creds[0]
+    assert "if" not in steps[runs[0]] and "continue-on-error" not in steps[runs[0]]
+    with open(os.path.join(REPO_ROOT, "scripts", "pre-push.sh"), encoding="utf-8") as fh:
+        assert "tools/terraform/scheduler_secret_guard.py" in fh.read()

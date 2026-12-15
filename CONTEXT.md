@@ -1210,6 +1210,10 @@ makes CI Terraform Plan fail with 403.
     whose group lives in another folder is listed in `tools/terraform/log_retention_allow.json` with the covering
     group and a reason; a log group is never allowlisted. The `--live` mode (read-only `aws logs describe-log-groups`,
     every region the roots name) also catches groups a service creates itself; run it in an audit, not in CI.
+  - **Scheduler trusts and placeholder secrets (AA-1425):** the same check runs
+    `tools/terraform/scheduler_secret_guard.py` before any credential: a Scheduler execution-role trust that conditions on
+    `aws:SourceArn` names the schedule-group ARN, and a secret version seeded with a placeholder (or with `secret_string`
+    ignored) uses `secret_string_wo`. One dated waiting entry (`KNOWN_SECRETS` in the tool); the list only shrinks.
   - **Backup retention (AA-1265):** the same check runs `tools/terraform/backup_retention_guard.py` before any
     credential: no copy of tenant data outlives the erasure promise (root DPA 11.3, data standard DM-9.7). It reads the
     store registry `tools/terraform/backup_retention_stores.json` (promise 35 days, ceiling 30 days; the RDS instance,

@@ -66,6 +66,13 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: python3 -B tools/terraform/backup_retention_guard.py --summary "$GITHUB_STEP_SUMMARY"
 
+      # AA-1425 (lessons S296): a Scheduler execution-role trust names the schedule-group ARN in aws:SourceArn, and a secret
+      # seeded with a placeholder (or with secret_string ignored) uses secret_string_wo. Here and not only in
+      # tf-plan-guard-test.yml, whose path filter skips most .tf files. Static, stdlib only, before any credential.
+      - name: Scheduler trust and placeholder secret guard (static)
+        working-directory: ${{ github.workspace }}
+        run: python3 -B tools/terraform/scheduler_secret_guard.py --summary "$GITHUB_STEP_SUMMARY"
+
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:

@@ -524,6 +524,9 @@ run_check() {
       # AA-1265: the static backup retention guard of terraform-plan.yml (stdlib, whole repo, < 1 s).
       step "$c" "backup retention (terraform-plan.yml)" "" "$PYQ -B tools/terraform/backup_retention_guard.py" \
         "keep every tenant-data copy within the backup ceiling (tools/terraform/backup_retention_stores.json, root DM-9.7)"
+      # AA-1425: the static scheduler trust / placeholder secret guard of terraform-plan.yml (stdlib, whole repo, < 1 s).
+      step "$c" "scheduler trust + placeholder secrets (terraform-plan.yml)" "" "$PYQ -B tools/terraform/scheduler_secret_guard.py" \
+        "name the schedule-group ARN in aws:SourceArn; use secret_string_wo for a value set outside Terraform"
       if [ -n "$TF_PINNED" ] && command -v terraform >/dev/null 2>&1; then
         local have; have=$(terraform version 2>/dev/null | sed -n '1s/^Terraform v//p')
         [ "$have" = "$TF_PINNED" ] || echo "  note  terraform $have locally, CI pins $TF_PINNED (terraform-plan.yml): fmt rules can differ"
