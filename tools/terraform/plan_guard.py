@@ -32,6 +32,23 @@ account's own trail in accounts/aa365 too), guarded against removal only:
   aws_s3_bucket_policy on a trail bucket    refused on delete, replace and forget (a bucket whose name contains
                                             "cloudtrail": the organization trail bucket and the nonprod account's own).
 
+Plan rules from lessons that a plan JSON can show (AA-1425 slice C), refused like the rest (--allow-reason lets
+them through; each refusal prints what to do instead):
+
+  aws_kms_key                               refused on create (a replace too): the workload boundary forbids CI
+                                            PutKeyPolicy, so CreateKey fails its lockout check. Key create = local MFA
+                                            apply -target=<key, alias, role policy, task def>.
+  aws_organizations_account                 refused on an update whose parent_id changes (the account moves OU); a
+                                            move done by CLI must update terraform.tfvars and the CI tfvars secret too.
+  aws_api_gateway_method_settings           refused when the planned method_path ends in /ANY or /* (UpdateStage
+                                            rejects both); only "*/*" may name every method.
+  aws_lb_listener_rule + aws_lb_target_group
+                                            refused when a rule update stops forwarding to a target group that the
+                                            same plan deletes (no dependency edge: both run at once, ResourceInUse).
+  aws_cloudfront_distribution + aws_wafv2_web_acl
+                                            refused when a distribution update detaches a web ACL that the same plan
+                                            deletes (WAFAssociatedItemException).
+
 Identity-store addresses are printed with their index key redacted (aws_identitystore_user.this[{key}]): the keys
 of sso_users are handles, but a public summary should not carry even those.
 
@@ -121,6 +138,26 @@ class GuardedChange:
     address: str
     type: str
     action: str  # e.g. "update", "delete,create", "forget", "import"
+    hint: str = ""  # what to do instead (plan rules, AA-1425); never an attribute value
+
+
+KMS_KEY_TYPE = "aws_kms_key"
+ACCOUNT_TYPE = "aws_organizations_account"
+METHOD_SETTINGS_TYPE = "aws_api_gateway_method_settings"
+LISTENER_RULE_TYPE = "aws_lb_listener_rule"
+TARGET_GROUP_TYPE = "aws_lb_target_group"
+DISTRIBUTION_TYPE = "aws_cloudfront_distribution"
+WEB_ACL_TYPE = "aws_wafv2_web_acl"
+
+HINT_KMS = "key create = local MFA apply -target=<key, alias, role policy, task def>; CI cannot PutKeyPolicy"
+HINT_ACCOUNT_MOVE = ("the account moves OU: if it was moved by CLI, update terraform.tfvars and the CI tfvars secret "
+                     "so the plan is a no-op; otherwise confirm the move")
+HINT_METHOD_PATH = ('method_path must name one HTTP method ("<resource>/GET"); ANY and * are rejected by UpdateStage, '
+                    'only "*/*" covers the whole stage')
+HINT_RULE_TG = ("apply -target=<the listener rule> first, then apply the rest (the target group delete has no "
+                "dependency edge on the rule update)")
+HINT_WEB_ACL = ("apply -target=<the distribution>, wait until it is Deployed, then apply the web ACL delete "
+                "(WAFAssociatedItemException otherwise)")
 
 
 def _action_label(actions: list[str], importing: bool) -> Optional[str]:
@@ -183,6 +220,80 @@ def find_guarded_changes(
         label = _action_label(change["actions"], bool(change.get("importing")))
         if label is not None:
             found.append(GuardedChange(address=str(rc.get("address", "?")), type=rtype, action=label))
+    found.extend(find_rule_changes(changes))
+    return found
+
+
+# --- plan rules (AA-1425 slice C) ------------------------------------------------------------------------------
+
+
+def _sides(rc: dict) -> tuple[list[str], dict, dict]:
+    change = rc.get("change")
+    if not isinstance(change, dict) or not isinstance(change.get("actions"), list):
+        raise InputError(f"{rc.get('address', '?')}: change.actions missing")
+    before = change.get("before") if isinstance(change.get("before"), dict) else {}
+    after = change.get("after") if isinstance(change.get("after"), dict) else {}
+    return change["actions"], before, after
+
+
+def _rule_forward_arns(rule: dict) -> set[str]:
+    """Every target group ARN a listener rule (before or after side) forwards to."""
+    arns: set[str] = set()
+    for action in rule.get("action") or []:
+        if not isinstance(action, dict):
+            continue
+        if isinstance(action.get("target_group_arn"), str) and action["target_group_arn"]:
+            arns.add(action["target_group_arn"])
+        for fwd in action.get("forward") or []:
+            for tg in (fwd or {}).get("target_group") or []:
+                if isinstance((tg or {}).get("arn"), str) and tg["arn"]:
+                    arns.add(tg["arn"])
+    return arns
+
+
+def find_rule_changes(changes: list) -> list[GuardedChange]:
+    """The plan rules of the module docstring (AA-1425): each refusal carries its hint."""
+    found: list[GuardedChange] = []
+    deleted_tgs: set[str] = set()
+    deleted_acls: set[str] = set()
+    rules: list[tuple[str, dict, dict]] = []
+    distributions: list[tuple[str, dict, dict]] = []
+    for rc in changes:
+        rtype = rc.get("type")
+        if rtype not in (KMS_KEY_TYPE, ACCOUNT_TYPE, METHOD_SETTINGS_TYPE, LISTENER_RULE_TYPE, TARGET_GROUP_TYPE,
+                         DISTRIBUTION_TYPE, WEB_ACL_TYPE):
+            continue
+        address = str(rc.get("address", "?"))
+        actions, before, after = _sides(rc)
+        if rtype == KMS_KEY_TYPE and "create" in actions:
+            found.append(GuardedChange(address, rtype, ",".join(actions), HINT_KMS))
+        elif rtype == ACCOUNT_TYPE and actions == ["update"] and before.get("parent_id") != after.get("parent_id"):
+            found.append(GuardedChange(address, rtype, "update (parent_id changes)", HINT_ACCOUNT_MOVE))
+        elif rtype == METHOD_SETTINGS_TYPE and ("create" in actions or "update" in actions):
+            path = after.get("method_path")
+            if isinstance(path, str) and path != "*/*" and (path.endswith("/ANY") or path.endswith("/*")):
+                found.append(GuardedChange(address, rtype, f"{','.join(actions)} (method {path.rsplit('/', 1)[1]})",
+                                           HINT_METHOD_PATH))
+        elif rtype == TARGET_GROUP_TYPE and actions[:1] == ["delete"] and isinstance(before.get("arn"), str):
+            # ["delete"] or a destroy-first replace; a create_before_destroy replace (["create","delete"]) deletes last.
+            deleted_tgs.add(before["arn"])
+        elif rtype == WEB_ACL_TYPE and actions[:1] == ["delete"] and isinstance(before.get("arn"), str):
+            deleted_acls.add(before["arn"])
+        elif rtype == LISTENER_RULE_TYPE and actions == ["update"]:
+            rules.append((address, before, after))
+        elif rtype == DISTRIBUTION_TYPE and actions == ["update"]:
+            distributions.append((address, before, after))
+    for address, before, after in rules:
+        dropped = (_rule_forward_arns(before) - _rule_forward_arns(after)) & deleted_tgs
+        if dropped:
+            found.append(GuardedChange(address, LISTENER_RULE_TYPE,
+                                       f"update (stops forwarding to {len(dropped)} target group(s) deleted in this plan)",
+                                       HINT_RULE_TG))
+    for address, before, after in distributions:
+        old = before.get("web_acl_id")
+        if isinstance(old, str) and old in deleted_acls and after.get("web_acl_id") != old:
+            found.append(GuardedChange(address, DISTRIBUTION_TYPE,
+                                       "update (detaches a web ACL deleted in this plan)", HINT_WEB_ACL))
     return found
 
 
@@ -280,10 +391,13 @@ def _object_lock_change(rc: dict) -> Optional[GuardedChange]:
 def render(changes: list[GuardedChange], allow_reason: Optional[str]) -> tuple[str, int]:
     """Report text (Markdown-friendly) and the exit code."""
     types = ", ".join(sorted(GUARDED_TYPES) + ["Object Lock rule", "removal of organization/trail/Identity Center types",
-                                               "organization policy-type/trusted-access shrink", "trail bucket policy"])
+                                               "organization policy-type/trusted-access shrink", "trail bucket policy",
+                                               "plan rules (KMS key create, account OU move, method_path ANY, "
+                                               "rule/target group and distribution/web ACL ordering)"])
     if not changes:
         return f"Plan guard: OK, no change on a guarded type ({types}).", 0
-    lines = [f"- `{redact_address(c.address)}` ({c.type}): {c.action}" for c in changes]
+    lines = [f"- `{redact_address(c.address)}` ({c.type}): {c.action}" + (f" -> {c.hint}" if c.hint else "")
+             for c in changes]
     if allow_reason:
         head = (
             f"Plan guard: ALLOWED by dispatch input (allow_guarded) with reason: {allow_reason}\n"
