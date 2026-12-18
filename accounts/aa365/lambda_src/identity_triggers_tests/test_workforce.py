@@ -400,6 +400,9 @@ CUSTOM_GROUPS = ["booking-custom", "cis-custom"]
 OWNER_E2E = "e2e-owner@e2e-mail.lumiguides.it.com"
 OWNER_E2E_ATTRS = {"email": OWNER_E2E, "email_verified": "true"}
 OWNER_GROUPS = ["booking-admin", "cis-admin"]
+# A10i (AA-1429, S315): the Dev-only CIS Content Team E2E identity (built-in content role).
+TEAM_E2E = "e2e-cis-content@e2e-mail.lumiguides.it.com"
+TEAM_E2E_ATTRS = {"email": TEAM_E2E, "email_verified": "true"}
 
 
 @pytest.fixture
@@ -426,6 +429,7 @@ def test_cis_admin_e2e_constants_and_dev_only_map():
         CIS_CONTENT_LEAD_E2E: ("cis-content_lead",),
         CUSTOM_MAKER_E2E: ("cis-custom", "booking-custom"),
         OWNER_E2E: ("booking-admin", "cis-admin"),
+        TEAM_E2E: ("cis-content",),
     }
     assert CIS_ADMIN_E2E not in workforce.E2E_TEST_STAFF
     assert set(workforce.E2E_TEST_STAFF) == {E2E, BOOKING_E2E}
@@ -606,7 +610,8 @@ def test_cis_admin_e2e_address_has_its_own_rule_and_prefix():
     assert "count         = local.e2e_admin_enabled ? 1 : 0" in admin
     assert re.search(r"recipients\s*=\s*concat\(\[local\.e2e_mail_admin_recipient, local\.e2e_mail_crm_staff_recipient, "
                      r"local\.e2e_mail_cis_cs_recipient\], local\.e2e_mail_booking_writer_recipients, "
-                     r"local\.e2e_mail_custom_role_recipients, \[local\.e2e_mail_owner_recipient\]\)", admin)
+                     r"local\.e2e_mail_custom_role_recipients, \[local\.e2e_mail_owner_recipient, "
+                     r"local\.e2e_mail_content_team_recipient\]\)", admin)
     # A10e (AA-1087): the Booking writers share the admin rule and prefix, never e2e-cognito (CI-readable inbound/).
     writers = re.search(r"e2e_mail_booking_writer_recipients = \[(.*?)\]", tf, re.S).group(1)
     assert re.findall(r'"([^"]+)"', writers) == [f"{e.split('@', 1)[0]}@${{local.e2e_mail_domain}}" for e in BK_WRITERS]
@@ -804,13 +809,18 @@ def test_the_cis_cs_account_cannot_borrow_another_e2e_group_set(groups, dev_flag
 
 
 def test_every_e2e_address_maps_to_its_own_group_set():
-    # No address borrows another address's groups: the tuples are pairwise distinct, except the A10e finance maker /
-    # checker pair, which shares booking-finance on purpose (AA-Booking separates the two by address).
+    # No address borrows another address's groups: the tuples are pairwise distinct, except two pairs that share on
+    # purpose: the A10e finance maker / checker (booking-finance; AA-Booking separates them by address) and AA-1429 the
+    # A10 CI sign-in account / the Dev-only A10i Content Team (cis-content; CIS separates them by address: A10i alone
+    # is Dev only, read-only and holds the synthetic-tour allow-list).
     tuples = list(workforce.E2E_TEST_STAFF.values()) + list(workforce.E2E_DEV_ONLY_TEST_STAFF.values())
-    assert len(tuples) == 12 and len(set(tuples)) == 11
+    assert len(tuples) == 13 and len(set(tuples)) == 11
     assert len({frozenset(t) for t in tuples}) == 11   # also distinct as sets (the trigger compares sorted groups)
     shared = [e for e, g in workforce.E2E_DEV_ONLY_TEST_STAFF.items() if g == ("booking-finance",)]
     assert sorted(shared) == sorted([BK_MAKER_E2E, BK_CHECKER_E2E])
+    content = [e for e, g in {**workforce.E2E_TEST_STAFF, **workforce.E2E_DEV_ONLY_TEST_STAFF}.items()
+               if g == ("cis-content",)]
+    assert sorted(content) == sorted([E2E, TEAM_E2E])
     assert not set(workforce.E2E_TEST_STAFF) & set(workforce.E2E_DEV_ONLY_TEST_STAFF)
 
 
@@ -1166,3 +1176,68 @@ def test_a10h_is_a_recipient_of_the_admin_rule_only():
     assert "owner" not in cognito
     # No other rule of the file names it (crm ingest lives in crm_mail.tf; this file has exactly the two rules).
     assert tf.count("local.e2e_mail_owner_recipient") == 1
+
+
+# ------------------------------------------------------------------ A10i (AA-1429): the Dev-only Content Team
+def test_a10i_constants_and_scope():
+    assert workforce.E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL == TEAM_E2E
+    assert workforce.E2E_CIS_CONTENT_TEAM_TEST_STAFF_GROUPS == ("cis-content",)
+    assert TEAM_E2E not in workforce.E2E_TEST_STAFF   # Dev-only map only
+    assert TEAM_E2E not in workforce.E2E_DEV_ONLY_EXTRA_GROUP_SETS   # one exact set
+    assert set(workforce.E2E_CIS_CONTENT_TEAM_TEST_STAFF_GROUPS) <= set(workforce.DEFAULT_STAFF_GROUPS.split(","))
+
+
+@pytest.mark.parametrize("source", ["TokenGeneration_HostedAuth", "TokenGeneration_RefreshTokens"])
+def test_a10i_gets_exactly_cis_content_with_the_flag(source, dev_flag_on, capsys):
+    assert workforce.pre_sign_up(admin_create(TEAM_E2E))["response"]["autoConfirmUser"] is False
+    out = workforce.pre_token_generation(token_event(TEAM_E2E_ATTRS, ["cis-content", "rogue"], source=source,
+                                                     client_id="cis"))
+    assert out["response"]["claimsAndScopeOverrideDetails"]["groupOverrideDetails"]["groupsToOverride"] == [
+        "cis-content"]
+    assert {"event": "workforce_e2e_test_token_issued", "trigger": source, "client_id": "cis",
+            "email": TEAM_E2E} in _events(capsys)
+
+
+@pytest.mark.parametrize("groups", [
+    ["cis-content_lead"], ["cis-admin"], ["cis-content", "cis-content_lead"], ["cis-content", "booking-admin"],
+    ["cis-content", "cis-custom"], ["cis-content", "crm-ops"], ["cis-custom"], [],
+])
+def test_a10i_with_any_other_set_is_denied(groups, dev_flag_on):
+    denied(workforce.pre_token_generation, token_event(TEAM_E2E_ATTRS, groups))
+
+
+@pytest.mark.parametrize("flag", [None, "false", "TRUE", " true", "1", ""])
+def test_a10i_is_denied_unless_the_flag_is_exactly_true(flag, monkeypatch):
+    if flag is None:
+        monkeypatch.delenv(FLAG, raising=False)
+    else:
+        monkeypatch.setenv(FLAG, flag)
+    denied(workforce.pre_sign_up, admin_create(TEAM_E2E))
+    denied(workforce.pre_token_generation, token_event(TEAM_E2E_ATTRS, ["cis-content"]))
+
+
+@pytest.mark.parametrize("email", [
+    "e2e-cis-content@e2e-mail.lumiguides.it.com.evil",
+    "e2e-cis-content2@e2e-mail.lumiguides.it.com",
+    "e2e-cis-contents@e2e-mail.lumiguides.it.com",
+    "e2e-cis-\u212aontent@e2e-mail.lumiguides.it.com",
+])
+def test_look_alikes_of_the_a10i_address_are_denied(email, dev_flag_on):
+    denied(workforce.pre_sign_up, admin_create(email))
+    denied(workforce.pre_token_generation, token_event({"email": email, "email_verified": "true"}, ["cis-content"]))
+
+
+def test_a_non_ascii_raw_value_never_reaches_the_a10i_entry(dev_flag_on):
+    assert workforce._e2e_groups(TEAM_E2E, TEAM_E2E) == ("cis-content",)
+    assert workforce._e2e_groups(TEAM_E2E.replace("o", "\u1d0f", 1), TEAM_E2E) is None
+
+
+def test_a10i_is_a_recipient_of_the_admin_rule_only():
+    tf = _mailbox_tf()
+    locals_ = dict(re.findall(r'^\s*(e2e_mail_\w+)\s*=\s*"([^"]*)"', tf, re.M))
+    assert locals_["e2e_mail_content_team_recipient"] == "e2e-cis-content@${local.e2e_mail_domain}"
+    admin = _resource_block(tf, "aws_ses_receipt_rule", "e2e_cognito_admin")
+    assert "local.e2e_mail_content_team_recipient" in admin
+    cognito = _resource_block(tf, "aws_ses_receipt_rule", "e2e_cognito")
+    assert "content_team" not in cognito
+    assert tf.count("local.e2e_mail_content_team_recipient") == 1
