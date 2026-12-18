@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pilot day: list, then disable, the Dev-only E2E staff identities of the WORKFORCE pool (AA-1054, root ADR 0006a).
 
-Tech lead decision S295 (sec-Q11): the Dev-only E2E identities (A10, A10a ... A10h: the agent's test accounts, every
+Tech lead decision S295 (sec-Q11): the Dev-only E2E identities (A10, A10a ... A10i: the agent's test accounts, every
 address of the E2E mailbox domain) are disabled on the day the pilot agency starts on Dev, not at go-live. The CIS and
 Booking APIs already refuse them once the pilot fence setting is on (CIS ``cis.platform.pilot_e2e_fence``); this tool
 then switches their Cognito users off, so no E2E sign-in is even issued a token. Order: root runbook
@@ -82,6 +82,7 @@ CODES: dict[str, str] = {
     "E2E_CIS_CONTENT_LEAD_TEST_STAFF_EMAIL": "A10f",
     "E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_EMAIL": "A10g",
     "E2E_OWNER_TEST_STAFF_EMAIL": "A10h",
+    "E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL": "A10i",   # AA-1429 (S315): the Dev-only Content Team
 }
 
 

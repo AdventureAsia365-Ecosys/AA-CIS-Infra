@@ -441,7 +441,8 @@ accounts/
                                    AA-1087 A10e, the Booking write users e2e-booking-staff@ / -maker@ / -checker@,
                                    AA-1091 A10e-2 the pricing checker e2e-booking-pricing-checker@ and, AA-1155
                                    A10f / A10g, e2e-cis-content-lead@ and the custom-role maker e2e-custom-maker@ and,
-                                   AA-1176 A10h, the Dev-only E2E owner e2e-owner@ too)
+                                   AA-1176 A10h, the Dev-only E2E owner e2e-owner@ and, AA-1429
+                                   A10i, the Dev-only Content Team e2e-cis-content@ too)
                                    -> inbound-admin/, object reads there denied
                                    to every principal except the MFA admin role and, AA-1004 S305, the Identity Center
                                    admin set (ArnNotLike; the reader role included). Any future

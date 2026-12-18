@@ -84,6 +84,12 @@ orchestrating agent's live checks (view-as, compliance Refresh, staff invites, s
     E2E identity, so CIS, AA-Booking and AA-Partner each refuse it unless their ENVIRONMENT is exactly "dev". Codes in
     the A10b prefix inbound-admin/ (rule e2e-cognito-admin), readable by the MFA admin role only: that read is the
     second factor that stands in for the authenticator code the administrator MFA switches ask of a person.
+A10i (AA-1429, S315, root ADR 0006a A10i): the Dev-only CIS Content Team E2E identity:
+  - E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL, exactly cis-content (the built-in Content Team role, no content.publish), no
+    Booking / CRM group. The CIS directory (the AA-1429 migration of admin_users_email_chk) holds the same rule; CIS
+    refuses it outside ENVIRONMENT dev and caps its session at reads plus saving and sending a SYNTHETIC tour's draft
+    for approval (never publish). The E2E owner adds its directory row on the Staff page (AdminCreateUser, no
+    password). Codes in the A10b prefix inbound-admin/ (rule e2e-cognito-admin, MFA admin role only).
 The map is consulted only while the Lambda env E2E_DEV_ONLY_STAFF_ENABLED is exactly the string "true" (read per call,
 no strip / lower; missing or anything else = off, fail closed). identity.tf sets it to "true" only when
 var.environment == "dev" and a precondition refuses "true" anywhere else. The flag can only switch ON an entry whose
@@ -160,6 +166,10 @@ E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_GROUPS = ("cis-custom", "booking-custom")
 # sees it as a cis-admin reader only.
 E2E_OWNER_TEST_STAFF_EMAIL = "e2e-owner@e2e-mail.lumiguides.it.com"
 E2E_OWNER_TEST_STAFF_GROUPS = ("booking-admin", "cis-admin")
+# A10i (AA-1429, S315): Dev-only CIS Content Team E2E address (built-in content role); must equal AA-CIS-App
+# e2e_staff.E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL and the AA-1429 admin_users_email_chk.
+E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL = "e2e-cis-content@e2e-mail.lumiguides.it.com"
+E2E_CIS_CONTENT_TEAM_TEST_STAFF_GROUPS = ("cis-content",)
 E2E_DEV_ONLY_TEST_STAFF = MappingProxyType({
     E2E_CIS_ADMIN_TEST_STAFF_EMAIL: E2E_CIS_ADMIN_TEST_STAFF_GROUPS,
     E2E_CRM_STAFF_TEST_STAFF_EMAIL: E2E_CRM_STAFF_TEST_STAFF_GROUPS,
@@ -171,6 +181,7 @@ E2E_DEV_ONLY_TEST_STAFF = MappingProxyType({
     E2E_CIS_CONTENT_LEAD_TEST_STAFF_EMAIL: E2E_CIS_CONTENT_LEAD_TEST_STAFF_GROUPS,
     E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_EMAIL: E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_GROUPS,
     E2E_OWNER_TEST_STAFF_EMAIL: E2E_OWNER_TEST_STAFF_GROUPS,
+    E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL: E2E_CIS_CONTENT_TEAM_TEST_STAFF_GROUPS,
 })
 # Other exact group sets a Dev-only address may hold, besides its own tuple above (read-only, code constants). Any set
 # that is neither still DENIES the token.
