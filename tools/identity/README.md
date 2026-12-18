@@ -29,7 +29,7 @@ It reuses the AWS CLI assume-role cache, so one MFA prompt covers both the tool 
 
 ## Pilot day: `e2e_identity_fence.py` (AA-1054)
 
-`e2e_identity_fence.py` lists the Dev-only E2E staff users of the WORKFORCE pool (root ADR 0006a A10 ... A10h: every
+`e2e_identity_fence.py` lists the Dev-only E2E staff users of the WORKFORCE pool (root ADR 0006a A10 ... A10i: every
 `E2E_*_EMAIL` constant of `accounts/aa365/lambda_src/identity_triggers/workforce.py`, read with `ast`, plus any other
 pool user of the E2E mailbox domain as `unmapped`) with their exception code, a masked label, `in_pool`, `enabled` and
 the Cognito status. It never prints an e-mail address or a Cognito username. It reads the pool with ListUsers only.

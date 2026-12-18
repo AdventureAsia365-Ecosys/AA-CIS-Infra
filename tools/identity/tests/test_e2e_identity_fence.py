@@ -60,13 +60,13 @@ def _list(stub, users: list[dict], token: str | None = None, next_token: str | N
 # ── the address map ──────────────────────────────────────────────────────────────────────────────
 
 def test_every_trigger_e2e_constant_has_a_code():
-    assert len(ADDRESSES) >= 12
+    assert len(ADDRESSES) >= 13
     assert set(ADDRESSES) == set(ef.CODES), "map every E2E_*_EMAIL constant of workforce.py in CODES"
     assert all(ef.is_e2e_address(a) for a in ADDRESSES.values())
 
 
 def test_codes_are_the_adr_0006a_codes():
-    assert set(ef.CODES.values()) == {"A10", "A10a", "A10b", "A10c", "A10d", "A10e", "A10e-2", "A10f", "A10g", "A10h"}
+    assert set(ef.CODES.values()) == {"A10", "A10a", "A10b", "A10c", "A10d", "A10e", "A10e-2", "A10f", "A10g", "A10h", "A10i"}
     assert sum(1 for c in ef.CODES.values() if c == "A10e") == 3
 
 
@@ -110,7 +110,7 @@ def test_dry_run_lists_codes_and_state_and_changes_nothing(idp, out):
     text = cap.text()
     assert "DRY RUN" in text and "A10h" in text and "unmapped" in text
     assert "@" not in text and DOMAIN not in text and "uuid-" not in text   # no address, no username
-    assert "13 E2E identities known or found, 3 in the pool, 2 enabled" in text
+    assert "14 E2E identities known or found, 3 in the pool, 2 enabled" in text   # 13 known (A10i, AA-1429) + 1 stray
 
 
 def test_dry_run_json(idp, out):
