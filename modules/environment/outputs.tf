@@ -48,3 +48,11 @@ output "booking_stage_arn" {
   description = "Booking REST API stage (the root's WAF association when var.waf_protect_rest_api_stages)."
   value       = aws_api_gateway_stage.booking.arn
 }
+
+output "booking_security_rule_names" {
+  description = "AA-1454: the Booking aa-sec-* EventBridge rules (supplier bank KMS key), so the root sends their raw events to the security events log group too (accounts/aa365 security_events_log.tf)."
+  value = {
+    booking_kms_key_admin   = aws_cloudwatch_event_rule.booking_kms_key_admin.name
+    booking_kms_foreign_use = aws_cloudwatch_event_rule.booking_kms_foreign_use.name
+  }
+}
