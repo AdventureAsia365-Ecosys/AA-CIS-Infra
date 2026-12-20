@@ -379,6 +379,15 @@ accounts/
                                    trail aa-org-trail (management account) logs this account and feeds every
                                    CloudTrail EventBridge rule; bucket, key, versioning and Object Lock stay until the
                                    last object's retention ends. ~1.25 USD/month)
+    security_events_log.tf        (AA-1454 slice 2, S317: log group /aws/events/aa-sec-<env>-security-events (365 days,
+                                   security/audit class, no KMS key like the other /aws/events groups) + its
+                                   CloudWatch Logs resource policy (events.amazonaws.com, ArnEquals on the listed rules)
+                                   + a second target "security-events-log" on every aa-sec-* / aa-identity-* rule of
+                                   this region that mails the alerts topic (Booking KMS rules through the module output
+                                   booking_security_rule_names): the raw event, no input transformer; SNS targets
+                                   unchanged. Read by root tools/session/snapshot.py (alerts section). Guard
+                                   tools/terraform/tests/test_aa1454_sec_events_log.py (a new security rule must be
+                                   listed). Cents a month)
     security_sso_signin.tf        (AA-1022 / AA-873 N17, S263: rules aa-sec-<env>-sso-admin-signin-{administratoraccess,
                                    aa-admin} on AssumeRoleWithSAML for the AWSReservedSSO_<set>_* roles of the two
                                    administrator permission sets (state ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS:
