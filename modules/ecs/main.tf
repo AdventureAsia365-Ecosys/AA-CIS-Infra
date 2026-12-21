@@ -365,11 +365,8 @@ resource "aws_iam_policy" "ecs_task_policy" {
       # one above (that one is Resource="*", bundled with unrelated s3/sqs/logs/bedrock
       # actions) rather than widening that grant — this is scoped ONLY to the acp/cms/
       # namespace the Python code actually writes to, least-privilege, not
-      # secretsmanager:* and not an unscoped Resource. secretsmanager:TagResource is
-      # deliberately NOT included — confirmed by reading the real call site
-      # (v1_integrations.py's create_secret(Name=secret_key, SecretString=payload) passes
-      # no Tags argument), so AWS never invokes TagResource for this code path; add it
-      # later only if a real future caller starts tagging secrets on create.
+      # secretsmanager:* and not an unscoped Resource. secretsmanager:TagResource is the
+      # separate TagChannelSecretsOnCreate statement below (AA-1463).
       {
         Effect = "Allow"
         Action = [
@@ -395,6 +392,24 @@ resource "aws_iam_policy" "ecs_task_policy" {
           "secretsmanager:PutSecretValue"
         ]
         Resource = "arn:aws:secretsmanager:${var.aws_region}:005097885195:secret:acp/social/*"
+      },
+      # AA-1463 (OC-113): the CIS API now passes the eight mandatory tags of the tagging standard (root FIN-03) to
+      # create_secret, and a CreateSecret with Tags also needs TagResource. Same two prefixes as the writes above, and
+      # only the mandatory keys: the app cannot add or rewrite any other tag key. Until this is applied, the API
+      # falls back to an untagged create (v1_integrations.py), so the deploy order does not matter.
+      {
+        Sid    = "TagChannelSecretsOnCreate"
+        Effect = "Allow"
+        Action = ["secretsmanager:TagResource"]
+        Resource = [
+          "arn:aws:secretsmanager:${var.aws_region}:${local.task_account_id}:secret:acp/cms/*",
+          "arn:aws:secretsmanager:${var.aws_region}:${local.task_account_id}:secret:acp/social/*",
+        ]
+        Condition = {
+          "ForAllValues:StringEquals" = {
+            "aws:TagKeys" = ["Environment", "Project", "App", "Component", "Owner", "ManagedBy", "CostCenter", "DataClassification"]
+          }
+        }
       },
       # AA-1036 R3 slice 3 (root ADR 0019 d6): the S237 grant on aa-cis/dev/e2e-tenant/* (DescribeSecret +
       # PutSecretValue, the E2E test tenants' key copies) went with the tenant API keys; nothing writes them now.

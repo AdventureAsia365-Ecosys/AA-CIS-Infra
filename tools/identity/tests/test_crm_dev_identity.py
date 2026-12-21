@@ -91,6 +91,7 @@ class FakeSm:
     def __init__(self, values: dict[str, str] | None = None) -> None:
         self.values = dict(values or {})
         self.writes: list[tuple[str, str]] = []
+        self.tags: dict[str, dict[str, str]] = {}
 
     def describe_secret(self, SecretId):  # noqa: N803
         if SecretId not in self.values:
@@ -110,6 +111,7 @@ class FakeSm:
     def create_secret(self, Name, Description, SecretString, Tags):  # noqa: N803
         self.values[Name] = SecretString
         self.writes.append((Name, SecretString))
+        self.tags[Name] = {t["Key"]: t["Value"] for t in Tags}
         return {"VersionId": "v0"}
 
 
@@ -173,6 +175,35 @@ def test_apply_creates_with_suppress_then_is_idempotent(capsys):
     assert run(["e2e-users", "--apply"], idp, sm) == 0
     again = lines(capsys)
     assert {r["action"] for r in again[:-1]} == {"exists"} and len(idp.created) == created
+
+
+# AA-1463: the eight mandatory keys of the root tagging standard (FIN-03), with values from its machine copy.
+MANDATORY_TAGS = {
+    "Environment": "dev",
+    "Project": "aa-ecosys",
+    "App": "crm",
+    "Component": "auth",
+    "Owner": "tech-lead",
+    "ManagedBy": "manual",
+    "CostCenter": "technology",
+    "DataClassification": "restricted",
+}
+
+
+def test_created_secret_carries_every_mandatory_tag(capsys):
+    idp, sm = FakeIdp(), FakeSm()
+    assert run(["e2e-users", "--apply", "--write-secrets"], idp, sm) == 0
+    lines(capsys)
+    assert sm.tags, "no secret was created"
+    assert all(tags == MANDATORY_TAGS for tags in sm.tags.values())
+
+
+def test_secret_tags_match_the_tag_policy():
+    policy_path = Path(__file__).resolve().parents[2] / "terraform" / "tag_policy.json"
+    mandatory = json.loads(policy_path.read_text(encoding="utf-8"))["mandatory"]
+    tags = {t["Key"]: t["Value"] for t in tool.secret_tags("dev")}
+    assert set(tags) == set(mandatory)
+    assert all(tags[k] in mandatory[k]["values"] for k in tags)
 
 
 def test_account_guard_refuses_another_account(capsys):

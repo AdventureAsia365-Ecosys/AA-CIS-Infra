@@ -441,6 +441,7 @@ def e2e_users(
                     u.secret_name(env),
                     {"email": email, "sub": sub, "agency": u.agency, "role": u.role, "pool": pool, **credentials},
                     description=description,
+                    env=env,
                 )
             else:
                 row["secret"] = {"name": u.secret_name(env), "action": "would_write"}
@@ -476,12 +477,30 @@ def _secret_exists(sm: Any, name: str) -> bool:
         return False
 
 
-def put_json_entry(sm: Any, name: str, value: dict[str, Any], *, description: str) -> dict[str, Any]:
+def secret_tags(env: str = DEFAULT_ENV) -> list[dict[str, str]]:
+    """The eight mandatory tags of the root tagging standard (FIN-03) for an E2E user secret this tool creates
+    (AA-1463): outside Terraform, so ManagedBy = manual; a credential, so DataClassification = restricted."""
+    tags = {
+        "Environment": env,
+        "Project": "aa-ecosys",
+        "App": "crm",
+        "Component": "auth",
+        "Owner": "tech-lead",
+        "ManagedBy": "manual",
+        "CostCenter": "technology",
+        "DataClassification": "restricted",
+    }
+    return [{"Key": k, "Value": v} for k, v in tags.items()]
+
+
+def put_json_entry(
+    sm: Any, name: str, value: dict[str, Any], *, description: str, env: str = DEFAULT_ENV
+) -> dict[str, Any]:
     body = json.dumps(value, separators=(",", ":"))
     if _secret_exists(sm, name):
         resp = sm.put_secret_value(SecretId=name, SecretString=body)
         return {"name": name, "action": "updated", "version_id": resp.get("VersionId")}
-    resp = sm.create_secret(Name=name, Description=description, SecretString=body, Tags=[{"Key": "App", "Value": "crm"}])
+    resp = sm.create_secret(Name=name, Description=description, SecretString=body, Tags=secret_tags(env))
     return {"name": name, "action": "created", "version_id": resp.get("VersionId")}
 
 
