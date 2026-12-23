@@ -75,3 +75,57 @@ Verify after apply:
 - With the A10 family (AA-1054): the trigger entry, the recipient, the tool command, the run-script, the app constants
   and guards, the row (DRY RUN procedure) and the Cognito user, a CIS migration restoring the 462 CHECK, Terraform
   Apply.
+
+## S320 — A10h-2: the E2E owner also holds `crm-platform-admin` on Dev (AA-1467)
+Tech lead decision S320 (23/12/2026): the AA-1467 rehearsal of the root runbook `docs/ops/runbooks/pilot-agency-onboarding.md`
+stopped at step 2 / 3.2 (CRM agency create and first owner invite answer 403 `missing_group` without
+`crm-platform-admin`, which only the tech lead held). The E2E owner gets that group on Dev only, so the orchestrating
+agent can run the whole runbook on a synthetic agency.
+
+### Decisions
+- **An extra exact set, not a new own set.** `workforce.E2E_OWNER_CRM_ADMIN_TEST_STAFF_GROUPS = ("booking-admin",
+  "cis-admin", "crm-platform-admin")` is the E2E owner's one `E2E_DEV_ONLY_EXTRA_GROUP_SETS` entry (same mechanism as
+  A10e-2). `E2E_OWNER_TEST_STAFF_GROUPS` stays `("booking-admin", "cis-admin")`, so the token is valid before the group
+  is added and after it is removed: Terraform Apply and the tool run can happen in either order and a rollback is one
+  `admin-remove-user-from-group`. Any other set is still denied (tests pin the 3-set, deny 2-sets with the CRM group,
+  4-sets, `crm-ops` / `crm-support` instead, and the 3-set on every other E2E address and without the exact flag).
+- **No other E2E address may hold `crm-platform-admin`** (own set, `E2E_TEST_STAFF` or extra set): guard in
+  `test_a10h_constants_and_scope`.
+- **Tool.** `crm_dev_identity.py e2e-owner` now ensures the three groups; on the existing user it adds only
+  `crm-platform-admin` (the existing missing-group path, idempotent; test
+  `test_e2e_owner_adds_only_crm_platform_admin_to_the_existing_a10h_user`). Still Dev only, still refuses any group
+  outside the three.
+- **No Terraform resource or variable change.** The Dev-only flag `E2E_DEV_ONLY_STAFF_ENABLED` and its precondition
+  are unchanged; the set is a code constant, no setting can widen it (a security invariant, not an admin setting).
+
+### Changed
+- `accounts/aa365/lambda_src/identity_triggers/workforce.py` (docstring A10h-2, constant, extra set entry) and
+  `identity_triggers_tests/test_workforce.py`.
+- `tools/identity/crm_dev_identity.py` (`E2E_OWNER` groups, help, docstrings), `tools/identity/tests/test_crm_dev_identity.py`,
+  `db/tests/test_aa1176_e2e_owner_row.py` (the pinned tool constant), `tools/identity/README.md`.
+
+### Tradeoffs
+- **The widening.** An identity whose second factor is the MFA-only mailbox read (no authenticator code, exempt from
+  the administrator MFA switches) is now also CRM platform admin on Dev: it can create agencies, invite their first
+  owner and use every `/crm/ops/v1` write. It holds because the flag, the precondition and every app's ENVIRONMENT check
+  keep it on Dev, where every agency is synthetic or test data, the codes are readable only by
+  the MFA admin role, and the tech lead chose it to let the agent rehearse the runbook unattended. Prod never sees it.
+- **Alarm AA-1185** (`identity_alerts.tf`, a WORKFORCE user added to an admin group) fires once when the tool adds
+  `crm-platform-admin`. Expected; not silenced. Acknowledge it with this note as the reason.
+
+### Should know — CIS, AA-Booking and AA-Partner must accept the 3-set first
+Each app pins the E2E owner's groups exactly to `{cis-admin, booking-admin}` and refuses any other set:
+AA-CIS-App `api/core/e2e_staff.E2E_OWNER_GROUPS` (staff_identity `_check_e2e_owner`, 403 `e2e_owner_scope`), AA-Booking
+`backend/app/auth/e2e_owner.E2E_OWNER_GROUPS` (`check_session`, 403 `e2e_scope`), AA-Partner
+`api/app/auth/e2e_staff.E2E_OWNER_GROUPS` (`e2e_owner_allowed` via route_guard, 403 `e2e_read_only`). Until each also
+accepts the A10h-2 set, adding the group locks the E2E owner out of all three. AA-Partner also has to decide how far the
+platform-admin E2E owner reaches (all agencies, or synthetic agencies only like A10c).
+
+### Should know — live order (S320)
+1. This PR merged; Terraform Plan on main shows only the 4 identity trigger Lambdas' new version (one `archive_file`
+   hash) and their 4 `live` aliases; then Terraform Apply Dev (`root=aa365`).
+2. CIS, AA-Booking and AA-Partner PRs that accept the 3-set merged and deployed.
+3. `crm_dev_identity.py --env dev e2e-owner` dry run (`groups_missing: ["crm-platform-admin"]`), then `--apply`
+   (`groups_added: ["crm-platform-admin"]`); a second `--apply` adds nothing.
+4. Sign in as the E2E owner to CIS, Booking and CRM; the CRM agency create / first owner invite no longer answer
+   `missing_group`. Alarm AA-1185 fires once (expected).

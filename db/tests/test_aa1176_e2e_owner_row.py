@@ -164,7 +164,8 @@ class Shape(unittest.TestCase):
         workforce = (ROOT / "accounts/aa365/lambda_src/identity_triggers/workforce.py").read_text()
         tool = (ROOT / "tools/identity/crm_dev_identity.py").read_text()
         self.assertIn(f'E2E_OWNER_TEST_STAFF_EMAIL = "{EMAIL}"', workforce)
-        self.assertIn('E2E_OWNER: tuple[str, tuple[str, ...], str] = ("e2e-owner", ("booking-admin", "cis-admin")', tool)
+        self.assertIn('E2E_OWNER: tuple[str, tuple[str, ...], str] = (\n'
+                      '    "e2e-owner", ("booking-admin", "cis-admin", "crm-platform-admin")', tool)
         self.assertEqual((script.CIS_ROLE, script.BOOKING_ROLE), ("admin", "admin"))
 
     def test_the_owner_update_holds_the_473_scope(self):

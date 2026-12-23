@@ -400,6 +400,8 @@ CUSTOM_GROUPS = ["booking-custom", "cis-custom"]
 OWNER_E2E = "e2e-owner@e2e-mail.lumiguides.it.com"
 OWNER_E2E_ATTRS = {"email": OWNER_E2E, "email_verified": "true"}
 OWNER_GROUPS = ["booking-admin", "cis-admin"]
+# A10h-2 (AA-1467, S320): the E2E owner's one extra set, CRM platform admin on Dev.
+OWNER_CRM_ADMIN_GROUPS = ["booking-admin", "cis-admin", "crm-platform-admin"]
 # A10i (AA-1429, S315): the Dev-only CIS Content Team E2E identity (built-in content role).
 TEAM_E2E = "e2e-cis-content@e2e-mail.lumiguides.it.com"
 TEAM_E2E_ATTRS = {"email": TEAM_E2E, "email_verified": "true"}
@@ -907,9 +909,10 @@ def test_pricing_pair_constants():
     assert workforce.E2E_BOOKING_PRICING_CHECKER_TEST_STAFF_EMAIL == BK_PRICING_CHECKER_E2E
     assert workforce.E2E_BOOKING_PRICING_CHECKER_TEST_STAFF_GROUPS == ("booking-contracting",)
     assert workforce.E2E_CIS_CS_PRICING_TEST_STAFF_GROUPS == ("cis-customer_success", "booking-contracting")
-    # Guard: the only extra group set of any address is the A10d account's Pricing team preset.
+    # Guard: the only extra group sets are the A10d account's Pricing team preset and the A10h-2 E2E owner set.
     assert dict(workforce.E2E_DEV_ONLY_EXTRA_GROUP_SETS) == {
-        CIS_CS_E2E: (("cis-customer_success", "booking-contracting"),)}
+        CIS_CS_E2E: (("cis-customer_success", "booking-contracting"),),
+        OWNER_E2E: (("booking-admin", "cis-admin", "crm-platform-admin"),)}
     assert set(workforce.E2E_DEV_ONLY_EXTRA_GROUP_SETS) <= set(workforce.E2E_DEV_ONLY_TEST_STAFF)
     with pytest.raises(TypeError):
         workforce.E2E_DEV_ONLY_EXTRA_GROUP_SETS[CIS_CS_E2E] = (("cis-admin",),)  # type: ignore[index]
@@ -1074,13 +1077,40 @@ def test_a10h_constants_and_scope():
     assert workforce.E2E_OWNER_TEST_STAFF_EMAIL == OWNER_E2E
     assert workforce.E2E_OWNER_TEST_STAFF_GROUPS == ("booking-admin", "cis-admin")
     assert OWNER_E2E not in workforce.E2E_TEST_STAFF   # Dev-only map only
-    assert OWNER_E2E not in workforce.E2E_DEV_ONLY_EXTRA_GROUP_SETS   # one exact set
     assert set(workforce.E2E_OWNER_TEST_STAFF_GROUPS) <= set(workforce.DEFAULT_STAFF_GROUPS.split(","))
-    # The tech lead's set without the CRM platform group: the E2E owner never administers the CRM.
+    # Its own set is the tech lead's set without the CRM platform group; A10h-2 (AA-1467, S320) is the one extra set
+    # that adds crm-platform-admin, and nothing else.
     assert "crm-platform-admin" not in workforce.E2E_OWNER_TEST_STAFF_GROUPS
+    assert workforce.E2E_OWNER_CRM_ADMIN_TEST_STAFF_GROUPS == ("booking-admin", "cis-admin", "crm-platform-admin")
+    assert workforce.E2E_DEV_ONLY_EXTRA_GROUP_SETS[OWNER_E2E] == (workforce.E2E_OWNER_CRM_ADMIN_TEST_STAFF_GROUPS,)
+    assert set(workforce.E2E_OWNER_CRM_ADMIN_TEST_STAFF_GROUPS) <= set(workforce.DEFAULT_STAFF_GROUPS.split(","))
     # No other E2E address holds an administrator group of two apps at once.
     others = [g for e, g in workforce.E2E_DEV_ONLY_TEST_STAFF.items() if e != OWNER_E2E]
     assert not any({"cis-admin", "booking-admin"} <= set(g) for g in others)
+    # No other E2E address holds crm-platform-admin in its own set or in an extra set.
+    other_sets = others + list(workforce.E2E_TEST_STAFF.values()) + [
+        g for e, sets in workforce.E2E_DEV_ONLY_EXTRA_GROUP_SETS.items() if e != OWNER_E2E for g in sets]
+    assert not any("crm-platform-admin" in g for g in other_sets)
+
+
+@pytest.mark.parametrize("source", ["TokenGeneration_HostedAuth", "TokenGeneration_RefreshTokens"])
+def test_a10h_2_gets_the_crm_admin_set_with_the_flag(source, dev_flag_on, capsys):
+    groups = ["crm-platform-admin", "cis-admin", "booking-admin"]
+    out = workforce.pre_token_generation(token_event(OWNER_E2E_ATTRS, groups + ["rogue"], source=source,
+                                                     client_id="crm"))
+    assert (out["response"]["claimsAndScopeOverrideDetails"]["groupOverrideDetails"]["groupsToOverride"]
+            == OWNER_CRM_ADMIN_GROUPS)
+    assert {"event": "workforce_e2e_test_token_issued", "trigger": source, "client_id": "crm",
+            "email": OWNER_E2E} in _events(capsys)
+
+
+@pytest.mark.parametrize("flag", [None, "false", "True", " true", "1", ""])
+def test_a10h_2_is_denied_unless_the_flag_is_exactly_true(flag, monkeypatch):
+    if flag is None:
+        monkeypatch.delenv(FLAG, raising=False)
+    else:
+        monkeypatch.setenv(FLAG, flag)
+    denied(workforce.pre_token_generation, token_event(OWNER_E2E_ATTRS, OWNER_CRM_ADMIN_GROUPS))
 
 
 @pytest.mark.parametrize("groups", [OWNER_GROUPS, ["cis-admin", "booking-admin"]])
@@ -1099,7 +1129,12 @@ def test_a10h_gets_exactly_its_groups_with_the_flag(groups, source, dev_flag_on,
 @pytest.mark.parametrize("groups", [
     ["cis-admin"],
     ["booking-admin"],
-    ["booking-admin", "cis-admin", "crm-platform-admin"],
+    ["booking-admin", "crm-platform-admin"],
+    ["cis-admin", "crm-platform-admin"],
+    ["booking-admin", "cis-admin", "crm-ops"],
+    ["booking-admin", "cis-admin", "crm-support"],
+    ["booking-admin", "cis-admin", "crm-platform-admin", "crm-ops"],
+    ["booking-admin", "cis-admin", "crm-platform-admin", "cis-content"],
     ["booking-admin", "cis-admin", "cis-content"],
     ["booking-admin", "cis-admin", "booking-finance"],
     ["booking-admin", "cis-admin", "cis-custom"],
@@ -1162,6 +1197,7 @@ def test_a_non_ascii_raw_value_never_reaches_the_a10h_entry(dev_flag_on):
                                    {"email": BK_PRICING_CHECKER_E2E, "email_verified": "true"}])
 def test_no_other_e2e_account_borrows_the_a10h_set(attrs, dev_flag_on):
     denied(workforce.pre_token_generation, token_event(attrs, OWNER_GROUPS))
+    denied(workforce.pre_token_generation, token_event(attrs, OWNER_CRM_ADMIN_GROUPS))   # nor the A10h-2 set
 
 
 def test_a10h_is_a_recipient_of_the_admin_rule_only():

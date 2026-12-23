@@ -70,11 +70,14 @@ Subcommands
       e2e-staff. The two groups grant nothing alone: CIS and Booking read WHICH custom role from the CIS directory row
       (CIS 462), which the CIS Staff page links to this Cognito user afterwards. Codes land in inbound-admin/.
   e2e-owner [--apply]   (AA-1176, root ADR 0006a A10h; WORKFORCE pool, dev only)
-      The Dev-only E2E owner e2e-owner@ in booking-admin + cis-admin (exactly), the same way as e2e-staff: the
-      administrator the orchestrating agent signs in as for live checks (an administrator like the tech lead, never the
-      business owner, no CRM group). Its CIS directory row, Booking grant and owner marker are NOT made here: the master
-      run-script db/scripts/aa1176_e2e_owner_row.py writes them (DB Migrate mode=run-script). Codes land in
-      inbound-admin/ (MFA admin reads only). Removal: root ADR 0006a A10h.
+      The Dev-only E2E owner e2e-owner@ in booking-admin + cis-admin + crm-platform-admin (exactly), the same way as
+      e2e-staff: the administrator the orchestrating agent signs in as for live checks (an administrator like the tech
+      lead, never the business owner). crm-platform-admin (AA-1467, S320, trigger set A10h-2) lets it run the pilot
+      agency onboarding runbook on Dev (CRM agency create + first owner invite). On an existing user it adds only the
+      missing group(s) (idempotent). Run --apply only once CIS, AA-Booking and AA-Partner accept the three-group set:
+      until then each refuses the E2E owner's token with the extra group. Its CIS directory row, Booking grant and owner
+      marker are NOT made here: the master run-script db/scripts/aa1176_e2e_owner_row.py writes them (DB Migrate
+      mode=run-script). Codes land in inbound-admin/ (MFA admin reads only). Removal: root ADR 0006a A10h.
 
   invitee-reset [--invitee crm|studio-viewer|studio-editor] [--apply]   (AA-939, --pool partner)
       Deletes the partner-pool account of an invitee address (AdminDeleteUser) so its next invitation starts from no
@@ -154,9 +157,10 @@ E2E_BOOKING_WRITERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 E2E_CUSTOM_MAKER: tuple[str, tuple[str, ...], str] = (
     "e2e-custom-maker", ("cis-custom", "booking-custom"), "E2E custom role maker")
 # AA-1176 (root ADR 0006a A10h): the Dev-only E2E owner (local part, exact groups, name); must equal workforce.py
-# E2E_OWNER_TEST_STAFF_EMAIL / _GROUPS, AA-CIS-App e2e_staff.E2E_OWNER_TEST_STAFF_EMAIL and AA-Booking
-# app/auth/e2e_staff.E2E_OWNER_EMAIL.
-E2E_OWNER: tuple[str, tuple[str, ...], str] = ("e2e-owner", ("booking-admin", "cis-admin"), "E2E owner")
+# E2E_OWNER_TEST_STAFF_EMAIL and E2E_OWNER_CRM_ADMIN_TEST_STAFF_GROUPS (A10h-2, AA-1467 S320: + crm-platform-admin),
+# AA-CIS-App e2e_staff.E2E_OWNER_TEST_STAFF_EMAIL and AA-Booking app/auth/e2e_staff.E2E_OWNER_EMAIL.
+E2E_OWNER: tuple[str, tuple[str, ...], str] = (
+    "e2e-owner", ("booking-admin", "cis-admin", "crm-platform-admin"), "E2E owner")
 PASSWORD_SYMBOLS = "!#$%&*+-=?@^_"
 
 
@@ -677,8 +681,9 @@ def e2e_custom_maker(idp: Any, workforce_pool_id: str, *, env: str, zone: str, a
 
 
 def e2e_owner(idp: Any, workforce_pool_id: str, *, env: str, zone: str, apply: bool) -> dict[str, Any]:
-    """AA-1176 (A10h): the Dev-only E2E owner in exactly booking-admin + cis-admin (SUPPRESS, no password,
-    idempotent). The directory row and the owner marker come from db/scripts/aa1176_e2e_owner_row.py."""
+    """AA-1176 (A10h) + AA-1467 (A10h-2): the Dev-only E2E owner in exactly booking-admin + cis-admin +
+    crm-platform-admin (SUPPRESS, no password, idempotent: an existing user gets only its missing groups). The
+    directory row and the owner marker come from db/scripts/aa1176_e2e_owner_row.py."""
     if env != "dev":
         raise ToolError("e2e-owner is Dev only (root ADR 0006a A10h)")
     local, groups, name = E2E_OWNER
@@ -767,7 +772,7 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--apply", action="store_true")
     ec = sub.add_parser("e2e-custom-maker", help="AA-1155: the Dev-only custom-role maker (cis-custom + booking-custom)")
     ec.add_argument("--apply", action="store_true")
-    eo = sub.add_parser("e2e-owner", help="AA-1176: the Dev-only E2E owner (booking-admin + cis-admin)")
+    eo = sub.add_parser("e2e-owner", help="AA-1176: the Dev-only E2E owner (booking-admin + cis-admin + crm-platform-admin)")
     eo.add_argument("--apply", action="store_true")
     r = sub.add_parser("invitee-reset", help="delete the invitee account(s) before the timed invitation E2E (--pool partner)")
     r.add_argument("--invitee", choices=INVITEE_TARGETS, default="crm",

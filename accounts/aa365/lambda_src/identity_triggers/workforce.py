@@ -84,6 +84,11 @@ orchestrating agent's live checks (view-as, compliance Refresh, staff invites, s
     E2E identity, so CIS, AA-Booking and AA-Partner each refuse it unless their ENVIRONMENT is exactly "dev". Codes in
     the A10b prefix inbound-admin/ (rule e2e-cognito-admin), readable by the MFA admin role only: that read is the
     second factor that stands in for the authenticator code the administrator MFA switches ask of a person.
+A10h-2 (AA-1467, S320, tech lead decision; root ADR 0006a A10h): the E2E owner may also hold exactly booking-admin +
+  cis-admin + crm-platform-admin (E2E_OWNER_CRM_ADMIN_TEST_STAFF_GROUPS, an E2E_DEV_ONLY_EXTRA_GROUP_SETS entry), so the
+  orchestrating agent can run the pilot agency onboarding runbook on Dev end to end (CRM agency create + first owner
+  invite need crm-platform-admin). Its A10h set alone stays valid, so the account keeps signing in before the group is
+  added and after it is removed. Same Dev-only flag; no other address may hold crm-platform-admin through this map.
 A10i (AA-1429, S315, root ADR 0006a A10i): the Dev-only CIS Content Team E2E identity:
   - E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL, exactly cis-content (the built-in Content Team role, no content.publish), no
     Booking / CRM group. The CIS directory (the AA-1429 migration of admin_users_email_chk) holds the same rule; CIS
@@ -162,10 +167,12 @@ E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_EMAIL = "e2e-custom-maker@e2e-mail.lumiguides.i
 E2E_CUSTOM_ROLE_MAKER_TEST_STAFF_GROUPS = ("cis-custom", "booking-custom")
 # A10h (AA-1176, S288): the Dev-only E2E owner (an administrator, owner marker in the CIS directory, never the business
 # owner); must equal AA-CIS-App e2e_staff.E2E_OWNER_TEST_STAFF_EMAIL, AA-Booking app/auth/e2e_staff.E2E_OWNER_EMAIL,
-# AA-Partner app/auth/e2e_staff.E2E_OWNER_EMAIL and the CIS 473 admin_users_email_chk. No crm-platform-admin: the CRM
-# sees it as a cis-admin reader only.
+# AA-Partner app/auth/e2e_staff.E2E_OWNER_EMAIL and the CIS 473 admin_users_email_chk. Its own set has no
+# crm-platform-admin (the CRM sees it as a cis-admin reader); A10h-2 below is the one set that adds it.
 E2E_OWNER_TEST_STAFF_EMAIL = "e2e-owner@e2e-mail.lumiguides.it.com"
 E2E_OWNER_TEST_STAFF_GROUPS = ("booking-admin", "cis-admin")
+# A10h-2 (AA-1467, S320): the E2E owner as CRM platform admin on Dev (the onboarding runbook); an extra exact set.
+E2E_OWNER_CRM_ADMIN_TEST_STAFF_GROUPS = ("booking-admin", "cis-admin", "crm-platform-admin")
 # A10i (AA-1429, S315): Dev-only CIS Content Team E2E address (built-in content role); must equal AA-CIS-App
 # e2e_staff.E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL and the AA-1429 admin_users_email_chk.
 E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL = "e2e-cis-content@e2e-mail.lumiguides.it.com"
@@ -187,6 +194,7 @@ E2E_DEV_ONLY_TEST_STAFF = MappingProxyType({
 # that is neither still DENIES the token.
 E2E_DEV_ONLY_EXTRA_GROUP_SETS = MappingProxyType({
     E2E_CIS_CS_TEST_STAFF_EMAIL: (E2E_CIS_CS_PRICING_TEST_STAFF_GROUPS,),
+    E2E_OWNER_TEST_STAFF_EMAIL: (E2E_OWNER_CRM_ADMIN_TEST_STAFF_GROUPS,),
 })
 # The Lambda env switch for E2E_DEV_ONLY_TEST_STAFF and the one value that turns it on (compared exactly).
 DEV_ONLY_E2E_FLAG = "E2E_DEV_ONLY_STAFF_ENABLED"
@@ -223,7 +231,7 @@ def _e2e_groups(raw_email: Any, email: str) -> tuple[str, ...] | None:
 
 def _e2e_groups_match(email: str, kept: list[str], e2e_groups: tuple[str, ...]) -> bool:
     """True when the kept staff groups are exactly the address's tuple or, for a Dev-only address while the flag is on,
-    exactly one of its E2E_DEV_ONLY_EXTRA_GROUP_SETS (A10e-2)."""
+    exactly one of its E2E_DEV_ONLY_EXTRA_GROUP_SETS (A10e-2, A10h-2)."""
     if kept == sorted(e2e_groups):
         return True
     extra = E2E_DEV_ONLY_EXTRA_GROUP_SETS.get(email, ()) if _dev_only_e2e_enabled() else ()
