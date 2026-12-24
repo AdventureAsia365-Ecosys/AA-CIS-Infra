@@ -138,8 +138,17 @@ SWITCH_OF = {
 }
 
 
+# AA-1440: born read-only, no switch (a one-off task without ECS Exec, so no SSM agent paths to stage).
+ALWAYS_READONLY = {"crm_ops_read": "local.readonly_root_tmpfs_tmp_python"}
+
+
 def test_every_task_definition_merges_its_switch():
     found = {name: block for _, name, block in _all_task_definitions()}
+    for name in ALWAYS_READONLY:
+        block = found.pop(name, "")
+        assert "readonlyRootFilesystem = true" in block, name
+        assert ALWAYS_READONLY[name] in block, name
+        assert "/var/lib/amazon" not in block and "readonly_root_exec" not in block, name
     assert sorted(found) == sorted(SWITCH_OF), "a new task definition needs a read-only root switch (AA-1173)"
     for name, block in found.items():
         assert SWITCH_OF[name] in block, name
