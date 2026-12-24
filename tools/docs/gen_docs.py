@@ -363,6 +363,9 @@ def alarm_condition(v: dict) -> str:
     missing = v.get("treat_missing_data")
     if missing and missing != "missing":
         text += f", missing data: {missing}"
+    # AA-1481 F-4: a wall clock evaluation window reads exactly the last completed periods (no wider look-back).
+    if any((w or {}).get("wall_clock_window") for w in v.get("evaluation_window") or []):
+        text += ", wall clock window"
     if tail:
         text += f" ({tail})"
     return text

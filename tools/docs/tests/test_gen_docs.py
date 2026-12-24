@@ -194,6 +194,23 @@ class AlarmTests(unittest.TestCase):
         self.assertNotIn("aa-cis-dev-ingest", body)  # Lambda target: not an alarm
         self.assertNotIn("Runbook: https", body)  # the suffix is moved into its own column
 
+    def test_wall_clock_window_is_named_in_the_condition(self):
+        # AA-1481 F-4: the service-down alarms evaluate on a wall clock window; the catalog says so.
+        base = {
+            "comparison_operator": "LessThanThreshold",
+            "threshold": 1,
+            "namespace": "AWS/ApplicationELB",
+            "metric_name": "HealthyHostCount",
+            "statistic": "Minimum",
+            "period": 60,
+            "evaluation_periods": 3,
+            "treat_missing_data": "breaching",
+        }
+        wall = dict(base, evaluation_window=[{"wall_clock_window": [{"timezone": ""}]}])
+        self.assertTrue(gd.alarm_condition(wall).endswith("3 period(s), missing data: breaching, wall clock window"))
+        self.assertNotIn("wall clock", gd.alarm_condition(base))
+        self.assertNotIn("wall clock", gd.alarm_condition(dict(base, evaluation_window=[])))
+
     def test_missing_runbook_is_a_problem(self):
         doc = state_doc()
         doc["values"]["root_module"]["resources"][0] = _alarm("aa-cis-dev-api-5xx", "cis", None)
