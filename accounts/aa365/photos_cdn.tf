@@ -21,9 +21,11 @@
 # - Response headers policy: nosniff + HSTS only. Deliberately NO Cache-Control override: a response
 #   headers policy also applies to error responses, so an override would make browsers keep a 403
 #   for a key that is not synced yet for a year, and "immutable" is false (keys get overwritten).
-# - PriceClass_100 (North America + Europe edges). Viewers are mostly in Asia, so PriceClass_200
-#   would be faster; it is a one-line change (var.photos_cdn_price_class) at a slightly higher
-#   per-GB price. No access logs, no WAF (static public images; WAF would be ~$5+/month).
+# - PriceClass_200 (North America, Europe and Asia edges; AA-1480, tech lead S321 24/12/2026, was
+#   PriceClass_100): viewers are mostly in Asia. var.photos_cdn_price_class switches it back.
+#   No access logs, no WAF (static public images; WAF would be ~$5+/month).
+# - The cache policy TTLs are variables (photos_cdn_{min,default,max}_ttl_seconds, AA-1480) with
+#   the AA-844 values as defaults.
 #
 # Gating follows custom_domains.tf: the certificate and its DNS-validation CNAME are always created
 # (harmless before the zone is served); the validation wait, the distribution (which needs an
@@ -54,13 +56,46 @@ variable "photos_cdn_subdomain" {
 }
 
 variable "photos_cdn_price_class" {
-  description = "AA-844: CloudFront price class. PriceClass_100 = North America + Europe edges (cheapest); PriceClass_200 adds Asia edges."
+  description = "AA-844/AA-1480: CloudFront price class. PriceClass_100 = North America + Europe edges (cheapest); PriceClass_200 adds Asia edges (tech lead S321: viewers are mostly in Asia)."
   type        = string
-  default     = "PriceClass_100"
+  default     = "PriceClass_200"
 
   validation {
     condition     = contains(["PriceClass_100", "PriceClass_200", "PriceClass_All"], var.photos_cdn_price_class)
     error_message = "photos_cdn_price_class must be PriceClass_100, PriceClass_200 or PriceClass_All."
+  }
+}
+
+variable "photos_cdn_min_ttl_seconds" {
+  description = "AA-1480: photos cache policy min TTL in seconds (CloudFront keeps an object at least this long even if the origin says less). AA-844 value: 1 day."
+  type        = number
+  default     = 86400
+
+  validation {
+    condition     = var.photos_cdn_min_ttl_seconds >= 0 && floor(var.photos_cdn_min_ttl_seconds) == var.photos_cdn_min_ttl_seconds
+    error_message = "photos_cdn_min_ttl_seconds must be a whole number of seconds, 0 or more."
+  }
+}
+
+variable "photos_cdn_default_ttl_seconds" {
+  description = "AA-1480: photos cache policy default TTL in seconds (used when the object carries no Cache-Control). AA-844 value: 1 year. Must lie between the min and max TTL."
+  type        = number
+  default     = 31536000
+
+  validation {
+    condition     = var.photos_cdn_default_ttl_seconds >= var.photos_cdn_min_ttl_seconds && var.photos_cdn_default_ttl_seconds <= var.photos_cdn_max_ttl_seconds
+    error_message = "photos_cdn_default_ttl_seconds must be between photos_cdn_min_ttl_seconds and photos_cdn_max_ttl_seconds."
+  }
+}
+
+variable "photos_cdn_max_ttl_seconds" {
+  description = "AA-1480: photos cache policy max TTL in seconds (caps the origin's max-age). AA-844 value: 1 year (the objects carry max-age=31536000)."
+  type        = number
+  default     = 31536000
+
+  validation {
+    condition     = var.photos_cdn_max_ttl_seconds >= var.photos_cdn_min_ttl_seconds && floor(var.photos_cdn_max_ttl_seconds) == var.photos_cdn_max_ttl_seconds
+    error_message = "photos_cdn_max_ttl_seconds must be a whole number of seconds, at least photos_cdn_min_ttl_seconds."
   }
 }
 
@@ -124,9 +159,9 @@ resource "aws_cloudfront_origin_access_control" "photos_cdn" {
 resource "aws_cloudfront_cache_policy" "photos_cdn" {
   name        = "${local.name_prefix}-photos-cache"
   comment     = "AA-844: long TTL, cache key = path + ?v= only"
-  min_ttl     = 86400
-  default_ttl = 31536000
-  max_ttl     = 31536000
+  min_ttl     = var.photos_cdn_min_ttl_seconds
+  default_ttl = var.photos_cdn_default_ttl_seconds
+  max_ttl     = var.photos_cdn_max_ttl_seconds
 
   parameters_in_cache_key_and_forwarded_to_origin {
     cookies_config {

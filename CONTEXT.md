@@ -536,7 +536,9 @@ accounts/
                                    bucket's photos/ prefix — ACM cert us-east-1 + validation record always;
                                    validation wait, distribution (origin_path /photos, OAC SigV4, cache key
                                    path + ?v=, TTL 1 d..1 y, nosniff+HSTS headers policy, no Cache-Control
-                                   override, PriceClass_100, no logs/WAF) and A/AAAA aliases gated by
+                                   override, PriceClass_200 since AA-1480, no logs/WAF; TTLs and price class
+                                   are variables photos_cdn_{min,default,max}_ttl_seconds and
+                                   photos_cdn_price_class) and A/AAAA aliases gated by
                                    var.photos_cdn_enabled && var.custom_domains_enabled. modules/s3 adds one
                                    bronze bucket-policy statement AllowPhotosCdnRead (GetObject photos/* for
                                    that distribution only, no ListBucket). The CIS /content/photos/{id}
