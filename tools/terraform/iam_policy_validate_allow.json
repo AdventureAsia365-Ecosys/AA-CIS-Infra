@@ -5,6 +5,11 @@
       "address": "module.environment.aws_iam_role_policy.crm_app_deploy",
       "issueCode": "STRING_LIKE_OPERATOR_WITH_ARN_CONDITION_KEYS",
       "reason": "Pre-existing EcsUpdateCrmService / EcsUpdateCrmWebService conditions: the deploy passes ecs:task-definition as family:revision, which ArnLike would not match, so StringLikeIfExists stays (ARN pattern plus family:*). Surfaced because AA-1440 adds the ops-read family to this policy; revisit at the quarterly access review."
+    },
+    {
+      "address": "aws_iam_role_policy.cis_app_deploy",
+      "issueCode": "STRING_LIKE_OPERATOR_WITH_ARN_CONDITION_KEYS",
+      "reason": "Pre-existing EcsUpdateCisServices / EcsUpdateStaffWebService conditions: deploy-dev passes ecs:task-definition as a full ARN or family:revision, which ArnLike would not match, so StringLikeIfExists stays (ARN list plus family:*). Surfaced because AA-1440 adds the DenyEcsExecIntoCrmTasks statement to this policy; revisit at the quarterly access review."
     }
   ]
 }

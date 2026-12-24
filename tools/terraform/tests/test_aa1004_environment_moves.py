@@ -231,6 +231,8 @@ SLICE_2_SETTINGS = {
     "crm_audit_retention_dry_run",                             # AA-1117 (S309): the CRM audit retention floor
     "crm_llm_acc1_enabled",                                    # AA-1138 (S285): the CRM's Claude entry on acc1
     "crm_web_mapbox_enabled",                                  # AA-948 (S294): the CRM web builder map's public Mapbox token
+    "crm_api_execute_command_enabled",                         # AA-1440 (S321): ECS Exec into the CRM API (break-glass)
+    "crm_web_execute_command_enabled",                         # AA-1440 (S321): ECS Exec into the CRM web (break-glass)
 }
 
 # Slice 3 (S267, AA-1004 P1): the former tripplanner.tf and tripplanner_jobs.tf of accounts/aa365 (the two Mapbox

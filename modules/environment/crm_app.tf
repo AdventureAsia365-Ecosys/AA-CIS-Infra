@@ -90,6 +90,12 @@ variable "crm_booking_admin_url" {
   }
 }
 
+variable "crm_api_execute_command_enabled" {
+  description = "AA-1440: ECS Exec into aa-crm-dev-api (service flag + the task role's SSM channel and session-log grants). Off by default: an exec session runs with the CRM task role (every agency's envelope keys, mailboxes). Break-glass only, by the tech lead with -var on one targeted apply, then off again (root docs/ops/runbooks/crm-exec-break-glass.md). Read-only checks use the one-off read task instead."
+  type        = bool
+  default     = false
+}
+
 variable "crm_sentry_enabled" {
   description = "AA-933: map secret crm/<env>/sentry-dsn into the AA-Partner task (SENTRY_DSN) and set SENTRY_REQUIRED=true. Turn on only AFTER the secret has a value (Sentry project aa-partner-api): a task whose secret has no value fails to start."
   type        = bool
@@ -271,38 +277,47 @@ resource "aws_iam_role" "crm_ecs_task" {
   depends_on = [var.iam_propagation_gate]
 }
 
+# AA-1440: the task role statements ECS Exec needs (SSM channel, session logs). Granted only while the service's exec
+# switch is on (var.crm_api_execute_command_enabled / var.crm_web_execute_command_enabled; break-glass runbook in the
+# root repo docs/ops/runbooks/crm-exec-break-glass.md). ssmmessages has no resource-level scoping.
+locals {
+  crm_exec_statements = [
+    {
+      # ECS Exec (enable_execute_command; SSM only, never SSH). ssmmessages has no resource-level scoping.
+      Sid    = "EcsExecSsmChannel"
+      Effect = "Allow"
+      Action = [
+        "ssmmessages:CreateControlChannel",
+        "ssmmessages:CreateDataChannel",
+        "ssmmessages:OpenControlChannel",
+        "ssmmessages:OpenDataChannel",
+      ]
+      Resource = "*"
+    },
+    {
+      # S241 D-07: ECS Exec session logs go to the cluster's one group (modules/ecs). DescribeLogGroups takes no ARN.
+      Sid      = "EcsExecSessionLogDescribeGroups"
+      Effect   = "Allow"
+      Action   = ["logs:DescribeLogGroups"]
+      Resource = "*"
+    },
+    {
+      Sid      = "EcsExecSessionLogWrite"
+      Effect   = "Allow"
+      Action   = ["logs:CreateLogStream", "logs:DescribeLogStreams", "logs:PutLogEvents"]
+      Resource = "${var.ecs_exec_session_log_group_arn}:*"
+    },
+  ]
+}
+
 resource "aws_iam_role_policy" "crm_ecs_task" {
   name = "${local.crm_name_prefix}-ecs-task"
   role = aws_iam_role.crm_ecs_task.id
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        # ECS Exec (enable_execute_command; SSM only, never SSH). ssmmessages has no resource-level scoping.
-        Sid    = "EcsExecSsmChannel"
-        Effect = "Allow"
-        Action = [
-          "ssmmessages:CreateControlChannel",
-          "ssmmessages:CreateDataChannel",
-          "ssmmessages:OpenControlChannel",
-          "ssmmessages:OpenDataChannel",
-        ]
-        Resource = "*"
-      },
-      {
-        # S241 D-07: ECS Exec session logs go to the cluster's one group (modules/ecs). DescribeLogGroups takes no ARN.
-        Sid      = "EcsExecSessionLogDescribeGroups"
-        Effect   = "Allow"
-        Action   = ["logs:DescribeLogGroups"]
-        Resource = "*"
-      },
-      {
-        Sid      = "EcsExecSessionLogWrite"
-        Effect   = "Allow"
-        Action   = ["logs:CreateLogStream", "logs:DescribeLogStreams", "logs:PutLogEvents"]
-        Resource = "${var.ecs_exec_session_log_group_arn}:*"
-      },
+    # AA-1440: the ECS Exec statements exist only while var.crm_api_execute_command_enabled is on (break-glass).
+    Statement = concat(var.crm_api_execute_command_enabled ? local.crm_exec_statements : [], [
       {
         # S263 alert diet (AA-1025): the in-app checks of the job sampler (AA-Partner api/app/observability/
         # ops_alerts.py: job queue, audit export, break-glass, membership feed, ops release, bulk reveal) publish to
@@ -380,7 +395,7 @@ resource "aws_iam_role_policy" "crm_ecs_task" {
           }
         }
       },
-    ]
+    ])
   })
 }
 
@@ -604,7 +619,8 @@ resource "aws_ecs_service" "crm_api" {
     }
   }
 
-  enable_execute_command = true
+  # AA-1440: off unless the break-glass switch is on (exec works only on tasks started after the flag changed).
+  enable_execute_command = var.crm_api_execute_command_enabled
 
   # App = crm on every task (cost allocation, DM-10.1). SERVICE, not TASK_DEFINITION: the deploy registers untagged
   # revisions (AA-828, as Booking).
