@@ -12,7 +12,7 @@ target publishes no datapoint at all. The fix:
    notifies the alerts topic on ALARM and OK (ticket severity, the same topic as before).
 3. F-4 (game day repeat, 11 min 54 s to ALARM): the default sliding window queries a range wider than the window and
    keeps evaluating the last healthy datapoints of a stopped series. var.service_down_alarm.wall_clock_window (default
-   true) gives every alarm a wall clock evaluation window, which reads exactly the last evaluation_periods completed
+   false since S321: CloudWatch did not keep the window) gives every alarm a wall clock evaluation window, which reads exactly the last evaluation_periods completed
    periods, so the alarm fires about 4 minutes after the last healthy minute. No new metric, no Container Insights.
 4. The CIS api 5xx rate alarm keeps notBreaching (it cannot see an outage: no target 5xx at zero tasks, and an idle
    window is missing data too) and says why next to the resource.
@@ -59,13 +59,13 @@ class ServiceDownVariableTest(unittest.TestCase):
     def setUp(self):
         self.var = _block(SEVERITY, 'variable "service_down_alarm"')
 
-    def test_defaults_breach_for_both_groups_with_a_three_minute_wall_clock_window(self):
+    def test_defaults_breach_for_both_groups_in_three_minutes_wall_clock_off(self):
         default = self.var[self.var.index("  default = {") : self.var.index("  validation {")]
         self.assertRegex(default, r'api_missing_data\s*=\s*"breaching"')
         self.assertRegex(default, r'web_missing_data\s*=\s*"breaching"')
         self.assertRegex(default, r"period_s\s*=\s*60\b")
         self.assertRegex(default, r"evaluation_periods\s*=\s*3\b")
-        self.assertRegex(default, r"wall_clock_window\s*=\s*true\b")
+        self.assertRegex(default, r"wall_clock_window\s*=\s*false\b")
         # Target (AA-1481 F-4): ALARM within 5 minutes = window + about 1 minute of metric and evaluation delay.
         period = int(re.search(r"period_s\s*=\s*(\d+)", default).group(1))
         periods = int(re.search(r"evaluation_periods\s*=\s*(\d+)", default).group(1))
