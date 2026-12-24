@@ -252,6 +252,36 @@ variable "api_5xx_rate" {
   }
 }
 
+# AA-1481 (S321 CIS-down game day, finding F-1): the service-down alarms of the ECS services behind the shared ALB
+# (AWS/ApplicationELB HealthyHostCount, Minimum < 1): CIS api and Booking api (observability_ecosys.tf), AA-Partner api
+# (modules/environment crm_app.tf), AA-Partner web (crm_web.tf), CIS and Booking staff admin (staff_web.tf) and
+# TripPlanner web (tripplanner_web.tf). Once a service has zero tasks, its target group has no registered target and the
+# ALB publishes NO HealthyHostCount datapoint, so with treat_missing_data = notBreaching the alarm stayed OK for the
+# 9 minutes the CIS api was at 0. notBreaching was chosen while Dev was scaled to 0 overnight; that practice ended (Dev
+# ECS stays running), so missing data now breaches by default for both groups. A web / admin service down is an outage
+# its users see too (agency portal, staff admin, public trip planner) and every one of them runs at desired 1. Set a
+# group back to "notBreaching" only for an environment that parks its services at desired 0 on purpose.
+variable "service_down_alarm" {
+  description = "AA-1481: the no-healthy-task / no-healthy-target alarms of the ECS services behind the ALB. period_s x evaluation_periods = time with no healthy target before the alarm (default 5 minutes). api_missing_data = treat_missing_data of the API services (CIS, Booking, AA-Partner api), web_missing_data = of the web and staff admin services (AA-Partner web, CIS / Booking admin, TripPlanner web). A service at zero tasks publishes no datapoint, so only \"breaching\" alarms on it."
+  type = object({
+    period_s           = number
+    evaluation_periods = number
+    api_missing_data   = string
+    web_missing_data   = string
+  })
+  default = {
+    period_s           = 60
+    evaluation_periods = 5
+    api_missing_data   = "breaching"
+    web_missing_data   = "breaching"
+  }
+
+  validation {
+    condition     = contains([60, 300], var.service_down_alarm.period_s) && var.service_down_alarm.evaluation_periods >= 1 && var.service_down_alarm.evaluation_periods <= 10 && alltrue([for v in [var.service_down_alarm.api_missing_data, var.service_down_alarm.web_missing_data] : contains(["breaching", "notBreaching", "ignore", "missing"], v)])
+    error_message = "service_down_alarm: period_s 60 or 300 (HealthyHostCount is a 1-minute metric), evaluation_periods 1-10, api_missing_data / web_missing_data one of breaching, notBreaching, ignore, missing."
+  }
+}
+
 # CIS worker (ECS service aa-cis-<env>-worker, no load balancer, so no target group health): ECS publishes the
 # service's CPUUtilization every minute while at least one task runs, free and without Container Insights. No sample
 # in two 5-minute windows = no running worker task for 10 minutes (crashed, failing to start, or scaled to 0).
@@ -279,6 +309,11 @@ resource "aws_cloudwatch_metric_alarm" "cis_worker_no_running_task" {
 # CIS API 5xx rate (the S263 diet removed the API Gateway 5XXError alarm; only the AA-Partner API had a rate alarm).
 # ALB target group metrics of the api target group: HTTPCode_Target_5XX_Count / RequestCount, judged only in windows
 # with at least min_requests requests. Severity ticket. State alarm: ALARM and OK. Cost 0.20 USD/month (2 metrics).
+# Missing data stays notBreaching on purpose (AA-1481 review): this alarm cannot see an outage and must not try. With
+# zero tasks the ALB answers 503 itself (HTTPCode_ELB_5XX_Count, published per load balancer only, the ALB is shared by
+# every app) and the target group publishes no HTTPCode_Target_5XX_Count, so there is no CIS 5xx to count; and a quiet
+# Dev window (no request) is missing data too, so "breaching" would alarm on every idle stretch of Dev. Outage detection is
+# the no-healthy-task alarm (observability_ecosys.tf, var.service_down_alarm); this one watches the app's own errors.
 resource "aws_cloudwatch_metric_alarm" "cis_api_5xx_rate" {
   alarm_name          = "${local.name_prefix}-api-5xx-rate"
   alarm_description   = "AA-CIS api: more than ${var.api_5xx_rate.five_xx_percent} % of requests answered 5xx in ${var.api_5xx_rate.alarm_breaching} of ${var.api_5xx_rate.alarm_periods} five-minute windows (windows under ${var.api_5xx_rate.min_requests} requests are not judged). Check Sentry and the api logs.${local.runbook_suffix.api_5xx}"

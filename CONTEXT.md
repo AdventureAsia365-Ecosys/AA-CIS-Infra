@@ -1030,6 +1030,13 @@ jobs not run) e-mail on ALARM and OK; event alarms (Lambda errors / throttles, b
 anomaly, identity trigger unexpected error) on ALARM only. The RDS instance events rule (`aa-sec-<env>-rds-instance-event`)
 mails each event once: every in-app check needs the database, so it is what reports the database itself down. The keep
 / remove / move table is root `docs/audits/2026-11-01-S263-alerting-cost/diet.md`.
+**Service-down alarms (AA-1481):** the no-healthy-task / no-healthy-target alarms (CIS, Booking and AA-Partner api; AA-Partner
+web, CIS and Booking staff admin, TripPlanner web; AWS/ApplicationELB HealthyHostCount Minimum < 1) read one variable,
+`var.service_down_alarm` (`alert_severity.tf`): window `period_s` x `evaluation_periods` (60 s x 5) and the missing-data rule
+per group (`api_missing_data`, `web_missing_data`, both `breaching`). A service at zero tasks has no registered target and
+the ALB then publishes no datapoint, so a desired count of 0 alarms (on purpose: Dev ECS stays running; the S321 CIS-down
+game day found the old `notBreaching` stayed OK for 9 minutes at 0 tasks). The CIS api 5xx rate alarm keeps
+`notBreaching`: it watches app errors, not outages (its block says why).
 **Alerts topic policy:** `aws_sns_topic.alerts` has exactly one
 `aws_sns_topic_policy` — `aws_sns_topic_policy.alerts` in `identity_alerts.tf` (AWS default statement
 for same-account publishers + EventBridge from `rule/aa-identity-dev-*`, which sends the break-glass

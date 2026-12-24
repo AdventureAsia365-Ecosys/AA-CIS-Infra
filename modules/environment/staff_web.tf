@@ -415,22 +415,22 @@ resource "aws_ecs_service" "staff_web" {
 }
 
 # -----------------------------------------------------------------------------
-# Alarms (crm_web.tf pattern; missing data does not alarm, so desired 0 stays quiet).
+# Alarms (crm_web.tf pattern; AA-1481: var.service_down_alarm, web_missing_data default breaching, so zero tasks alarm).
 # -----------------------------------------------------------------------------
 resource "aws_cloudwatch_metric_alarm" "staff_web_no_healthy_target" {
   for_each = local.staff_web_apps
 
   alarm_name          = "${each.value.service}-no-healthy-target"
-  alarm_description   = "Staff web target group ${aws_lb_target_group.staff_web[each.key].name} (${each.value.container}) has no healthy target for 5 minutes (task down or failing ${local.staff_web_health_path}).${var.runbook_suffix.api_5xx}"
+  alarm_description   = "Staff web target group ${aws_lb_target_group.staff_web[each.key].name} (${each.value.container}) has no healthy target for ${var.service_down_alarm.period_s * var.service_down_alarm.evaluation_periods / 60} minutes (task down or failing ${local.staff_web_health_path}).${var.runbook_suffix.api_5xx}"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "HealthyHostCount"
   dimensions          = { TargetGroup = aws_lb_target_group.staff_web[each.key].arn_suffix, LoadBalancer = var.alb_arn_suffix }
   statistic           = "Minimum"
-  period              = 60
-  evaluation_periods  = 5
+  period              = var.service_down_alarm.period_s
+  evaluation_periods  = var.service_down_alarm.evaluation_periods
   comparison_operator = "LessThanThreshold"
   threshold           = 1
-  treat_missing_data  = "notBreaching"
+  treat_missing_data  = var.service_down_alarm.web_missing_data
   alarm_actions       = local.alert_actions.ticket
   ok_actions          = local.alert_actions.ticket
 

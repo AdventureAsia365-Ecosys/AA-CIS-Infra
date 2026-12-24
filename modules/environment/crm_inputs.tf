@@ -63,6 +63,16 @@ variable "api_5xx_rate" {
   })
 }
 
+variable "service_down_alarm" {
+  description = "AA-1481: the no-healthy-task / no-healthy-target alarms (accounts/aa365 alert_severity.tf var.service_down_alarm): period_s x evaluation_periods = time with no healthy target before the alarm, api_missing_data = treat_missing_data of the AA-Partner api alarm, web_missing_data = of the AA-Partner web, staff admin and TripPlanner web alarms."
+  type = object({
+    period_s           = number
+    evaluation_periods = number
+    api_missing_data   = string
+    web_missing_data   = string
+  })
+}
+
 variable "booking_worker_liveness" {
   description = "AA-1171: the Booking job worker liveness alarm (booking_alarms.tf): period_s = window of the job checks sampler log count, periods = consecutive windows without a sample before the alarm."
   type = object({
