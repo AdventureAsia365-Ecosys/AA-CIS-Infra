@@ -163,6 +163,13 @@ resource "aws_cloudwatch_metric_alarm" "booking_no_healthy_task" {
   alarm_actions       = local.alert_actions.ticket
   ok_actions          = local.alert_actions.ticket
 
+  dynamic "evaluation_window" { # AA-1481 F-4: exactly the last evaluation_periods minutes, no wider look-back
+    for_each = var.service_down_alarm.wall_clock_window ? [1] : []
+    content {
+      wall_clock_window {}
+    }
+  }
+
   tags = merge(local.ecosys_tags, { App = "booking" }, local.alert_tags.ticket, { Component = "api" }) # AA-1171: ticket, service down on Dev (no real users yet)
 }
 
@@ -184,6 +191,13 @@ resource "aws_cloudwatch_metric_alarm" "cis_api_no_healthy_task" {
   treat_missing_data  = var.service_down_alarm.api_missing_data
   alarm_actions       = local.alert_actions.ticket
   ok_actions          = local.alert_actions.ticket
+
+  dynamic "evaluation_window" { # AA-1481 F-4: exactly the last evaluation_periods minutes, no wider look-back
+    for_each = var.service_down_alarm.wall_clock_window ? [1] : []
+    content {
+      wall_clock_window {}
+    }
+  }
 
   tags = merge(local.ecosys_tags, { App = "cis" }, local.alert_tags.ticket, { Component = "api" }) # AA-1171: ticket, service down on Dev (no real users yet)
 }
