@@ -3,6 +3,7 @@ name: Ops Probe Lambda Tests
 # AA-878 + AA-816: the ops-probe Lambda (dfs_balance_check) POSTs admin routes with the admin secret.
 # Its path allowlist and the fail-closed secret read (Secrets Manager by ARN only, no env fallback)
 # are unit-tested on every PR and push that touches them, before Terraform re-zips the handler.
+# AA-1481: also the service-short publisher (service_short), the function the service-down alarms rest on.
 # Stdlib unittest, no AWS access, no pip install.
 
 on:
@@ -11,12 +12,16 @@ on:
     paths:
       - "accounts/aa365/lambda_src/dfs_balance_check/**"
       - "accounts/aa365/lambda_src/dfs_balance_check_tests/**"
+      - "accounts/aa365/lambda_src/service_short/**"
+      - "accounts/aa365/lambda_src/service_short_tests/**"
       - ".github/workflows/ops-probe-test.yml"
   push:
     branches: [main]
     paths:
       - "accounts/aa365/lambda_src/dfs_balance_check/**"
       - "accounts/aa365/lambda_src/dfs_balance_check_tests/**"
+      - "accounts/aa365/lambda_src/service_short/**"
+      - "accounts/aa365/lambda_src/service_short_tests/**"
       - ".github/workflows/ops-probe-test.yml"
 
 permissions:
@@ -43,3 +48,6 @@ jobs:
       # -B + sys.dont_write_bytecode (test file) keep __pycache__ out of the archive_file source dir.
       - name: Run ops-probe handler tests
         run: python -B -m unittest discover -s lambda_src/dfs_balance_check_tests -v
+
+      - name: Run service-short publisher tests
+        run: python -B -m unittest discover -s lambda_src/service_short_tests -v

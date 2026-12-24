@@ -276,7 +276,7 @@ variable "api_5xx_rate" {
 # S321 live result: wall_clock_window = true did not persist. The apply sent the evaluation window, but the next plan
 # (Terraform Apply 51582922818) showed every one of the 7 alarms adding it again, so CloudWatch did not keep it on these
 # alarms and the repeat game day (ALARM after 10 min 47 s) measured only evaluation_periods 3. Default false until a
-# working form is proven live; the next step is a running-vs-desired task count metric (approved S321, AA-1481).
+# working form is proven live. The signal that meets the 5 minutes is the ServiceShort metric (service_short.tf).
 variable "service_down_alarm" {
   description = "AA-1481: the no-healthy-task / no-healthy-target alarms of the ECS services behind the ALB. period_s x evaluation_periods = time with no healthy target before the alarm (default 3 minutes). wall_clock_window = evaluate exactly the last evaluation_periods completed periods (default false: CloudWatch did not keep it on these alarms, S321) instead of the default sliding window, whose wider look-back delays the alarm on a stopped series. api_missing_data = treat_missing_data of the API services (CIS, Booking, AA-Partner api), web_missing_data = of the web and staff admin services (AA-Partner web, CIS / Booking admin, TripPlanner web). A service at zero tasks publishes no datapoint, so only \"breaching\" alarms on it."
   type = object({

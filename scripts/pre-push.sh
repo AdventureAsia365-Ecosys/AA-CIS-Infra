@@ -130,6 +130,7 @@ patterns_for() {
         '.github/workflows/migration-sync.yml' 'tools/github/infra-main-ruleset.json' ;;
     ops-probe) # ops-probe-test.yml
       printf '%s\n' 'accounts/aa365/lambda_src/dfs_balance_check/**' 'accounts/aa365/lambda_src/dfs_balance_check_tests/**' \
+        'accounts/aa365/lambda_src/service_short/**' 'accounts/aa365/lambda_src/service_short_tests/**' \
         '.github/workflows/ops-probe-test.yml' ;;
     rds-snapshot-expiry) # rds-snapshot-expiry-test.yml
       printf '%s\n' 'accounts/aa365/lambda_src/rds_snapshot_expiry/**' 'accounts/aa365/lambda_src/rds_snapshot_expiry_tests/**' \
@@ -277,6 +278,8 @@ self_test() {
     "tf-fmt tf-validate:aa365 alb-rule-order connection-budget docs-gen identity-triggers managed-login-branding"
   expect "lambda source (no HCL)" "accounts/aa365/lambda_src/rds_snapshot_expiry/handler.py" \
     "alb-rule-order managed-login-branding rds-snapshot-expiry"
+  expect "service-short publisher" "accounts/aa365/lambda_src/service_short/handler.py" \
+    "alb-rule-order managed-login-branding ops-probe"
   expect "single * stops at /" "accounts/aa365/sub/deep.tf" \
     "tf-fmt tf-validate:aa365 alb-rule-order docs-gen managed-login-branding"
   expect "tfvars" "accounts/aa365/terraform.tfvars" "tf-fmt tf-validate:aa365 alb-rule-order managed-login-branding"
@@ -599,7 +602,8 @@ run_check() {
       ci_only "RLS allowlist stale entries vs the latest Dev dump (needs the DB Schema Dump artifact)"
       ci_only "migration copies vs owner main (Migration Copy Guard, network)" ;;
     ops-probe)
-      step "$c" "unittest" "" "cd accounts/aa365 && $PYQ -B -m unittest discover -s lambda_src/dfs_balance_check_tests -v" ;;
+      step "$c" "unittest" "" "cd accounts/aa365 && $PYQ -B -m unittest discover -s lambda_src/dfs_balance_check_tests -v"
+      step "$c" "unittest service_short" "" "cd accounts/aa365 && $PYQ -B -m unittest discover -s lambda_src/service_short_tests -v" ;;
     rds-snapshot-expiry)
       step "$c" "unittest" "" "cd accounts/aa365 && $PYQ -B -m unittest discover -s lambda_src/rds_snapshot_expiry_tests -v" ;;
     secrets-register)

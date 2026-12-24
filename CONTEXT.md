@@ -244,6 +244,10 @@ accounts/
                                    re-created instance (final snapshot); DRY_RUN default "true", max 3
                                    deletions per run; lambda_src/rds_snapshot_expiry + _tests,
                                    .github/workflows/rds-snapshot-expiry-test.yml)
+    service_short.tf              (AA-1481: every-minute Lambda aa-cis-dev-service-short, read-only on ECS, publishes the
+                                   0/1 metric AA/Services ServiceShort per ECS service behind the ALB; 7 alarms
+                                   <service>-service-short + aa-cis-dev-service-short-silent; var.service_short;
+                                   lambda_src/service_short + _tests, .github/workflows/ops-probe-test.yml)
     rds_backup_dr.tf              (AA-1269, S309 D7: weekly AWS Backup snapshot of aa-cis-dev-db (Sunday 05:00
                                    UTC) into vault aa-cis-dev-rds-dr-source (us-west-1, kept 1 d) with a copy action to
                                    aa-cis-dev-rds-dr-copy (us-west-2, kept 14 d = 2 copies; on that region's aws/rds key,
@@ -1024,7 +1028,8 @@ ops release and bulk reveal, and the CIS log events (lost cost-log writes, tenan
 refused connections) are evaluated by each app's own 5-minute loop (CIS `api/core/ops_metrics_sampler.py`, Booking
 and AA-Partner `JobMetricsSampler`) from its database state and published to `aws_sns_topic.alerts` (`sns:Publish`,
 CIS in `alert_recipients.tf`, Booking in `observability_ecosys.tf`, CRM in `crm_app.tf`; env `ALERTS_TOPIC_ARN`). No
-app publishes a CloudWatch custom metric any more (the AA/RDS, AA/Jobs/*, acp PutMetricData grants are gone); the
+app publishes a CloudWatch custom metric any more (two infrastructure Lambdas do: `rds_snapshot_expiry.tf` AA/RDS,
+`service_short.tf` AA/Services) (the AA/RDS, AA/Jobs/*, acp PutMetricData grants are gone); the
 metric filters left are the identity trigger unexpected error and the break-glass token (identity.tf, no default
 value) and the CRM KMS decrypt log.
 **Alarm notifications:** state alarms (no healthy task, RDS, NAT recover and instance check, SES rates, backup copy age, TripPlanner
@@ -1035,10 +1040,12 @@ mails each event once: every in-app check needs the database, so it is what repo
 **Service-down alarms (AA-1481):** the no-healthy-task / no-healthy-target alarms (CIS, Booking and AA-Partner api; AA-Partner
 web, CIS and Booking staff admin, TripPlanner web; AWS/ApplicationELB HealthyHostCount Minimum < 1) read one variable,
 `var.service_down_alarm` (`alert_severity.tf`): window `period_s` x `evaluation_periods` (60 s x 3) and the missing-data rule
-per group (`api_missing_data`, `web_missing_data`, both `breaching`), plus `wall_clock_window` (true, F-4 of the game day
-repeat): the alarms use a wall clock evaluation window, so they read exactly the last 3 completed minutes; the default
-sliding window queries a wider range and kept evaluating the last healthy datapoints of a stopped series (11 min 54 s to
-ALARM). Expected ALARM about 4 minutes after the last healthy minute, OK with the first healthy minute. A service at zero tasks has no registered target and
+per group (`api_missing_data`, `web_missing_data`, both `breaching`); `wall_clock_window` is false, CloudWatch did not
+keep it. These alarms are slow on a scale to 0 (10 to 12 minutes, S321 game days): a sliding window keeps judging the
+last healthy datapoints of a stopped series. The fast signal is `service_short.tf` (`var.service_short`): the metric
+ServiceShort is published every minute for the same 7 services, 1 when running < desired or desired < 1 (so a scale to 0
+is short at once, also while the last task drains), 3 x 60 s to ALARM (3 to 5 minutes), OK with the first full sample.
+Those alarms ignore missing data; `aa-cis-dev-service-short-silent` alarms when the function stops publishing. A service at zero tasks has no registered target and
 the ALB then publishes no datapoint, so a desired count of 0 alarms (on purpose: Dev ECS stays running; the S321 CIS-down
 game day found the old `notBreaching` stayed OK for 9 minutes at 0 tasks). The CIS api 5xx rate alarm keeps
 `notBreaching`: it watches app errors, not outages (its block says why).
