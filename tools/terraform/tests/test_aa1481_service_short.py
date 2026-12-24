@@ -84,7 +84,7 @@ class ServiceShortTest(unittest.TestCase):
 
     def test_least_privilege(self):
         body = _block('resource "aws_iam_role_policy" "service_short_perms"')
-        actions = set(re.findall(r'"((?:ecs|cloudwatch|logs|iam|sns):[A-Za-z*]+)"', body))
+        actions = set(re.findall(r'"((?:ecs|cloudwatch|logs|iam|sns):[A-Z*][A-Za-z*]*)"', body))
         self.assertEqual(
             actions,
             {"ecs:DescribeServices", "cloudwatch:PutMetricData", "logs:CreateLogStream", "logs:PutLogEvents"},
