@@ -693,13 +693,13 @@ resource "aws_iam_role_policy" "crm_app_deploy" {
         Sid      = "EcsRegisterCrmTaskDefinition"
         Effect   = "Allow"
         Action   = ["ecs:RegisterTaskDefinition"]
-        Resource = [local.crm_task_def_pattern, local.crm_web_task_def_pattern]
+        Resource = [local.crm_task_def_pattern, local.crm_web_task_def_pattern, local.crm_ops_read_task_def_pattern]
       },
       {
         Sid      = "EcsTagOnRegister"
         Effect   = "Allow"
         Action   = ["ecs:TagResource"]
-        Resource = [local.crm_task_def_pattern, local.crm_web_task_def_pattern]
+        Resource = [local.crm_task_def_pattern, local.crm_web_task_def_pattern, local.crm_ops_read_task_def_pattern]
         Condition = {
           StringEquals = { "ecs:CreateAction" = "RegisterTaskDefinition" }
         }
