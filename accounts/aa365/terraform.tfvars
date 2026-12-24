@@ -213,8 +213,3 @@ rds_backup_dr_keep_role = true
 # while its admin setting cis.llm.tracing_enabled is on (off by default). The IAM part is a local admin apply (no
 # iam:CreatePolicy on the CI apply role): targeted apply right after merge, before any CI apply. Estimate < 2 USD/month.
 cis_llm_tracing_enabled = true
-
-# AA-1443 / GL-28 S321: erase apply window for the synthetic Dev drill (trip case TC-000038), approved by the tech lead
-# 24/12/2026. Closed again by the next PR right after the apply and verify.
-booking_tenant_erase_apply_enabled          = "true"
-tripplanner_jobs_tenant_erase_apply_enabled = "true"
