@@ -228,3 +228,16 @@ variable "crm_audit_retention_dry_run" {
     error_message = "crm_audit_retention_dry_run must be \"true\" or \"false\"."
   }
 }
+
+# as in modules/environment/crm_app.tf and crm_web.tf (AA-1440)
+variable "crm_api_execute_command_enabled" {
+  description = "AA-1440: ECS Exec into aa-crm-dev-api (service flag + the task role's SSM channel and session-log grants). Off by default: an exec session runs with the CRM task role (every agency's envelope keys, mailboxes). Break-glass only, by the tech lead with -var on one targeted apply, then off again (root docs/ops/runbooks/crm-exec-break-glass.md). Read-only checks use the one-off read task instead."
+  type        = bool
+  default     = false
+}
+
+variable "crm_web_execute_command_enabled" {
+  description = "AA-1440: ECS Exec into aa-crm-dev-web (service flag + the task role's only policy: the SSM channel and session-log grants). Off by default; break-glass only, by the tech lead with -var on one targeted apply, then off again (root docs/ops/runbooks/crm-exec-break-glass.md)."
+  type        = bool
+  default     = false
+}

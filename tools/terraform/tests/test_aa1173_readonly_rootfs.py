@@ -195,9 +195,13 @@ def test_exec_services_get_the_agent_paths():
         "crm_api": ("crm_app.tf", "readonly_root_crm_api", "readonly_root_python_exec_container"),
         "crm_web": ("crm_web.tf", "readonly_root_crm_web", "readonly_root_web_exec_container"),
     }
+    # AA-1440: the CRM services keep the exec flavour (the break-glass window needs the agent paths) but their flag is
+    # a switch that is off by default.
+    flag = {"booking": "true", "crm_api": "var.crm_api_execute_command_enabled",
+            "crm_web": "var.crm_web_execute_command_enabled"}
     for svc, (fname, local_name, flavour) in exec_on.items():
         text = (ENV / fname).read_text(encoding="utf-8")
-        assert "enable_execute_command = true" in _resource(text, "aws_ecs_service", svc), svc
+        assert f"enable_execute_command = {flag[svc]}" in _resource(text, "aws_ecs_service", svc), svc
         assert f"local.{flavour}" in _local(ENV_FILE, local_name), svc
     for fname, svc in (("staff_web.tf", "staff_web"), ("tripplanner_web.tf", "tripplanner_web")):
         text = (ENV / fname).read_text(encoding="utf-8")

@@ -63,6 +63,12 @@
 # USD/month, FARGATE_SPOT at 70 % off about 2.5 -> 2.9 USD/month.
 # =============================================================================
 
+variable "crm_web_execute_command_enabled" {
+  description = "AA-1440: ECS Exec into aa-crm-dev-web (service flag + the task role's only policy: the SSM channel and session-log grants). Off by default; break-glass only, by the tech lead with -var on one targeted apply, then off again (root docs/ops/runbooks/crm-exec-break-glass.md)."
+  type        = bool
+  default     = false
+}
+
 variable "crm_partner_signin_enabled" {
   description = "AA-939 (ADR 0006b): the CRM web signs in with the partner pool (partner-web client, MFA required) instead of the EXTERNAL cis-portal client. Flip only after the e2e users exist on the partner pool; then write the web secret for the partner client (crm_dev_identity.py web-secret --pool partner) and deploy the web. Since AA-979 P2b the CRM API no longer accepts cis-portal tokens on /crm/v1, so false is NOT a working rollback any more: keep it true."
   type        = bool
@@ -261,38 +267,22 @@ resource "aws_iam_role" "crm_web_ecs_task" {
   depends_on = [var.iam_propagation_gate]
 }
 
+# AA-1440: the web task role holds only the ECS Exec grants, so the policy exists only while the web's exec switch is on
+# (var.crm_web_execute_command_enabled; break-glass). Off, the role has no permission at all.
 resource "aws_iam_role_policy" "crm_web_ecs_task" {
-  name = "${local.crm_web_service}-ecs-task"
-  role = aws_iam_role.crm_web_ecs_task.id
+  count = var.crm_web_execute_command_enabled ? 1 : 0
+  name  = "${local.crm_web_service}-ecs-task"
+  role  = aws_iam_role.crm_web_ecs_task.id
 
   policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid    = "EcsExecSsmChannel"
-        Effect = "Allow"
-        Action = [
-          "ssmmessages:CreateControlChannel",
-          "ssmmessages:CreateDataChannel",
-          "ssmmessages:OpenControlChannel",
-          "ssmmessages:OpenDataChannel",
-        ]
-        Resource = "*"
-      },
-      {
-        Sid      = "EcsExecSessionLogDescribeGroups"
-        Effect   = "Allow"
-        Action   = ["logs:DescribeLogGroups"]
-        Resource = "*"
-      },
-      {
-        Sid      = "EcsExecSessionLogWrite"
-        Effect   = "Allow"
-        Action   = ["logs:CreateLogStream", "logs:DescribeLogStreams", "logs:PutLogEvents"]
-        Resource = "${var.ecs_exec_session_log_group_arn}:*"
-      },
-    ]
+    Version   = "2012-10-17"
+    Statement = local.crm_exec_statements
   })
+}
+
+moved {
+  from = aws_iam_role_policy.crm_web_ecs_task
+  to   = aws_iam_role_policy.crm_web_ecs_task[0]
 }
 
 # -----------------------------------------------------------------------------
@@ -433,7 +423,8 @@ resource "aws_ecs_service" "crm_web" {
     }
   }
 
-  enable_execute_command = true
+  # AA-1440: off unless the break-glass switch is on (exec works only on tasks started after the flag changed).
+  enable_execute_command = var.crm_web_execute_command_enabled
   propagate_tags         = "SERVICE"
 
   lifecycle {

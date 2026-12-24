@@ -97,6 +97,20 @@ data "aws_iam_policy_document" "agent_session" {
     ]
   }
 
+  # AA-1440: never into a CRM task (App = crm, propagated from the CRM services), even inside the tech lead's break-glass
+  # window, which uses the admin profile. The agent's CRM checks run in the one-off read task instead.
+  statement {
+    sid       = "DenyEcsExecIntoCrmTasks"
+    effect    = "Deny"
+    actions   = ["ecs:ExecuteCommand"]
+    resources = ["arn:aws:ecs:${var.aws_region}:${var.account_id}:task/${local.agent_cluster}/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/App"
+      values   = ["crm"]
+    }
+  }
+
   statement {
     sid     = "SsmPortForwardThroughTask"
     actions = ["ssm:StartSession"]

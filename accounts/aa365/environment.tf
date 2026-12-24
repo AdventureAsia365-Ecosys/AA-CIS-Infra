@@ -170,6 +170,9 @@ module "environment" {
   crm_mail_oauth_enabled       = var.crm_mail_oauth_enabled
   crm_scrub_guardrail_enabled  = var.crm_scrub_guardrail_enabled
   crm_llm_bedrock_enabled      = var.crm_llm_bedrock_enabled
+  # AA-1440: ECS Exec into the CRM services, off unless the break-glass runbook opens a window.
+  crm_api_execute_command_enabled = var.crm_api_execute_command_enabled
+  crm_web_execute_command_enabled = var.crm_web_execute_command_enabled
   # AA-1138: the CRM's Claude route entry on acc1 (crm_llm_acc1.tf); acc1's ID only from the repo secret.
   crm_llm_acc1_enabled = var.crm_llm_acc1_enabled
   bedrock_acct_payer   = local.bedrock_acct_payer

@@ -546,6 +546,17 @@ resource "aws_iam_role_policy" "cis_app_deploy" {
         ]
       },
       {
+        # AA-1440: the eval runs in the CIS api only; never exec into a CRM task (App = crm, propagated from the CRM
+        # services), whose task role can decrypt every agency's data.
+        Sid      = "DenyEcsExecIntoCrmTasks"
+        Effect   = "Deny"
+        Action   = ["ecs:ExecuteCommand"]
+        Resource = "arn:aws:ecs:${var.aws_region}:${var.account_id}:task/${module.ecs.cluster_name}/*"
+        Condition = {
+          StringEquals = { "aws:ResourceTag/App" = "crm" }
+        }
+      },
+      {
         # Registering a task definition that names these roles requires PassRole on them.
         Sid      = "PassCisTaskRoles"
         Effect   = "Allow"
