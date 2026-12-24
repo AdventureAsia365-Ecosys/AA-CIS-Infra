@@ -5,12 +5,16 @@ read AWS/ApplicationELB HealthyHostCount with treat_missing_data = notBreaching,
 target publishes no datapoint at all. The fix:
 
 1. One Terraform variable, var.service_down_alarm (accounts/aa365 alert_severity.tf), holds the window (period_s x
-   evaluation_periods, default 60 s x 5 = 5 minutes) and the missing-data rule of the API group (CIS, Booking,
+   evaluation_periods, default 60 s x 3 = 3 minutes since F-4) and the missing-data rule of the API group (CIS, Booking,
    AA-Partner api) and of the web group (AA-Partner web, CIS / Booking staff admin, TripPlanner web). Both default to
    "breaching": Dev ECS stays running.
 2. Every HealthyHostCount alarm reads it (no literal period, evaluation_periods or treat_missing_data), and still
    notifies the alerts topic on ALARM and OK (ticket severity, the same topic as before).
-3. The CIS api 5xx rate alarm keeps notBreaching (it cannot see an outage: no target 5xx at zero tasks, and an idle
+3. F-4 (game day repeat, 11 min 54 s to ALARM): the default sliding window queries a range wider than the window and
+   keeps evaluating the last healthy datapoints of a stopped series. var.service_down_alarm.wall_clock_window (default
+   true) gives every alarm a wall clock evaluation window, which reads exactly the last evaluation_periods completed
+   periods, so the alarm fires about 4 minutes after the last healthy minute. No new metric, no Container Insights.
+4. The CIS api 5xx rate alarm keeps notBreaching (it cannot see an outage: no target 5xx at zero tasks, and an idle
    window is missing data too) and says why next to the resource.
 
 Run: python3 -m pytest -q tools/terraform/tests/test_aa1481_service_down_alarm.py
@@ -55,12 +59,22 @@ class ServiceDownVariableTest(unittest.TestCase):
     def setUp(self):
         self.var = _block(SEVERITY, 'variable "service_down_alarm"')
 
-    def test_defaults_breach_for_both_groups_with_a_five_minute_window(self):
+    def test_defaults_breach_for_both_groups_with_a_three_minute_wall_clock_window(self):
         default = self.var[self.var.index("  default = {") : self.var.index("  validation {")]
         self.assertRegex(default, r'api_missing_data\s*=\s*"breaching"')
         self.assertRegex(default, r'web_missing_data\s*=\s*"breaching"')
         self.assertRegex(default, r"period_s\s*=\s*60\b")
-        self.assertRegex(default, r"evaluation_periods\s*=\s*5\b")
+        self.assertRegex(default, r"evaluation_periods\s*=\s*3\b")
+        self.assertRegex(default, r"wall_clock_window\s*=\s*true\b")
+        # Target (AA-1481 F-4): ALARM within 5 minutes = window + about 1 minute of metric and evaluation delay.
+        period = int(re.search(r"period_s\s*=\s*(\d+)", default).group(1))
+        periods = int(re.search(r"evaluation_periods\s*=\s*(\d+)", default).group(1))
+        self.assertLessEqual(period * periods + 60, 300)
+
+    def test_wall_clock_window_is_a_typed_field(self):
+        self.assertRegex(self.var, r"wall_clock_window\s*=\s*bool")
+        # A wall clock window accepts a 60 s or 300 s period only: the validation keeps period_s to those two.
+        self.assertIn("contains([60, 300], var.service_down_alarm.period_s)", self.var)
 
     def test_validation_names_the_allowed_values(self):
         self.assertIn("validation {", self.var)
@@ -70,7 +84,7 @@ class ServiceDownVariableTest(unittest.TestCase):
     def test_module_receives_the_variable(self):
         self.assertRegex(ENV_CALL, r"service_down_alarm\s*=\s*var\.service_down_alarm")
         module_var = _block(INPUTS, 'variable "service_down_alarm"')
-        for field in ("period_s", "evaluation_periods", "api_missing_data", "web_missing_data"):
+        for field in ("period_s", "evaluation_periods", "api_missing_data", "web_missing_data", "wall_clock_window"):
             self.assertIn(field, module_var)
         # The module declares no default: the root value is the one setting.
         self.assertNotIn("default", module_var)
@@ -88,6 +102,11 @@ class ServiceDownAlarmsTest(unittest.TestCase):
                 self.assertIn("evaluation_periods  = var.service_down_alarm.evaluation_periods", body)
                 self.assertNotIn("notBreaching", body)
                 self.assertNotIn("for 5 minutes", body)
+                self.assertRegex(
+                    body,
+                    r'dynamic "evaluation_window" \{[^\n]*\n\s*for_each = var\.service_down_alarm\.wall_clock_window \? \[1\] : \[\]'
+                    r"\n\s*content \{\n\s*wall_clock_window \{\}",
+                )
 
     def test_each_alarm_notifies_the_alerts_topic_on_alarm_and_ok(self):
         for path, name, _group in ALARMS:

@@ -64,12 +64,13 @@ variable "api_5xx_rate" {
 }
 
 variable "service_down_alarm" {
-  description = "AA-1481: the no-healthy-task / no-healthy-target alarms (accounts/aa365 alert_severity.tf var.service_down_alarm): period_s x evaluation_periods = time with no healthy target before the alarm, api_missing_data = treat_missing_data of the AA-Partner api alarm, web_missing_data = of the AA-Partner web, staff admin and TripPlanner web alarms."
+  description = "AA-1481: the no-healthy-task / no-healthy-target alarms (accounts/aa365 alert_severity.tf var.service_down_alarm): period_s x evaluation_periods = time with no healthy target before the alarm, api_missing_data = treat_missing_data of the AA-Partner api alarm, web_missing_data = of the AA-Partner web, staff admin and TripPlanner web alarms, wall_clock_window = wall clock evaluation window (AA-1481 F-4)."
   type = object({
     period_s           = number
     evaluation_periods = number
     api_missing_data   = string
     web_missing_data   = string
+    wall_clock_window  = bool
   })
 }
 

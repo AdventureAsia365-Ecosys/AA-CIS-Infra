@@ -807,6 +807,13 @@ resource "aws_cloudwatch_metric_alarm" "crm_no_healthy_task" {
   alarm_actions       = local.alert_actions.ticket
   ok_actions          = local.alert_actions.ticket
 
+  dynamic "evaluation_window" { # AA-1481 F-4: exactly the last evaluation_periods minutes, no wider look-back
+    for_each = var.service_down_alarm.wall_clock_window ? [1] : []
+    content {
+      wall_clock_window {}
+    }
+  }
+
   tags = merge(var.ecosys_tags, { App = "crm" }, var.alert_tags.ticket, { Component = "api" }) # AA-1171: ticket, service down on Dev (no real users yet)
 }
 

@@ -1032,8 +1032,11 @@ mails each event once: every in-app check needs the database, so it is what repo
 / remove / move table is root `docs/audits/2026-11-01-S263-alerting-cost/diet.md`.
 **Service-down alarms (AA-1481):** the no-healthy-task / no-healthy-target alarms (CIS, Booking and AA-Partner api; AA-Partner
 web, CIS and Booking staff admin, TripPlanner web; AWS/ApplicationELB HealthyHostCount Minimum < 1) read one variable,
-`var.service_down_alarm` (`alert_severity.tf`): window `period_s` x `evaluation_periods` (60 s x 5) and the missing-data rule
-per group (`api_missing_data`, `web_missing_data`, both `breaching`). A service at zero tasks has no registered target and
+`var.service_down_alarm` (`alert_severity.tf`): window `period_s` x `evaluation_periods` (60 s x 3) and the missing-data rule
+per group (`api_missing_data`, `web_missing_data`, both `breaching`), plus `wall_clock_window` (true, F-4 of the game day
+repeat): the alarms use a wall clock evaluation window, so they read exactly the last 3 completed minutes; the default
+sliding window queries a wider range and kept evaluating the last healthy datapoints of a stopped series (11 min 54 s to
+ALARM). Expected ALARM about 4 minutes after the last healthy minute, OK with the first healthy minute. A service at zero tasks has no registered target and
 the ALB then publishes no datapoint, so a desired count of 0 alarms (on purpose: Dev ECS stays running; the S321 CIS-down
 game day found the old `notBreaching` stayed OK for 9 minutes at 0 tasks). The CIS api 5xx rate alarm keeps
 `notBreaching`: it watches app errors, not outages (its block says why).

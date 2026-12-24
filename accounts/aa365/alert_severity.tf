@@ -261,24 +261,38 @@ variable "api_5xx_rate" {
 # ECS stays running), so missing data now breaches by default for both groups. A web / admin service down is an outage
 # its users see too (agency portal, staff admin, public trip planner) and every one of them runs at desired 1. Set a
 # group back to "notBreaching" only for an environment that parks its services at desired 0 on purpose.
+# AA-1481 F-4 (S321 game day repeat): with the default sliding window the CIS api alarm still took 11 min 54 s. A sliding
+# alarm queries an evaluation range wider than period x evaluation_periods and, while that range still holds as many
+# real datapoints as evaluation_periods, it evaluates those old healthy points and ignores treat_missing_data; a
+# stopped series therefore alarms only once the old points age out of the wider range. wall_clock_window = true sets
+# the alarm's evaluation window to a wall clock window (EvaluationWindow.WallClockWindow, minute boundaries for a 60 s
+# period): it reads exactly the last evaluation_periods completed periods and nothing older, so missing minutes breach
+# on time. Evaluation still runs every minute; a minute whose ALB datapoint is late counts as one breaching point, which
+# alone never reaches evaluation_periods. Free: same alarm, same metric, no new signal (Container Insights stays off).
+# evaluation_periods 3 (was 5): the alarm reaches ALARM about 4 minutes after the last healthy minute (3 completed
+# minutes + about 1 minute of metric and evaluation delay), inside the 5-minute target. Every service behind the ALB
+# deploys new-before-old (minimum healthy 100 %, CIS api 50 % of desired 1 rounds up to 1), so a deploy keeps a
+# healthy target and does not trip it.
 variable "service_down_alarm" {
-  description = "AA-1481: the no-healthy-task / no-healthy-target alarms of the ECS services behind the ALB. period_s x evaluation_periods = time with no healthy target before the alarm (default 5 minutes). api_missing_data = treat_missing_data of the API services (CIS, Booking, AA-Partner api), web_missing_data = of the web and staff admin services (AA-Partner web, CIS / Booking admin, TripPlanner web). A service at zero tasks publishes no datapoint, so only \"breaching\" alarms on it."
+  description = "AA-1481: the no-healthy-task / no-healthy-target alarms of the ECS services behind the ALB. period_s x evaluation_periods = time with no healthy target before the alarm (default 3 minutes). wall_clock_window = evaluate exactly the last evaluation_periods completed periods (true, AA-1481 F-4) instead of the default sliding window, whose wider look-back delays the alarm on a stopped series. api_missing_data = treat_missing_data of the API services (CIS, Booking, AA-Partner api), web_missing_data = of the web and staff admin services (AA-Partner web, CIS / Booking admin, TripPlanner web). A service at zero tasks publishes no datapoint, so only \"breaching\" alarms on it."
   type = object({
     period_s           = number
     evaluation_periods = number
     api_missing_data   = string
     web_missing_data   = string
+    wall_clock_window  = bool
   })
   default = {
     period_s           = 60
-    evaluation_periods = 5
+    evaluation_periods = 3
     api_missing_data   = "breaching"
     web_missing_data   = "breaching"
+    wall_clock_window  = true
   }
 
   validation {
     condition     = contains([60, 300], var.service_down_alarm.period_s) && var.service_down_alarm.evaluation_periods >= 1 && var.service_down_alarm.evaluation_periods <= 10 && alltrue([for v in [var.service_down_alarm.api_missing_data, var.service_down_alarm.web_missing_data] : contains(["breaching", "notBreaching", "ignore", "missing"], v)])
-    error_message = "service_down_alarm: period_s 60 or 300 (HealthyHostCount is a 1-minute metric), evaluation_periods 1-10, api_missing_data / web_missing_data one of breaching, notBreaching, ignore, missing."
+    error_message = "service_down_alarm: period_s 60 or 300 (HealthyHostCount is a 1-minute metric; a wall clock window accepts only these two), evaluation_periods 1-10, api_missing_data / web_missing_data one of breaching, notBreaching, ignore, missing."
   }
 }
 
