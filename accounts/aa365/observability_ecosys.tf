@@ -145,20 +145,21 @@ resource "aws_cloudwatch_metric_alarm" "nat_instance_check_failed" {
 
 # AA-Booking service health, through its ALB target group (Container Insights is disabled on the
 # cluster, so ECS/ContainerInsights RunningTaskCount does not exist). HealthyHostCount < 1 means
-# no task is serving. Missing data does not alarm, so a deliberate desired_count = 0 stays quiet
-# only while the target group publishes nothing; if it alarms after a scale-to-0, that is expected.
+# no task is serving. AA-1481: window and missing data come from var.service_down_alarm (alert_severity.tf); missing
+# data breaches by default, because a service at zero tasks has no registered target and the ALB then publishes no
+# datapoint at all (S321 game day F-1: the CIS api sat at 0 for 9 minutes with this shape and stayed OK).
 resource "aws_cloudwatch_metric_alarm" "booking_no_healthy_task" {
   alarm_name          = "${local.bk_name_prefix}-no-healthy-task"
-  alarm_description   = "AA-Booking target group ${module.environment.booking_target_group_name} has no healthy target for 5 minutes (service down or failing /booking/health).${local.runbook_suffix.api_5xx}"
+  alarm_description   = "AA-Booking target group ${module.environment.booking_target_group_name} has no healthy target for ${var.service_down_alarm.period_s * var.service_down_alarm.evaluation_periods / 60} minutes (service down or failing /booking/health).${local.runbook_suffix.api_5xx}"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "HealthyHostCount"
   dimensions          = { TargetGroup = module.environment.booking_target_group_arn_suffix, LoadBalancer = module.alb.alb_arn_suffix }
   statistic           = "Minimum"
-  period              = 60
-  evaluation_periods  = 5
+  period              = var.service_down_alarm.period_s
+  evaluation_periods  = var.service_down_alarm.evaluation_periods
   comparison_operator = "LessThanThreshold"
   threshold           = 1
-  treat_missing_data  = "notBreaching"
+  treat_missing_data  = var.service_down_alarm.api_missing_data
   alarm_actions       = local.alert_actions.ticket
   ok_actions          = local.alert_actions.ticket
 
@@ -167,20 +168,20 @@ resource "aws_cloudwatch_metric_alarm" "booking_no_healthy_task" {
 
 # S263 (AA-1025): the CIS api had no service-down alarm. aa-cis-dev-ecs-running-tasks-low read
 # ECS/ContainerInsights RunningTaskCount, which does not exist while Container Insights is off (it stayed OK for 112
-# days with or without tasks). Same shape as Booking's: no healthy target behind the ALB for 5 minutes. Missing data
-# does not alarm (desired 0 on purpose stays quiet once the target group stops publishing).
+# days with or without tasks). Same shape as Booking's: no healthy target behind the ALB for the var.service_down_alarm
+# window (5 minutes). AA-1481: missing data breaches (api_missing_data), so zero tasks alarm (S321 game day F-1).
 resource "aws_cloudwatch_metric_alarm" "cis_api_no_healthy_task" {
   alarm_name          = "${local.name_prefix}-api-no-healthy-task"
-  alarm_description   = "AA-CIS api target group has no healthy target for 5 minutes (service down or failing its health check). The CIS in-app checks (job queue, connections) run in this process, so they are silent too.${local.runbook_suffix.api_5xx}"
+  alarm_description   = "AA-CIS api target group has no healthy target for ${var.service_down_alarm.period_s * var.service_down_alarm.evaluation_periods / 60} minutes (service down or failing its health check). The CIS in-app checks (job queue, connections) run in this process, so they are silent too.${local.runbook_suffix.api_5xx}"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "HealthyHostCount"
   dimensions          = { TargetGroup = module.alb.target_group_arn_suffix, LoadBalancer = module.alb.alb_arn_suffix }
   statistic           = "Minimum"
-  period              = 60
-  evaluation_periods  = 5
+  period              = var.service_down_alarm.period_s
+  evaluation_periods  = var.service_down_alarm.evaluation_periods
   comparison_operator = "LessThanThreshold"
   threshold           = 1
-  treat_missing_data  = "notBreaching"
+  treat_missing_data  = var.service_down_alarm.api_missing_data
   alarm_actions       = local.alert_actions.ticket
   ok_actions          = local.alert_actions.ticket
 

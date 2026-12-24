@@ -786,23 +786,24 @@ resource "aws_iam_role_policy" "crm_app_deploy" {
 
 # -----------------------------------------------------------------------------
 # Service health alarm (Booking pattern, observability_ecosys.tf). Container Insights is off on the cluster, so the
-# target group metric is the signal. Missing data does not alarm: desired 0 (the normal Dev state) stays quiet.
+# target group metric is the signal. AA-1481: window and missing data from var.service_down_alarm (api_missing_data,
+# default breaching): at zero tasks the ALB publishes no datapoint, so only breaching alarms (S321 game day F-1).
 # S263 alert diet (AA-1025): only no-healthy-task stays; unhealthy-hosts (the same event with one task) and CPU went.
 # -----------------------------------------------------------------------------
 resource "aws_cloudwatch_metric_alarm" "crm_no_healthy_task" {
   count = var.crm_edge_on
 
   alarm_name          = "${local.crm_name_prefix}-no-healthy-task"
-  alarm_description   = "AA-Partner target group ${aws_lb_target_group.crm_api.name} has no healthy target for 5 minutes (service down or failing /crm/health).${var.runbook_suffix.api_5xx}"
+  alarm_description   = "AA-Partner target group ${aws_lb_target_group.crm_api.name} has no healthy target for ${var.service_down_alarm.period_s * var.service_down_alarm.evaluation_periods / 60} minutes (service down or failing /crm/health).${var.runbook_suffix.api_5xx}"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "HealthyHostCount"
   dimensions          = { TargetGroup = aws_lb_target_group.crm_api.arn_suffix, LoadBalancer = var.alb_arn_suffix }
   statistic           = "Minimum"
-  period              = 60
-  evaluation_periods  = 5
+  period              = var.service_down_alarm.period_s
+  evaluation_periods  = var.service_down_alarm.evaluation_periods
   comparison_operator = "LessThanThreshold"
   threshold           = 1
-  treat_missing_data  = "notBreaching"
+  treat_missing_data  = var.service_down_alarm.api_missing_data
   alarm_actions       = local.alert_actions.ticket
   ok_actions          = local.alert_actions.ticket
 
