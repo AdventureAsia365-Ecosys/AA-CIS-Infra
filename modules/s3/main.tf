@@ -222,6 +222,25 @@ resource "aws_s3_bucket_policy" "bronze" {
             StringEquals = { "AWS:SourceArn" = var.bronze_cloudfront_read.distribution_arn }
           }
         }
+      ],
+      # AA-1480 slice 5b: a photo rejected in CIS carries the reject tag (AA-CIS-App services/photos/reject_tag.py), and
+      # the CDN may not read an object with it. Both conditions must match, and StringEquals does not match a missing
+      # key, so an object without the tag stays readable. Undo = CIS removes the tag; the bytes are never deleted. Only
+      # this distribution is denied: the CIS task role still reads the file.
+      try(var.bronze_cloudfront_read.deny_tag, null) == null ? [] : [
+        {
+          Sid       = "DenyPhotosCdnReadRejected"
+          Effect    = "Deny"
+          Principal = { Service = "cloudfront.amazonaws.com" }
+          Action    = "s3:GetObject"
+          Resource  = "${aws_s3_bucket.bronze.arn}/${var.bronze_cloudfront_read.prefix}/*"
+          Condition = {
+            StringEquals = {
+              "AWS:SourceArn"                                                   = var.bronze_cloudfront_read.distribution_arn
+              "s3:ExistingObjectTag/${var.bronze_cloudfront_read.deny_tag.key}" = var.bronze_cloudfront_read.deny_tag.value
+            }
+          }
+        }
     ])
   })
 }

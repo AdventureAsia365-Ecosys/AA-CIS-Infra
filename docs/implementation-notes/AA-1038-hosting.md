@@ -50,7 +50,8 @@ Root ADR 0019 d23 and the S265 tech-lead decision (one Fargate Spot task + Cloud
 - **Caching:** default behaviour `Managed-CachingDisabled` (pages carry the guest cookie on /plan and the BFF answers
   are per traveller; the task's ISR cache serves the pages and the CIS purge notice drops it). `/_next/static/*` uses
   `Managed-CachingOptimized` (content-hashed paths). `/photo-cdn/*` uses its own cache policy
-  `aa-tripplanner-<env>-web-photos` (review S272): CachingOptimized's TTLs and compression plus `?v=` in the cache key,
+  `aa-tripplanner-<env>-web-photos` (review S272): CachingOptimized's compression plus `?v=` in the cache key, kept one
+  day at most (AA-1480: a rejected photo leaves this cache by its TTL),
   because the photo file is versioned by its query (AA-TripPlanner-Web `lib/photoResolve.ts`) and CachingOptimized
   leaves the query out (a new `?v=` would hit the old object for up to a year). Same shape as `photos_cdn.tf`. The
   apply role already holds `cloudfront:*CachePolicy*` (`cicd_split.tf` PhotosCdnCloudFront), so no new grant.
@@ -110,8 +111,8 @@ Root ADR 0019 d23 and the S265 tech-lead decision (one Fargate Spot task + Cloud
 4. `python3 tools/identity/tripplanner_web_secret.py --apply --sentry-dsn "<TripPlanner web DSN>"` (MFA admin).
 5. *Superseded (no such variable any more):* AA-TripPlanner-Web settings (`TP_WAF_INTEGRATION_URL` = `terraform output -json tripplanner_web_edge` →
    `waf_integration_url`), then its PR (runbook section 1).
-- A photo withdrawn from the photos CDN at the same path and `?v=` stays in this distribution's cache too (the CIS
-  purge invalidates the photos CDN only): the runbook names the invalidation of this distribution, with a trailing
+- A photo withdrawn from the photos CDN at the same path and `?v=` stays in this distribution's cache too, up to a day
+  (AA-1480; the CIS purge invalidates the photos CDN only). To take it off at once the runbook names the invalidation of this distribution, with a trailing
   `*` (`/photo-cdn/<path>*`) because `v` is in the photo cache key: a path with no query and no wildcard does not
   match the objects cached as `/photo-cdn/<path>?v=<hash>`.
 
