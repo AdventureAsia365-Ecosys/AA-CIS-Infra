@@ -20,10 +20,12 @@
 # Caching: pages and /api/* are never cached at the edge (CachingDisabled: the guest cookie of /plan, per-traveller
 # answers; the task serves pages from its own ISR cache, which the CIS purge notice drops). The immutable build chunks
 # (/_next/static/*, content-hashed paths) use CachingOptimized. The photo proxy (/photo-cdn/*) uses its own policy
-# (tripplanner_web_photos): CachingOptimized's TTLs and compression plus ?v= in the cache key, because a photo file is
+# (tripplanner_web_photos): CachingOptimized's compression plus ?v= in the cache key, because a photo file is
 # versioned by its query (AA-TripPlanner-Web lib/photoResolve.ts), not by its path; CachingOptimized drops the query
-# and would serve the old file for a new ?v= (review S272). A photo withdrawn from the CDN at the same path and ?v=
-# stays in this distribution's cache too: the runbook names the invalidation (the CIS purge reaches the photos CDN only).
+# and would serve the old file for a new ?v= (review S272). A copy lives here for one day at most (AA-1480 slice 5b): a
+# photo rejected in CIS is closed and invalidated on the photos CDN only, so a copy already in THIS cache is served
+# until it expires, up to a day after the reject; then CloudFront asks again and gets the refusal. To take a photo off
+# at once, the runbook names the invalidation of this distribution.
 #
 # Bot and abuse rules: three rules in the EXISTING regional web ACL of the ALB, aa-<env>-waf (modules/waf, input
 # tripplanner_web of module "waf" in main.tf). S272 tech-lead decision (cost): no CLOUDFRONT-scope web ACL of its own
@@ -214,10 +216,10 @@ resource "aws_cloudfront_cache_policy" "tripplanner_web_photos" {
   count = local.tp_web_edge_on
 
   name        = "aa-tripplanner-${var.environment}-web-photos"
-  comment     = "AA-1038: TripPlanner /photo-cdn/* proxy, CachingOptimized TTLs, cache key = path + ?v="
+  comment     = "AA-1038: TripPlanner /photo-cdn/* proxy, kept one day at most, cache key = path + ?v="
   min_ttl     = 1
   default_ttl = 86400
-  max_ttl     = 31536000
+  max_ttl     = 86400 # the files say max-age one year; a rejected photo must leave this cache within a day (AA-1480)
 
   parameters_in_cache_key_and_forwarded_to_origin {
     cookies_config {

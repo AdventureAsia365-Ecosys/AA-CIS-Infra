@@ -584,7 +584,10 @@ def test_photo_cache_key_carries_the_version_query():
     assert re.search(r'items = \["v"\]', qs)
     assert 'cookie_behavior = "none"' in policy and 'header_behavior = "none"' in policy
     assert "enable_accept_encoding_gzip   = true" in policy and "enable_accept_encoding_brotli = true" in policy
-    assert "max_ttl     = 31536000" in policy
+    # AA-1480: a photo rejected in CIS is not invalidated here, so the TTL is the longest it can still be served
+    ttls = {k: int(v) for k, v in re.findall(r"(\w+_ttl)\s*= (\d+)", policy)}
+    assert ttls == {"min_ttl": 1, "default_ttl": 86400, "max_ttl": 86400}
+    assert EDGE.count("aws_cloudfront_cache_policy.tripplanner_web_photos[0].id") == 2    # only the two /photo-cdn/*
 
 
 def test_output_names_the_alb_web_acl_and_its_tripplanner_rules():
