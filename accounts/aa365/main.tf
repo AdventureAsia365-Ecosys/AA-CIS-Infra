@@ -117,6 +117,7 @@ module "s3" {
   bronze_cloudfront_read = local.photos_cdn_on == 1 ? {
     distribution_arn = aws_cloudfront_distribution.photos_cdn[0].arn
     prefix           = local.photos_cdn_prefix
+    deny_tag         = local.photos_cdn_reject_tag # AA-1480: a rejected photo is unreadable through the CDN
   } : null
 }
 

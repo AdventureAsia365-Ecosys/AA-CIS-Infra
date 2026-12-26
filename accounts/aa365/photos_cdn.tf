@@ -103,7 +103,10 @@ locals {
   photos_cdn_host   = "${var.photos_cdn_subdomain}.${var.dns_zone_name}"
   photos_cdn_on     = var.photos_cdn_enabled && var.custom_domains_enabled ? 1 : 0
   photos_cdn_prefix = "photos" # S3 prefix photo_sync writes under; also the origin_path
-  photos_cdn_tags   = merge(local.cis_app_tags, { Component = "cdn", DataClassification = "public", Issue = "AA-844" })
+  # AA-1480: the tag CIS puts on the files of a rejected photo; the same two words as TAG_KEY / TAG_VALUE in AA-CIS-App
+  # services/photos/reject_tag.py. Change both together: a mismatch leaves rejected photos readable.
+  photos_cdn_reject_tag = { key = "aa-photo-access", value = "rejected" }
+  photos_cdn_tags       = merge(local.cis_app_tags, { Component = "cdn", DataClassification = "public", Issue = "AA-844" })
 }
 
 # -----------------------------------------------------------------------------

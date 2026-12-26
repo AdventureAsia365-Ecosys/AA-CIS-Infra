@@ -545,7 +545,9 @@ accounts/
                                    photos_cdn_price_class) and A/AAAA aliases gated by
                                    var.photos_cdn_enabled && var.custom_domains_enabled. modules/s3 adds one
                                    bronze bucket-policy statement AllowPhotosCdnRead (GetObject photos/* for
-                                   that distribution only, no ListBucket). The CIS /content/photos/{id}
+                                   that distribution only, no ListBucket) and, AA-1480, DenyPhotosCdnReadRejected: the
+                                   distribution may not read an object tagged aa-photo-access=rejected (CIS
+                                   tags the files of a rejected photo, an undo removes the tag). The CIS /content/photos/{id}
                                    302 points here; output photos_cdn)
     website_edge.tf               (AA-1192, edge: the commercial site of repo AA-Website. Private bucket
                                    aa-website-<env>-site-<account> (BPA, owner enforced, SSE-S3, TLS only,

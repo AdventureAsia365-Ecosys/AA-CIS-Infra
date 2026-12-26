@@ -21,10 +21,11 @@ variable "tags" {
 }
 
 variable "bronze_cloudfront_read" {
-  description = "AA-844: when set, the bronze bucket policy lets this CloudFront distribution (origin access control) GetObject under <prefix>/ only. null = no CloudFront access."
+  description = "AA-844: when set, the bronze bucket policy lets this CloudFront distribution (origin access control) GetObject under <prefix>/ only. null = no CloudFront access. AA-1480: deny_tag = the object tag that makes one object unreadable for that distribution."
   type = object({
     distribution_arn = string
     prefix           = string
+    deny_tag         = optional(object({ key = string, value = string }))
   })
   default  = null
   nullable = true

@@ -133,8 +133,10 @@ locals {
   # AA-835 (S6 review): the supply_media_purge job (AA-CIS-App services/jobs/supply_media_purge_job.py, worker only)
   # invalidates /supply/<type>/<media_id>-* on the photos CDN after it deletes a withdrawn Booking photo's CIS copies.
   # Empty ARN (CDN gated off) = no env, no grant: the job then skips the invalidation ("not_configured").
+  # AA-1480: the api carries it too: a photo rejected (or brought back) on the admin Photos page is tagged and leaves
+  # the edge caches right after the answer (services/photos/reject_tag.py); the photo_sync job does the rest (worker).
   photos_cdn_distribution_id = var.photos_cdn_distribution_arn == "" ? "" : element(split("/", var.photos_cdn_distribution_arn), 1)
-  supply_photo_purge_env = local.photos_cdn_distribution_id == "" ? [] : [
+  photos_cdn_env = local.photos_cdn_distribution_id == "" ? [] : [
     { name = "PHOTO_CDN_DISTRIBUTION_ID", value = local.photos_cdn_distribution_id },
   ]
 
@@ -586,6 +588,14 @@ data "aws_iam_policy_document" "ecs_task_data_access" {
     resources = ["arn:aws:s3:::${var.gold_bucket_name}/${local.cis_gold_backup_prefix}*"]
   }
 
+  # AA-1480 slice 5b: a rejected photo's files carry the tag the photos CDN is denied on (modules/s3
+  # DenyPhotosCdnReadRejected); an undo removes it (AA-CIS-App services/photos/reject_tag.py). Photo files only.
+  statement {
+    sid       = "TagRejectedPhotos"
+    actions   = ["s3:GetObjectTagging", "s3:PutObjectTagging", "s3:DeleteObjectTagging"]
+    resources = ["arn:aws:s3:::${var.bronze_bucket_name}/photos/*"]
+  }
+
   statement {
     sid       = "CisBucketList"
     actions   = ["s3:ListBucket"]
@@ -913,6 +923,7 @@ resource "aws_ecs_task_definition" "api" {
       local.place_pipeline_auto_env,
       local.erasure_env,
       local.llm_daily_probe_env,
+      local.photos_cdn_env,
       local.tripplanner_revalidate_env,
       local.tp_custom_domain_env,
       local.redis_env,
@@ -1113,7 +1124,7 @@ resource "aws_ecs_task_definition" "worker" {
       local.erasure_env,
       local.t9_faq_filter_env,
       local.aa1049_w3_env,
-      local.supply_photo_purge_env,
+      local.photos_cdn_env,
       local.s1_writer_env,
       local.llm_daily_probe_env,
       local.tripplanner_revalidate_env,

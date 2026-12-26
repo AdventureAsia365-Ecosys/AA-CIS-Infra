@@ -372,7 +372,7 @@ variable "tripplanner_custom_domain_protected_cert_arns" {
 }
 
 variable "photos_cdn_distribution_arn" {
-  description = "AA-835: ARN of the photos CloudFront distribution (accounts/aa365/photos_cdn.tf). Gives the CIS task role cloudfront:CreateInvalidation on it and the worker env PHOTO_CDN_DISTRIBUTION_ID (the supply_media_purge job). Empty = CDN gated off: no grant, no env."
+  description = "AA-835: ARN of the photos CloudFront distribution (accounts/aa365/photos_cdn.tf). Gives the CIS task role cloudfront:CreateInvalidation on it and the api and worker env PHOTO_CDN_DISTRIBUTION_ID (the supply_media_purge job; AA-1480: rejected photos). Empty = CDN gated off: no grant, no env."
   type        = string
   default     = ""
 }
