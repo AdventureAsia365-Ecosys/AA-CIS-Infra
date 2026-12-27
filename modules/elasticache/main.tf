@@ -50,8 +50,8 @@ resource "aws_security_group" "redis" {
 # The AUTH token is never in state: an ephemeral random_password feeds two write-only arguments in the
 # same apply (the group's auth_token_wo and the secret version's secret_string_wo). Rotation: set
 # auth_token_update_strategy explicitly (provider v6 has no default), bump var.auth_token_version (both
-# *_wo_version follow it, so one apply writes the same new token to both), then redeploy CIS; procedure
-# (ROTATE, redeploy, then SET) in docs/implementation-notes/AA-874.md.
+# *_wo_version follow it, so one apply writes the same new token to both), then redeploy CIS. Never apply ROTATE -> SET
+# here: the write-only token would go out empty. SET is a CLI call; procedure in docs/implementation-notes/AA-874.md.
 # ============================================================
 
 ephemeral "random_password" "auth" {
