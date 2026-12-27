@@ -4,6 +4,9 @@ Dispatch: DB Migrate, mode=run-script, script=db/scripts/aa1475_tp_retention_cou
 id, no personal data. READ_ONLY = True: the session cannot write and the idle check only reports.
 Windows are the proposal under decision: guest trips 90 days, sent trips 180, unused accounts 730, outbox 90.
 Sent trips count from the last activity only; the number of trips that store an end date is printed beside it.
+Guest = a session with no account and no stored contact. Sent trips are guest sent trips: those of signed-in travellers
+go with the account. trips_distinct below trips_total means a trip has rows under two sessions. The outbox count is every
+row the existing redaction job would reach, not only rows that hold personal data.
 """
 
 READ_ONLY = True
@@ -19,9 +22,9 @@ trips AS (
     FROM acts a GROUP BY 1, 2),
 j AS (SELECT t.*, s.customer_id, s.account_id
         FROM trips t JOIN tripplanner.sessions s ON s.id = t.session_id)
-SELECT count(*) AS trips_total,
+SELECT count(*) AS trips_total, count(DISTINCT trip_id) AS trips_distinct,
        count(*) FILTER (WHERE has_end) AS trips_with_end_date,
-       count(*) FILTER (WHERE account_id IS NULL AND NOT sent
+       count(*) FILTER (WHERE account_id IS NULL AND customer_id IS NULL AND NOT sent
          AND last_at < now() - interval '90 days') AS r8_unsent_trips_due,
        count(*) FILTER (WHERE account_id IS NULL AND sent
          AND last_at < now() - interval '180 days') AS r9_sent_trips_due
