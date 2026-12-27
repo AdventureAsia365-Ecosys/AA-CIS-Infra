@@ -451,3 +451,9 @@ untrashed settings row exists (never inserted here). Already at the target: noth
 setting stay as they are. Prints the tenant id and booleans only. After the run: a one-line PR `ACTION = "off"` and
 dispatch again. Tests: `db/tests/test_aa1186_redteam_ai_toggle.py` (fake connection) and `…_pg.py` (local PostgreSQL,
 FORCE RLS and the PII guard).
+
+`dsar_20261227_gl28_lookup.py` (AA-1443, S325, Dev; read-only, `READ_ONLY = True`): the lookup and the after-erase check of
+one synthetic traveller of an agency (B2B), for the GL-28 end-to-end drill. It starts from the address hash and from the
+client id the agency found in its own CRM, and follows ids only: lead key, planner trip, proposal, b2b case, notifications,
+audit rows. Prints ids, counts, `LEFT` lines and `SCRIPT verdict lookup=OK|CHECK erased=YES|NO`. Start a real request of an
+agency's traveller from a copy of it (root `docs/legal/dsar-erasure-runbook.md` section 2); the 2026-12-12 file finds only b2c rows.
