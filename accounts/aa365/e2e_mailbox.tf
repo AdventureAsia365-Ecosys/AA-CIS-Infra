@@ -149,6 +149,10 @@ locals {
   # saving and sending a synthetic tour's draft); must equal workforce.py E2E_CIS_CONTENT_TEAM_TEST_STAFF_EMAIL. Same
   # rule and prefix as A10b (MFA admin reads only), never on e2e-cognito: its session writes, so no CI role reads it.
   e2e_mail_content_team_recipient = "e2e-cis-content@${local.e2e_mail_domain}"
+  # AA-1110 (S326, root ADR 0006a A10j): the Dev-only E2E business owner (cis-admin, read-only apart from adding and
+  # locking synthetic staff); must equal workforce.py E2E_BUSINESS_OWNER_TEST_STAFF_EMAIL. Same rule and prefix as A10b
+  # (MFA admin reads only), never on e2e-cognito: it is an administrator sign-in, so no CI role may read its code.
+  e2e_mail_business_owner_recipient = "e2e-business-owner@${local.e2e_mail_domain}"
 }
 
 # ── 1. DNS: MX for the sub-domain ────────────────────────────────────────────
@@ -382,7 +386,7 @@ resource "aws_ses_receipt_rule" "e2e_cognito_admin" {
   name          = local.e2e_mail_admin_rule
   rule_set_name = aws_ses_receipt_rule_set.e2e.rule_set_name
   after         = aws_ses_receipt_rule.crm_ingest.name
-  recipients    = concat([local.e2e_mail_admin_recipient, local.e2e_mail_crm_staff_recipient, local.e2e_mail_cis_cs_recipient], local.e2e_mail_booking_writer_recipients, local.e2e_mail_custom_role_recipients, [local.e2e_mail_owner_recipient, local.e2e_mail_content_team_recipient])
+  recipients    = concat([local.e2e_mail_admin_recipient, local.e2e_mail_crm_staff_recipient, local.e2e_mail_cis_cs_recipient], local.e2e_mail_booking_writer_recipients, local.e2e_mail_custom_role_recipients, [local.e2e_mail_owner_recipient, local.e2e_mail_content_team_recipient, local.e2e_mail_business_owner_recipient])
   enabled       = true
   scan_enabled  = true
   tls_policy    = "Require"
