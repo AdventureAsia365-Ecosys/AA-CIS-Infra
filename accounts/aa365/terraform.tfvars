@@ -213,3 +213,7 @@ rds_backup_dr_keep_role = true
 # while its admin setting cis.llm.tracing_enabled is on (off by default). The IAM part is a local admin apply (no
 # iam:CreatePolicy on the CI apply role): targeted apply right after merge, before any CI apply. Estimate < 2 USD/month.
 cis_llm_tracing_enabled = true
+
+# AA-1110 / root ADR 0006a A10j: the Dev-only E2E business owner may be created and sign in. AA-Partner refuses its CRM
+# writes since #634. Rollback: false.
+identity_e2e_business_owner_enabled = true
