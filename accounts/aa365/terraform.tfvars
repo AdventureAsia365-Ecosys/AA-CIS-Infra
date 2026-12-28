@@ -215,5 +215,6 @@ rds_backup_dr_keep_role = true
 cis_llm_tracing_enabled = true
 
 # AA-1110 / root ADR 0006a A10j: the Dev-only E2E business owner may be created and sign in. AA-Partner refuses its CRM
-# writes since #634. Rollback: false.
+# writes since #634. Rollback: false stops new and refreshed tokens (an issued one lives up to 15 minutes); for an
+# immediate stop also disable the account on Platform > Staff.
 identity_e2e_business_owner_enabled = true
