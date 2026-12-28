@@ -7,9 +7,10 @@
 # notifies an SNS topic (tools/docs/gen_docs.py check-source fails a PR that adds one without local.alert_tags /
 # var.alert_tags):
 #   page    a person must act now. Rule: security, identity, the NAT instance (all private egress) and the database
-#           being down (the RDS instance event rule), plus the alert path itself (failed SNS deliveries).
-#   ticket  handled in working hours. Everything else: service down / no healthy task on Dev (no real users yet,
-#           tech lead rule S287; re-rate to page when the first prod service goes live), error and latency rates,
+#           being down (the RDS instance event rule), the alert path itself (failed SNS deliveries), and since AA-1110
+#           (tech lead, 28/12/2026) a service that is down: the no-healthy-task alarms and the ServiceShort alarms,
+#           so a recipient of "Page alerts only" gets a mail when a service stops, planned stops included.
+#   ticket  handled in working hours. Everything else: error and latency rates,
 #           RDS capacity early warnings (CPU, storage at 50 % of base, connections at 60 %), backups, SES rates,
 #           budgets, TripPlanner Lambda and job alarms, the WAF rate alarm.
 # Each alarm's block states its severity and why next to its tags. The CIS admin page Platform > Alerts > Catalogue

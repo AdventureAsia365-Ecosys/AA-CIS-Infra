@@ -356,8 +356,8 @@ resource "aws_cloudwatch_metric_alarm" "tripplanner_web_no_healthy_target" {
   comparison_operator = "LessThanThreshold"
   threshold           = 1
   treat_missing_data  = var.service_down_alarm.web_missing_data
-  alarm_actions       = local.alert_actions.ticket
-  ok_actions          = local.alert_actions.ticket
+  alarm_actions       = local.alert_actions.page
+  ok_actions          = local.alert_actions.page
 
   dynamic "evaluation_window" { # AA-1481 F-4: exactly the last evaluation_periods minutes, no wider look-back
     for_each = var.service_down_alarm.wall_clock_window ? [1] : []
@@ -366,7 +366,7 @@ resource "aws_cloudwatch_metric_alarm" "tripplanner_web_no_healthy_target" {
     }
   }
 
-  tags = merge(var.ecosys_tags, { App = "tripplanner" }, var.alert_tags.ticket, { Component = "web" }) # AA-1171: ticket, service down on Dev (no real users yet)
+  tags = merge(var.ecosys_tags, { App = "tripplanner" }, var.alert_tags.page, { Component = "web" }) # AA-1110: page, service down (the business owner takes page mail only)
 }
 
 # -----------------------------------------------------------------------------

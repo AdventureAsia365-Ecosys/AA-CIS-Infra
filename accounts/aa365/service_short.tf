@@ -242,7 +242,7 @@ resource "aws_scheduler_schedule" "service_short" {
 }
 
 # ── Alarms ───────────────────────────────────────────────────────────────────
-# State alarms, ticket severity, ALARM and OK, same topic as the no-healthy-task alarms.
+# State alarms, page severity (AA-1110), ALARM and OK, same topic as the no-healthy-task alarms.
 resource "aws_cloudwatch_metric_alarm" "service_short" {
   for_each = local.service_short_services
 
@@ -257,10 +257,10 @@ resource "aws_cloudwatch_metric_alarm" "service_short" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   threshold           = 1        # the metric is 0 or 1, not a tunable level
   treat_missing_data  = "ignore" # keep the state; a silent publisher has its own alarm below
-  alarm_actions       = local.alert_actions.ticket
-  ok_actions          = local.alert_actions.ticket
+  alarm_actions       = local.alert_actions.page
+  ok_actions          = local.alert_actions.page
 
-  tags = merge(local.service_short_tags, { App = each.value.app }, local.alert_tags.ticket, { Component = each.value.component }) # AA-1171: ticket, service down on Dev (no real users yet)
+  tags = merge(local.service_short_tags, { App = each.value.app }, local.alert_tags.page, { Component = each.value.component }) # AA-1110: page, service down (the business owner takes page mail only)
 }
 
 # All services are published in one call, so one series (the CIS api) stands for the publisher.
