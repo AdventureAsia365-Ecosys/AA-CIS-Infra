@@ -804,8 +804,8 @@ resource "aws_cloudwatch_metric_alarm" "crm_no_healthy_task" {
   comparison_operator = "LessThanThreshold"
   threshold           = 1
   treat_missing_data  = var.service_down_alarm.api_missing_data
-  alarm_actions       = local.alert_actions.ticket
-  ok_actions          = local.alert_actions.ticket
+  alarm_actions       = local.alert_actions.page
+  ok_actions          = local.alert_actions.page
 
   dynamic "evaluation_window" { # AA-1481 F-4: exactly the last evaluation_periods minutes, no wider look-back
     for_each = var.service_down_alarm.wall_clock_window ? [1] : []
@@ -814,7 +814,7 @@ resource "aws_cloudwatch_metric_alarm" "crm_no_healthy_task" {
     }
   }
 
-  tags = merge(var.ecosys_tags, { App = "crm" }, var.alert_tags.ticket, { Component = "api" }) # AA-1171: ticket, service down on Dev (no real users yet)
+  tags = merge(var.ecosys_tags, { App = "crm" }, var.alert_tags.page, { Component = "api" }) # AA-1110: page, service down (the business owner takes page mail only)
 }
 
 # -----------------------------------------------------------------------------

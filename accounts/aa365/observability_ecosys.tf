@@ -160,8 +160,8 @@ resource "aws_cloudwatch_metric_alarm" "booking_no_healthy_task" {
   comparison_operator = "LessThanThreshold"
   threshold           = 1
   treat_missing_data  = var.service_down_alarm.api_missing_data
-  alarm_actions       = local.alert_actions.ticket
-  ok_actions          = local.alert_actions.ticket
+  alarm_actions       = local.alert_actions.page
+  ok_actions          = local.alert_actions.page
 
   dynamic "evaluation_window" { # AA-1481 F-4: exactly the last evaluation_periods minutes, no wider look-back
     for_each = var.service_down_alarm.wall_clock_window ? [1] : []
@@ -170,7 +170,7 @@ resource "aws_cloudwatch_metric_alarm" "booking_no_healthy_task" {
     }
   }
 
-  tags = merge(local.ecosys_tags, { App = "booking" }, local.alert_tags.ticket, { Component = "api" }) # AA-1171: ticket, service down on Dev (no real users yet)
+  tags = merge(local.ecosys_tags, { App = "booking" }, local.alert_tags.page, { Component = "api" }) # AA-1110: page, service down (the business owner takes page mail only)
 }
 
 # S263 (AA-1025): the CIS api had no service-down alarm. aa-cis-dev-ecs-running-tasks-low read
@@ -189,8 +189,8 @@ resource "aws_cloudwatch_metric_alarm" "cis_api_no_healthy_task" {
   comparison_operator = "LessThanThreshold"
   threshold           = 1
   treat_missing_data  = var.service_down_alarm.api_missing_data
-  alarm_actions       = local.alert_actions.ticket
-  ok_actions          = local.alert_actions.ticket
+  alarm_actions       = local.alert_actions.page
+  ok_actions          = local.alert_actions.page
 
   dynamic "evaluation_window" { # AA-1481 F-4: exactly the last evaluation_periods minutes, no wider look-back
     for_each = var.service_down_alarm.wall_clock_window ? [1] : []
@@ -199,7 +199,7 @@ resource "aws_cloudwatch_metric_alarm" "cis_api_no_healthy_task" {
     }
   }
 
-  tags = merge(local.ecosys_tags, { App = "cis" }, local.alert_tags.ticket, { Component = "api" }) # AA-1171: ticket, service down on Dev (no real users yet)
+  tags = merge(local.ecosys_tags, { App = "cis" }, local.alert_tags.page, { Component = "api" }) # AA-1110: page, service down (the business owner takes page mail only)
 }
 
 # TripPlanner Lambdas — errors (3+ in 5 minutes) and sustained throttling on browse (see below). Event alarms: no OK

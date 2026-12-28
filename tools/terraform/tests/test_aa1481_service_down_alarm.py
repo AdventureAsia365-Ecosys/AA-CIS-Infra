@@ -9,7 +9,7 @@ target publishes no datapoint at all. The fix:
    AA-Partner api) and of the web group (AA-Partner web, CIS / Booking staff admin, TripPlanner web). Both default to
    "breaching": Dev ECS stays running.
 2. Every HealthyHostCount alarm reads it (no literal period, evaluation_periods or treat_missing_data), and still
-   notifies the alerts topic on ALARM and OK (ticket severity, the same topic as before).
+   notifies the alerts and the page topic on ALARM and OK (page severity since AA-1110).
 3. F-4 (game day repeat, 11 min 54 s to ALARM): the default sliding window queries a range wider than the window and
    keeps evaluating the last healthy datapoints of a stopped series. var.service_down_alarm.wall_clock_window (default
    false since S321: CloudWatch did not keep the window) gives every alarm a wall clock evaluation window, which reads exactly the last evaluation_periods completed
@@ -112,11 +112,12 @@ class ServiceDownAlarmsTest(unittest.TestCase):
         for path, name, _group in ALARMS:
             with self.subTest(alarm=name):
                 body = _resource(path.read_text(encoding="utf-8"), "aws_cloudwatch_metric_alarm", name)
-                self.assertRegex(body, r"alarm_actions\s*=\s*local\.alert_actions\.ticket")
-                self.assertRegex(body, r"ok_actions\s*=\s*local\.alert_actions\.ticket")
-        # ticket = the alerts topic, in the root and in the module.
-        self.assertRegex(SEVERITY, r"ticket\s*=\s*\[aws_sns_topic\.alerts\.arn\]")
-        self.assertRegex(INPUTS, r"ticket\s*=\s*\[var\.alerts_topic_arn\]")
+                self.assertRegex(body, r"alarm_actions\s*=\s*local\.alert_actions\.page")
+                self.assertRegex(body, r"ok_actions\s*=\s*local\.alert_actions\.page")
+                self.assertRegex(body, r"alert_tags\.page\b")
+        # page = both topics, in the root and in the module.
+        self.assertRegex(SEVERITY, r"page\s*=\s*\[aws_sns_topic\.alerts\.arn, aws_sns_topic\.page\.arn\]")
+        self.assertRegex(INPUTS, r"page\s*=\s*\[var\.alerts_topic_arn, var\.page_topic_arn\]")
         self.assertRegex(ENV_CALL, r"alerts_topic_arn\s*=\s*aws_sns_topic\.alerts\.arn")
 
     def test_no_healthy_host_alarm_outside_the_list(self):

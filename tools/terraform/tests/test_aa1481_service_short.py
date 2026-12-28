@@ -58,8 +58,8 @@ class ServiceShortTest(unittest.TestCase):
             "evaluation_periods = var.service_short.alarm_periods",
             'comparison_operator = "GreaterThanOrEqualToThreshold"',
             'treat_missing_data = "ignore"',
-            "alarm_actions = local.alert_actions.ticket",
-            "ok_actions = local.alert_actions.ticket",
+            "alarm_actions = local.alert_actions.page",
+            "ok_actions = local.alert_actions.page",
         ):
             self.assertIn(line, body)
 
