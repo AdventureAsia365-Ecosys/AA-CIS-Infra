@@ -457,3 +457,6 @@ one synthetic traveller of an agency (B2B), for the GL-28 end-to-end drill. It s
 client id the agency found in its own CRM, and follows ids only: lead key, planner trip, proposal, b2b case, notifications,
 audit rows. Prints ids, counts, `LEFT` lines and `SCRIPT verdict lookup=OK|CHECK erased=YES|NO`. Start a real request of an
 agency's traveller from a copy of it (root `docs/legal/dsar-erasure-runbook.md` section 2); the 2026-12-12 file finds only b2c rows.
+
+`aa1475_tp_retention_counts.py` (AA-1475, read-only): how many TripPlanner trips, sessions, contacts, accounts and
+outbox rows the proposed retention windows would reach; counts only, deletes nothing.
