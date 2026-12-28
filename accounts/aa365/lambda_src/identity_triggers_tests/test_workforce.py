@@ -415,6 +415,11 @@ def dev_flag_on(monkeypatch):
     monkeypatch.setenv(FLAG, "true")
 
 
+@pytest.fixture
+def a10j_on(dev_flag_on, monkeypatch):
+    monkeypatch.setenv(workforce.E2E_BUSINESS_OWNER_FLAG, "true")
+
+
 def _events(capsys):
     return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
 
@@ -1296,7 +1301,7 @@ def test_a10j_constants_and_scope():
 
 
 @pytest.mark.parametrize("source", ["TokenGeneration_HostedAuth", "TokenGeneration_RefreshTokens"])
-def test_a10j_gets_exactly_cis_admin_with_the_flag(source, dev_flag_on, capsys):
+def test_a10j_gets_exactly_cis_admin_with_the_flag(source, a10j_on, capsys):
     assert workforce.pre_sign_up(admin_create(BUSINESS_OWNER_E2E))["response"]["autoConfirmUser"] is False
     out = workforce.pre_token_generation(token_event(BUSINESS_OWNER_E2E_ATTRS, ["cis-admin", "rogue"], source=source,
                                                      client_id="cis"))
@@ -1310,16 +1315,17 @@ def test_a10j_gets_exactly_cis_admin_with_the_flag(source, dev_flag_on, capsys):
     ["cis-content"], ["booking-admin"], ["cis-admin", "cis-content"], ["cis-admin", "booking-admin"],
     ["cis-admin", "cis-custom"], ["cis-admin", "crm-ops"], ["booking-admin", "cis-admin", "crm-platform-admin"], [],
 ])
-def test_a10j_with_any_other_set_is_denied(groups, dev_flag_on):
+def test_a10j_with_any_other_set_is_denied(groups, a10j_on):
     denied(workforce.pre_token_generation, token_event(BUSINESS_OWNER_E2E_ATTRS, groups))
 
 
 @pytest.mark.parametrize("flag", [None, "false", "TRUE", " true", "1", ""])
-def test_a10j_is_denied_unless_the_flag_is_exactly_true(flag, monkeypatch):
+@pytest.mark.parametrize("name", ["E2E_DEV_ONLY_STAFF_ENABLED", "E2E_BUSINESS_OWNER_ENABLED"])
+def test_a10j_is_denied_unless_both_flags_are_exactly_true(name, flag, a10j_on, monkeypatch):
     if flag is None:
-        monkeypatch.delenv(FLAG, raising=False)
+        monkeypatch.delenv(name)
     else:
-        monkeypatch.setenv(FLAG, flag)
+        monkeypatch.setenv(name, flag)
     denied(workforce.pre_sign_up, admin_create(BUSINESS_OWNER_E2E))
     denied(workforce.pre_token_generation, token_event(BUSINESS_OWNER_E2E_ATTRS, ["cis-admin"]))
 
@@ -1330,12 +1336,12 @@ def test_a10j_is_denied_unless_the_flag_is_exactly_true(flag, monkeypatch):
     "e2e-business-owners@e2e-mail.lumiguides.it.com",
     "e2e-business-\u1d0fwner@e2e-mail.lumiguides.it.com",
 ])
-def test_look_alikes_of_the_a10j_address_are_denied(email, dev_flag_on):
+def test_look_alikes_of_the_a10j_address_are_denied(email, a10j_on):
     denied(workforce.pre_sign_up, admin_create(email))
     denied(workforce.pre_token_generation, token_event({"email": email, "email_verified": "true"}, ["cis-admin"]))
 
 
-def test_a_non_ascii_raw_value_never_reaches_the_a10j_entry(dev_flag_on):
+def test_a_non_ascii_raw_value_never_reaches_the_a10j_entry(a10j_on):
     assert workforce._e2e_groups(BUSINESS_OWNER_E2E, BUSINESS_OWNER_E2E) == ("cis-admin",)
     assert workforce._e2e_groups(BUSINESS_OWNER_E2E.replace("o", "\u1d0f", 1), BUSINESS_OWNER_E2E) is None
 
@@ -1349,3 +1355,21 @@ def test_a10j_is_a_recipient_of_the_admin_rule_only():
     cognito = _resource_block(tf, "aws_ses_receipt_rule", "e2e_cognito")
     assert "business_owner" not in cognito
     assert tf.count("local.e2e_mail_business_owner_recipient") == 1
+
+
+def test_the_a10j_switch_holds_that_address_only(dev_flag_on, monkeypatch):
+    # Held: no user, no token. Every other Dev-only address is unaffected.
+    monkeypatch.delenv(workforce.E2E_BUSINESS_OWNER_FLAG, raising=False)
+    assert dict(workforce.E2E_HELD_TEST_STAFF) == {BUSINESS_OWNER_E2E: "E2E_BUSINESS_OWNER_ENABLED"}
+    for email, groups in workforce.E2E_DEV_ONLY_TEST_STAFF.items():
+        assert workforce._e2e_groups(email, email) == (None if email == BUSINESS_OWNER_E2E else groups)
+
+
+def test_the_a10j_switch_is_off_by_default_and_dev_only_in_terraform():
+    root = Path(__file__).resolve().parents[2]
+    env = re.search(r"id_workforce_env = \{(.*?)\n  \}", (root / "identity.tf").read_text(), re.S).group(1)
+    assert ('E2E_BUSINESS_OWNER_ENABLED = var.environment == "dev" && var.identity_e2e_business_owner_enabled '
+            '? "true" : "false"') in env
+    block = re.search(r'variable "identity_e2e_business_owner_enabled" \{(.*?)\n\}',
+                      (root / "identity_variables.tf").read_text(), re.S).group(1)
+    assert re.search(r"default\s*=\s*false", block)

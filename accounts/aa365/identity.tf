@@ -243,6 +243,9 @@ locals {
     # (E2E_DEV_ONLY_TEST_STAFF). Exactly "true" on dev, "false" everywhere else; the precondition on
     # aws_lambda_function.identity_trigger refuses "true" outside dev.
     E2E_DEV_ONLY_STAFF_ENABLED = var.environment == "dev" ? "true" : "false"
+    # A10j (AA-1110, S326): the E2E business owner's own switch, on top of the one above. Off until AA-Partner caps the
+    # address (var.identity_e2e_business_owner_enabled).
+    E2E_BUSINESS_OWNER_ENABLED = var.environment == "dev" && var.identity_e2e_business_owner_enabled ? "true" : "false"
   }
   id_external_env = {
     PORTAL_CLIENT_NAMES    = join(",", local.id_portal_client_names)

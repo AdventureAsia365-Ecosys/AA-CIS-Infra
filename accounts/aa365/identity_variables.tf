@@ -11,6 +11,12 @@ variable "identity_staff_email_domain" {
   default     = "adventure.asia"
 }
 
+variable "identity_e2e_business_owner_enabled" {
+  description = "AA-1110 / root ADR 0006a A10j: let the Dev-only E2E business owner be created and sign in. Turn on only AFTER AA-Partner recognises the address (no CRM write, Dev only) and that release runs on Dev: a cis-admin token reaches /crm/ops/v1 without CIS. No effect outside dev."
+  type        = bool
+  default     = false
+}
+
 variable "identity_breakglass_email" {
   description = "Break-glass WORKFORCE user's email (ADR 0006 decision 11). Every token issued to it raises an alarm. Must be inside identity_staff_email_domain."
   type        = string
