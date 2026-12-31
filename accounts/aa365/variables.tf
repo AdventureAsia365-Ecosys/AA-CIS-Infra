@@ -250,16 +250,18 @@ variable "total_monthly_budget_usd" {
 #     (100 = the run-rate, so FORECASTED 100 % would fire every month), crm 25 -> 35, new identity 10
 #     (Cognito WAF web ACL + identity secrets carry App = "identity", identity.tf, and had no budget).
 #     Sum 290 <= the 300 USD account budget.
+#   S329 (31/12/2026, tech lead): December identity ~10.1, at its limit every month; identity 10 -> 12, cis 90 -> 88.
+#     Sum unchanged, no new spending.
 # Starting points only: tune after each monthly FinOps review (root docs/ops/finops.md).
 variable "per_app_monthly_budgets" {
   description = "Monthly USD budget per App cost allocation tag value (AA-828)"
   type        = map(number)
   default = {
-    cis         = 90
+    cis         = 88
     tripplanner = 10
     booking     = 25
     crm         = 35
-    identity    = 10
+    identity    = 12
     shared      = 120 # shared RDS/NAT/ALB/NLB/WAF
   }
 
