@@ -97,7 +97,7 @@ TENANT_POOL_ROLES = ("aa_app_user",)
 _CIS_ONLY = "platform table, cis_app only (no tenant-pool grant); tenant_id is filtered in code"
 _GRANDFATHERED_TP = "grandfathered TripPlanner read (owners.yaml consumer_grants), removed by X4"
 # AA-1112 (S284): the stale entries left: the TripPlanner reads revoked by CIS 254 / 270 / 351, the AA-850 wave-1
-# tables CIS 296 dropped, acp_shared.acp_output_rules (moved to `retired` by 316) and the TripPlanner FKs to
+# tables CIS 296 dropped, acp_shared.acp_output_rules (retired by 316, dropped by 590) and the TripPlanner FKs to
 # shared.destinations (gone with X4). An entry that matches nothing on Dev now fails AA-CIS-Infra
 # db/check_rls_allowlist.py; one that matches nothing in the CIS replay fails test_rls_catalogue_guard.py.
 ALLOWLIST: dict[str, dict[str, str]] = {
@@ -142,9 +142,6 @@ ALLOWLIST: dict[str, dict[str, str]] = {
         # S279 thresholds L1 (CIS 407): per-tenant setting values of the settings registry, read and written only by the
         # CIS settings API and reader (Platform › Settings, admin only).
         "shared.setting_value": f"settings registry values, tenant_id = a per-tenant override (S279, 407); {_CIS_ONLY}",
-        # AA-923 WM-34 (CIS 316): acp_shared.acp_output_rules quarantined in `retired` (no grant to any role), dropped
-        # after 14 days. Remove this entry in the drop migration's PR.
-        "retired.acp_output_rules": "quarantined by CIS 316 (AA-923, DM-3.9): no grant to any role; dropped later",
         "acp_shared.acp_quota_ledger": f"tenant quota ledger; {_CIS_ONLY}",
         "acp_shared.audit_log": f"tenant action audit log; {_CIS_ONLY}",
         "acp_shared.debate_brand_fit_cache": f"pipeline cache keyed by tenant; {_CIS_ONLY}",

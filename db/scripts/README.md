@@ -460,3 +460,15 @@ agency's traveller from a copy of it (root `docs/legal/dsar-erasure-runbook.md` 
 
 `aa1475_tp_retention_counts.py` (AA-1475, read-only): how many TripPlanner trips, sessions, contacts, accounts and
 outbox rows the proposed retention windows would reach; counts only, deletes nothing.
+
+`aa923_retired_tables_archive.py` (AA-923, S330; read-only, `READ_ONLY = True`): the DRY RUN and the S3 export of
+`retired.pipeline_lessons` and `retired.acp_output_rules` before CIS 590 drops them. As `cis_owner`, in one snapshot,
+it prints per table the exact row count, the rows of a tenant other than the platform, the md5 of the sorted ids,
+dependent views / functions / inbound foreign keys and any privilege of a non-owner, then `SCRIPT verdict
+ready=true|false reasons=…` (also false while 316 is younger than 14 days or a count is not the one 590 verifies).
+Only when ready it writes each table as gzipped JSON Lines to `db-schema-dump/retired-archive/<table>.jsonl.gz` (the
+only prefix the task role may put to) and prints key, rows, bytes and sha256; S3 checks that SHA-256 on the upload. The
+bucket comes from the script's own presigned URL (`MIGRATION_URL`), because a run-script task gets no bucket variable;
+it is not printed. The operator then copies the objects to `archive/<table>/2027/01/`, and only after that applies 590.
+After the apply, dispatch it again as the independent verify (`exists=f` twice, `ready=false`, nothing exported). Tests:
+`db/tests/test_aa923_retired_tables_archive.py` (fake connection) and `…_pg.py` (real PostgreSQL, local only).
