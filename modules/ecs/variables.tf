@@ -154,8 +154,9 @@ variable "bronze_bucket_name" {
 
 # ── AA-651 — worker ECS service sizing ────────────────────────
 # The job runner is I/O-bound (it mostly waits on Bedrock/TypeSafe/DataForSEO), so it needs far
-# less CPU than its wall-clock time suggests. 512/1024 matches the api task, which today also
+# less CPU than its wall-clock time suggests. 512 matches the api task, which today also
 # carries the in-process worker, so this is not a reduction in headroom.
+# 01/01/2027: 1024 was too little. The worker sat at 91-99 % during the India wave and was OOM-killed (exit 137).
 variable "worker_task_cpu" {
   description = "AA-651 — Fargate CPU units for the worker task (I/O-bound job runner)"
   type        = number
@@ -165,7 +166,7 @@ variable "worker_task_cpu" {
 variable "worker_task_memory" {
   description = "AA-651 — Fargate memory (MiB) for the worker task"
   type        = number
-  default     = 1024
+  default     = 2048
 }
 
 variable "worker_desired_count" {
