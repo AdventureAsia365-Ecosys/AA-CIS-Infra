@@ -39,7 +39,8 @@ _spec.loader.exec_module(script)
 DB = "aa1496_plans_test"
 LOGIN = "aa1496_master_login"
 ROLES = ("booking", "crm_app")
-TENANT = "00000000-0000-4000-8000-00000000000{}"  # 1 = 400 trips, 2 = 60, 3 = 10, 4 = none, 5 = locked with 900
+# Live trips per agency (the last digit of its id): 1 = 400, 2 = 60, 3 = 10 (and one in the trash), 4 = none,
+# 5 = locked with 900, 6 = 700 and no CIS tenant.
 
 SCHEMA = """
 CREATE EXTENSION pg_stat_statements;
@@ -74,19 +75,35 @@ COMMENT ON COLUMN crm.trip.title IS 'pii:travel';
 CREATE TABLE crm.trip_stage_history (history_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
     trip_id uuid NOT NULL, to_stage text NOT NULL, at timestamptz NOT NULL DEFAULT now(), undo_of uuid);
 CREATE INDEX trip_stage_history_trip_idx ON crm.trip_stage_history (trip_id, at);
+-- crm-007: the agency registry, filled by a trigger, read by crm_app through a SECURITY DEFINER function
+CREATE TABLE crm.audit_export_tenant (tenant_id uuid PRIMARY KEY);
+ALTER TABLE crm.audit_export_tenant ENABLE ROW LEVEL SECURITY;
+CREATE FUNCTION crm.audit_register_tenant() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    INSERT INTO crm.audit_export_tenant VALUES (NEW.tenant_id) ON CONFLICT (tenant_id) DO NOTHING;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER tenant_audit_register AFTER INSERT ON crm.tenant
+    FOR EACH ROW EXECUTE FUNCTION crm.audit_register_tenant();
+CREATE FUNCTION crm.audit_export_agencies() RETURNS TABLE (tenant_id uuid) LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path = pg_catalog AS $$ SELECT x.tenant_id FROM crm.audit_export_tenant x ORDER BY x.tenant_id $$;
+REVOKE ALL ON FUNCTION crm.audit_export_agencies() FROM PUBLIC;
 INSERT INTO shared.tenants SELECT ('00000000-0000-4000-8000-00000000000' || i)::uuid FROM generate_series(1, 5) i;
 INSERT INTO crm.tenant SELECT tenant_id, CASE WHEN tenant_id::text LIKE '%5' THEN 'locked' ELSE 'active' END,
     'Invented Agency' FROM shared.tenants;
-INSERT INTO crm.tenant_settings SELECT tenant_id, 'Asia/Ho_Chi_Minh' FROM shared.tenants;
-INSERT INTO crm.member (tenant_id, role, status) SELECT tenant_id, 'owner', 'active' FROM shared.tenants;
+INSERT INTO crm.tenant VALUES ('00000000-0000-4000-8000-000000000006', 'active', 'Invented Agency');
+INSERT INTO crm.tenant_settings SELECT tenant_id, 'Asia/Ho_Chi_Minh' FROM crm.tenant;
+INSERT INTO crm.member (tenant_id, role, status) SELECT tenant_id, 'owner', 'active' FROM crm.tenant;
 INSERT INTO crm.trip (tenant_id, title, stage, created_at)
     SELECT ('00000000-0000-4000-8000-00000000000' || x.t)::uuid, 'Invented Trip', 'proposal', now() - interval '1 hour' * i
-      FROM (VALUES (1, 400), (2, 60), (3, 10), (5, 900)) x(t, n), generate_series(1, x.n) i;
+      FROM (VALUES (1, 400), (2, 60), (3, 10), (5, 900), (6, 700)) x(t, n), generate_series(1, x.n) i;
+INSERT INTO crm.trip (tenant_id, title, stage, created_at, deleted_at)
+    VALUES ('00000000-0000-4000-8000-000000000003', 'Invented Trip', 'inquiry', now(), now());
 INSERT INTO crm.trip_stage_history (tenant_id, trip_id, to_stage)
     SELECT t.tenant_id, t.trip_id, s FROM crm.trip t, unnest(ARRAY['inquiry', 'qualifying', 'booked']) s;
 INSERT INTO crm.trip_stage_history (tenant_id, trip_id, to_stage, undo_of)
     SELECT h.tenant_id, h.trip_id, 'qualifying', h.history_id FROM crm.trip_stage_history h
-     WHERE h.to_stage = 'booked' AND h.tenant_id::text LIKE '%1';
+     WHERE h.to_stage = 'booked' AND h.tenant_id::text LIKE '%6';
 DO $$
 DECLARE t text;
 BEGIN
@@ -102,6 +119,8 @@ GRANT SELECT ON ALL TABLES IN SCHEMA booking TO booking;
 GRANT SELECT ON catalog.v_tour TO booking;
 GRANT USAGE ON SCHEMA crm TO crm_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA crm TO crm_app;
+REVOKE ALL ON crm.audit_export_tenant FROM crm_app;
+GRANT EXECUTE ON FUNCTION crm.audit_export_agencies() TO crm_app;
 GRANT USAGE ON SCHEMA shared, booking, catalog, crm TO aa1496_master_login;
 GRANT SELECT ON shared.tenants TO aa1496_master_login;
 ANALYZE;
@@ -165,9 +184,11 @@ class RealPostgresTest(unittest.TestCase):
         self.assertIn("SCRIPT rows stmt=a plans=120 sellable_plans=50 priced_sellable_plans=50 price_rows=200 "
                       "b2b_price_rows=200 b2b_price_rows_in_force=200 component_rows=0 result_rows=200 result_tours=50",
                       text)
-        # the locked agency is left out, the median is the lower middle of the agencies with a trip (10, 60, 400)
-        self.assertIn("platform_tenants=5 active_agencies=4 agencies_with_trips=3 trips_of_active_agencies=470", text)
-        self.assertIn("SCRIPT rows stmt=b agency=top trips=400 trips_with_trash=400 history_rows=1600 undo_rows=400", text)
+        # the locked agency is left out, the median is the lower middle of the agencies with a trip (10, 60, 400, 700);
+        # `top` is the agency that shared.tenants does not know
+        self.assertIn("registered_agencies=6 active_agencies=5 agencies_with_trips=4 trips_of_active_agencies=1170 "
+                      "trips_scanned=2071 trips_est=2071", text)
+        self.assertIn("SCRIPT rows stmt=b agency=top trips=700 trips_with_trash=700 history_rows=2800 undo_rows=700", text)
         self.assertIn("SCRIPT rows stmt=b agency=median trips=60 trips_with_trash=60 history_rows=180 undo_rows=0", text)
         timings = re.findall(r"SCRIPT timing stmt=(\S+) set=(\S+) mode=(\S+) rows=(\d+) ", text)
         modes = {m[0] for m in script.MODES}
@@ -175,7 +196,7 @@ class RealPostgresTest(unittest.TestCase):
                               ("b", "median_30d"), ("b", "median_365d")]:
             self.assertEqual({m for s, a, m, _ in timings if (s, a) == (stmt, arg_set)}, modes)
         self.assertEqual({r for s, a, _, r in timings if (s, a) == ("a", "one_tour")}, {"4"})
-        self.assertEqual({r for s, a, _, r in timings if (s, a) == ("b_undo_list", "top")}, {"400"})
+        self.assertEqual({r for s, a, _, r in timings if (s, a) == ("b_undo_list", "top")}, {"700"})
         # every timed run was found in pg_stat_statements under the role that ran it
         self.assertEqual(set(re.findall(r"stat_calls=(\S+)", text)), {str(script.REPEATS)})
         self.assertIn("name=tours ", text)

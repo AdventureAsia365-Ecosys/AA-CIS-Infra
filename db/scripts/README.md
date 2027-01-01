@@ -481,7 +481,8 @@ cohort (`COHORT_SQL`, as `crm_app` in an agency's context, for the agency with t
 days). Per mode (custom / generic plan, server jit / jit off) it prints `SCRIPT timing`, `SCRIPT cte` and the top nodes as
 `SCRIPT plan`; then the controls (the `catalog.v_tour` lookups alone, the undo list alone, the RLS policy expression alone),
 what `pg_stat_statements` held before the run, row counts and table statistics. Counts, timings and node types only; an
-agency is `top` or `median`. A role the master may not switch to prints `SCRIPT refuse` and its statement is skipped.
+agency is `top` or `median` (chosen over the CRM's own registry; `trips_scanned` far below `trips_est` = agencies were
+missed). A role the master may not switch to prints `SCRIPT refuse` and its statement is skipped.
 Budget 15 minutes; always returns 0. It also shows how to EXPLAIN under the personal-data guard, which refuses a statement
 that starts with `EXPLAIN`: `PREPARE` through `execute()`, then `(await conn.prepare("EXECUTE …")).explain(analyze=True)`
 (no `BUFFERS`; the blocks come from `pg_stat_statements`). Tests: `db/tests/test_aa1496_slow_read_plans.py` and `…_pg.py`

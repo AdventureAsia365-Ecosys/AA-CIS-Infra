@@ -19,7 +19,9 @@ REPEATS timed EXECUTEs. Lines:
   SCRIPT plan     the top nodes by self time (a CTE's own time is counted in the CTE, not in its scan)
   SCRIPT pgss     what pg_stat_statements held BEFORE this run, per role and statement text; `SCRIPT pgss_current` names the
                   variant that is today's statement. The runs of this script count in those totals afterwards.
-  SCRIPT rows     the row counts that matter; SCRIPT table = size, dead tuples, last analyze of every table read
+  SCRIPT rows     the row counts that matter; SCRIPT table = size, dead tuples, last analyze of every table read.
+                  `trips_scanned` (every registered agency, trash included) far below `trips_est` (the planner's estimate
+                  for crm.trip) means agencies were missed: do not trust `top` and `median` then
 
 Controls:
   1. inside A: `a_plans` (the plans part alone) and `a_plans_tours` (plans + one catalog.v_tour lookup per plan). The
@@ -196,11 +198,17 @@ A_COUNTS_SQL = """
            (SELECT count(*) FROM booking.trip_plan_components) AS component_rows
 """
 
-# The agencies' ids come from the platform list (as aa1191_vnd_dry_run.py): crm.tenant has FORCE RLS for every role.
-TENANTS_SQL = "SELECT tenant_id::text AS tenant_id FROM shared.tenants ORDER BY tenant_id"
+# The agencies' ids come from the CRM's own registry (crm-007: a trigger on crm.tenant fills it, crm_app may call the
+# function). crm.tenant itself has FORCE RLS, and shared.tenants lacks the agencies that have no CIS tenant.
+TENANTS_SQL = "SELECT a.tenant_id::text AS tenant_id FROM crm.audit_export_agencies() a ORDER BY a.tenant_id"
+TRIP_EST_SQL = """
+    SELECT c.reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'crm' AND c.relname = 'trip'
+"""
 AGENCY_SQL = """
     SELECT (SELECT t.status FROM crm.tenant t WHERE t.tenant_id = $1::uuid AND t.deleted_at IS NULL) AS status,
-           (SELECT count(*) FROM crm.trip t WHERE t.deleted_at IS NULL) AS trips
+           (SELECT count(*) FROM crm.trip t WHERE t.deleted_at IS NULL) AS trips,
+           (SELECT count(*) FROM crm.trip) AS trips_with_trash
 """
 AGENCY_COUNTS_SQL = """
     SELECT (SELECT count(*) FROM crm.trip) AS trips_with_trash,
@@ -445,18 +453,20 @@ class Probe:
 
     async def agencies(self):
         """{"top": context, "median": context}: what tenant_tx() sets, and the agency's day and time zone."""
-        tenants = [str(uuid.UUID(r["tenant_id"])) for r in await self.conn.fetch(TENANTS_SQL)]
-        found = []
+        found, scanned = [], 0
         async with self.conn.transaction():
             await self.enter(ROLE_CRM, ())
+            tenants = [str(uuid.UUID(r["tenant_id"])) for r in await self.conn.fetch(TENANTS_SQL)]
             for tenant in tenants:
                 await self.enter(ROLE_CRM, (("app.tenant_id", tenant),))
                 r = await self.conn.fetchrow(AGENCY_SQL, tenant)
+                scanned += r["trips_with_trash"]
                 if r["status"] == "active":
                     found.append((r["trips"], tenant))
         with_trips = sorted(f for f in found if f[0] > 0)
-        out(f"rows stmt=b platform_tenants={len(tenants)} active_agencies={len(found)} "
-            f"agencies_with_trips={len(with_trips)} trips_of_active_agencies={sum(f[0] for f in found)}")
+        out(f"rows stmt=b registered_agencies={len(tenants)} active_agencies={len(found)} "
+            f"agencies_with_trips={len(with_trips)} trips_of_active_agencies={sum(f[0] for f in found)} "
+            f"trips_scanned={scanned} trips_est={await self.conn.fetchval(TRIP_EST_SQL)}")
         picks = {}
         if with_trips:
             picks = {"top": with_trips[-1], "median": with_trips[(len(with_trips) - 1) // 2]}
