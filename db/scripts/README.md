@@ -474,3 +474,16 @@ and dispatches the script again right before the apply: `ready=true` with the sa
 applied (590 checks row counts, not contents). After the apply, delete the two staging objects.
 After the apply, dispatch it again as the independent verify (`exists=f` twice, `ready=false`, nothing exported). Tests:
 `db/tests/test_aa923_retired_tables_archive.py` (fake connection) and `…_pg.py` (real PostgreSQL, local only).
+
+`aa1496_slow_read_plans.py` (AA-1496, S330; read-only, `READ_ONLY = True`): why two reads are slow on Dev. Statement A is
+AA-Booking's tariff matrix (`ROWS_SQL`, as `booking`, the whole tariff and one tour); statement B is AA-Partner's reports
+cohort (`COHORT_SQL`, as `crm_app` in an agency's context, for the agency with the most trips and the median one, 30 and 365
+days). Per mode (custom / generic plan, server jit / jit off) it prints `SCRIPT timing`, `SCRIPT cte` and the top nodes as
+`SCRIPT plan`; then the controls (the `catalog.v_tour` lookups alone, the undo list alone, the RLS policy expression alone),
+what `pg_stat_statements` held before the run, row counts and table statistics. Counts, timings and node types only; an
+agency is `top` or `median` (chosen over the CRM's own registry; `trips_scanned` far below `trips_est` = agencies were
+missed). A role the master may not switch to prints `SCRIPT refuse` and its statement is skipped.
+Budget 15 minutes; always returns 0. It also shows how to EXPLAIN under the personal-data guard, which refuses a statement
+that starts with `EXPLAIN`: `PREPARE` through `execute()`, then `(await conn.prepare("EXECUTE …")).explain(analyze=True)`
+(no `BUFFERS`; the blocks come from `pg_stat_statements`). Tests: `db/tests/test_aa1496_slow_read_plans.py` and `…_pg.py`
+(real PostgreSQL, local only). Notes: `docs/implementation-notes/AA-1496.md`.
