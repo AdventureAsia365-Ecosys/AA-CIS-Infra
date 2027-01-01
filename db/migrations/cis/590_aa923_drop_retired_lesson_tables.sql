@@ -10,7 +10,9 @@
 --
 -- Before the apply (AA-CIS-Infra db/scripts/aa923_retired_tables_archive.py, DB Migrate mode=run-script, read-only):
 -- it must print `SCRIPT verdict ready=true`, and the two exported objects must be copied to their final keys
--- archive/pipeline_lessons/2027/01/ and archive/acp_output_rules/2027/01/ in the bronze bucket (DM-7.3).
+-- archive/pipeline_lessons/2027/01/ and archive/acp_output_rules/2027/01/ in the bronze bucket (DM-7.3). Right before
+-- the apply it runs again and must print ready=true and the sha256 of both archive copies: this file checks row counts,
+-- so only the hash shows a row that was edited or replaced after the export.
 --
 -- Guard. The whole file is refused when:
 --   * 316 is not registered;
@@ -60,6 +62,7 @@ BEGIN
         IF (SELECT relkind FROM pg_class WHERE oid = o) <> 'r' THEN
             RAISE EXCEPTION 'migration 590: % is not a table', o;
         END IF;
+        EXECUTE format('LOCK TABLE %s IN ACCESS EXCLUSIVE MODE', o);  -- no write between the count and the drop
         EXECUTE format('SELECT count(*) FROM %s', o) INTO n;
         CONTINUE WHEN n = 0;                                         -- nothing to protect
         IF quarantined > now() - interval '14 days' THEN

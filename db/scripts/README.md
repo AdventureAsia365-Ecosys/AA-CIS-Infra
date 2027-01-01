@@ -469,6 +469,8 @@ ready=true|false reasons=…` (also false while 316 is younger than 14 days or a
 Only when ready it writes each table as gzipped JSON Lines to `db-schema-dump/retired-archive/<table>.jsonl.gz` (the
 only prefix the task role may put to) and prints key, rows, bytes and sha256; S3 checks that SHA-256 on the upload. The
 bucket comes from the script's own presigned URL (`MIGRATION_URL`), because a run-script task gets no bucket variable;
-it is not printed. The operator then copies the objects to `archive/<table>/2027/01/`, and only after that applies 590.
+it is not printed. The operator then copies the objects to `archive/<table>/2027/01/`, compares the sha256,
+and dispatches the script again right before the apply: `ready=true` with the same two sha256 values, or 590 is not
+applied (590 checks row counts, not contents). After the apply, delete the two staging objects.
 After the apply, dispatch it again as the independent verify (`exists=f` twice, `ready=false`, nothing exported). Tests:
 `db/tests/test_aa923_retired_tables_archive.py` (fake connection) and `…_pg.py` (real PostgreSQL, local only).
