@@ -667,7 +667,8 @@ accounts/
                                    clean-up), CRM_API_ORIGIN = the public partner host (/crm/* is not redirected), the
                                    partner-web client of the partner pool, CONTENT_STUDIO_URL, WEB_CONTENT_HOME = true
                                    (AA-1036: "/" lands on the Content studio inside the web), CIS_API_URL = var.crm_cis_api_url
-                                   for the client-host trip page's CIS GET /v1/trip/{id}, AA-979 P2b), target group
+                                   for the client-host trip page's CIS GET /v1/trip/{id}, AA-979 P2b; STAFF_CIS_ADMIN_URL /
+                                   STAFF_BOOKING_ADMIN_URL = the admin hosts the staff console opens, AA-1390), target group
                                    aa-crm-<env>-web-tg
                                    (/healthz) behind crm_partner_default, service aa-crm-<env>-web (desired 0,
                                    FARGATE_SPOT), two target-group alarms; security group sg-crm-web (ALB -> 3000, not

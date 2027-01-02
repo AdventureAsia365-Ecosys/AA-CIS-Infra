@@ -149,6 +149,10 @@ locals {
     # AA-1019: the AA staff console's WORKFORCE client (its secret and cookie key come from crm/dev/web).
     { name = "STAFF_COGNITO_DOMAIN", value = local.crm_web_staff_domain },
     { name = "STAFF_COGNITO_CLIENT_ID", value = var.cognito_workforce_crm_staff_client_id },
+    # AA-1390 (root ADR 0025 decision 6): the admin hosts the staff console's Today rows and Apps menu open. A missing one
+    # leaves that app out of the console (AA-Partner web/lib/config.ts).
+    { name = "STAFF_CIS_ADMIN_URL", value = "https://aa-cis.${var.dns_zone_name}" },
+    { name = "STAFF_BOOKING_ADMIN_URL", value = var.crm_booking_admin_url },
     # AA-1105 (root ADR 0022, D17): the AA Academy host. The web serves only the academy pages there and refuses them
     # on every other host (AA-Partner web/lib/hosts.ts). Same WORKFORCE managed login as the staff console, its own
     # client academy-web; its secret and its own cookie key come from crm/dev/web (academy_* keys).
